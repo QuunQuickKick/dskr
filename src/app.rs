@@ -1719,15 +1719,18 @@ mod tests {
     #[test]
     fn delete_error_message_distinguishes_states() {
         let path = Path::new("/tmp/victim");
-        let refused = delete::DeleteError::Refused("refused".into());
+        // ペイロードの理由にかかわらず、状態の接頭辞が区別されることを確認する。
+        let refused = delete::DeleteError::Refused(delete::DeleteReason::ThroughLink);
         assert!(delete_error_message(path, &refused).contains("削除しませんでした"));
-        let failed = delete::DeleteError::Failed("failed".into());
+        let failed = delete::DeleteError::Failed(delete::DeleteReason::RemoveFailed {
+            source: delete::OsError::new(None, "failed"),
+        });
         assert!(delete_error_message(path, &failed).contains("削除されていません"));
-        let partial = delete::DeleteError::Partial("partial".into());
+        let partial = delete::DeleteError::Partial(delete::DeleteReason::ThroughLink);
         let message = delete_error_message(path, &partial);
         assert!(message.contains("一部のみ"));
         assert!(message.contains("再走査"));
-        let unknown = delete::DeleteError::Unknown("unknown".into());
+        let unknown = delete::DeleteError::Unknown(delete::DeleteReason::ThroughLink);
         let message = delete_error_message(path, &unknown);
         assert!(message.contains("最終状態"));
         assert!(message.contains("再走査"));

@@ -38,28 +38,446 @@ const ERROR_DIR_NOT_EMPTY: i32 = 145;
 #[cfg(windows)]
 const ERROR_BUSY: i32 = 170;
 
+/// OS のエラー情報。
+///
+/// OS 固有の数値コードと、人間向け表示のための生メッセージだけを保持する。
+/// 生メッセージは OS の言語に依存するため、JSON には出力しない
+/// (人間向け表示でのみ補足として使う)。分類は L1.5-B で追加する。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OsError {
+    code: Option<i64>,
+    message: String,
+}
+
+impl OsError {
+    /// エラー情報を構築する (crate 内)。
+    pub(crate) fn new(code: Option<i64>, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn from_io(source: &std::io::Error) -> Self {
+        Self::new(source.raw_os_error().map(i64::from), source.to_string())
+    }
+
+    #[cfg(windows)]
+    fn from_raw(code: u32) -> Self {
+        Self {
+            code: Some(i64::from(code)),
+            message: std::io::Error::from_raw_os_error(code as i32).to_string(),
+        }
+    }
+
+    /// OS 固有の数値エラーコード。取得できない場合は `None`。
+    pub fn code(&self) -> Option<i64> {
+        self.code
+    }
+
+    /// OS の生メッセージ。OS の言語に依存するため、翻訳単位として扱わない。
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+/// 削除の状態。
+///
+/// - `Refused`: 安全性条件を満たさず、削除処理を実行していない。
+/// - `Failed`: 削除処理を実行したが、失敗を確認できた。
+/// - `Partial`: 複数対象のうち一部だけ削除された。0.5.x では発生しない。
+/// - `Unknown`: 削除指示後の状態を確定できない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteState {
+    Refused,
+    Failed,
+    Partial,
+    Unknown,
+}
+
+/// 削除の状態ごとの詳細理由。
+///
+/// reason code (`DeleteReason::code()`) とパラメータだけを持ち、自然言語の
+/// 文言は持たない。Locale 別の表示は L1.5-D の l10n が担当する。
+/// reason code は dskr 独自の識別子であり、OS のエラーコード
+/// (`OsError::code()`) とは別物である。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteReason {
+    /// リンク経由で到達した項目。
+    ThroughLink,
+    /// 対象が存在しない。
+    NotFound { path: String },
+    /// 対象の状態を確認できない。
+    StatFailed { source: OsError },
+    /// 走査時にファイル識別情報を取得できていない (ネットワーク FS 上を含む)。
+    ScanFileIdMissing,
+    /// 現在のファイル識別情報を取得できない。
+    FileIdUnavailable,
+    /// 走査時から対象が置き換わっている。
+    Replaced,
+    /// 対象がリンクに変わっている。
+    BecameLink,
+    /// 対象がリンクではなくなっている。
+    BecameNotLink,
+    /// 保護対象パス。
+    ProtectedPath { detail: String },
+    /// 対象がフォルダではなくなっている。
+    KindNotDir,
+    /// 対象がフォルダに変わっている。
+    KindNotFile,
+    /// 対象の種類が変わっている。
+    KindNotSpecial,
+    /// リンク / 再解析ポイントが通常のフォルダ削除の経路に流れ込んだ。
+    ReparseInDirPath,
+    /// フォルダが空ではない (表示されていない項目を含む可能性がある)。
+    NotEmpty,
+    /// マウントポイントまたは使用中。
+    MountBusy,
+    /// 対象は既に存在しない (他のプロセスが削除した可能性)。
+    AlreadyGone { source: OsError },
+    /// 削除に失敗した。
+    RemoveFailed { source: OsError },
+    /// 削除用ハンドルを取得できない。
+    HandleUnavailable { source: OsError },
+    /// 削除対象のハンドル情報を取得できない。
+    HandleInfoUnavailable { source: OsError },
+    /// ファイルシステム名を取得できない。
+    FsNameUnavailable { source: OsError },
+    /// 対象がリンク / 再解析ポイントである。
+    ReparsePoint,
+    /// 読み取り専用ファイル。
+    ReadOnly,
+    /// ハードリンクがある通常ファイル。
+    HardLinked { links: u32 },
+    /// NTFS 以外のファイルシステム。
+    UnsupportedFs { fs: String },
+    /// 削除指示 (disposition) に失敗した。
+    DispositionFailed {
+        source: OsError,
+        close: Option<OsError>,
+    },
+    /// 削除指示後のハンドル解放に失敗した。
+    CloseFailed { source: OsError },
+    /// 削除指示後に対象パスの状態を確認できない。
+    StatusCheckFailed { source: OsError },
+    /// 削除指示後に対象が残っている (最終状態を確定できない)。
+    DeleteStatusUnknown { detail: DeleteStatusDetail },
+    /// リンクの削除用ハンドルを取得できない。
+    LinkHandleUnavailable { source: OsError },
+    /// リンクのハンドル情報を取得できない。
+    LinkInfoUnavailable { source: OsError },
+    /// リンクの再解析情報を取得できない。
+    LinkTagUnavailable { source: OsError },
+    /// 対象がリンク / 再解析ポイントではない。
+    NotReparsePoint,
+    /// リンクの DIRECTORY 属性が一致しない。
+    LinkDirectoryMismatch,
+    /// 走査時の種別とリンクの DIRECTORY 属性が一致しない。
+    LinkKindMismatch,
+    /// 読み取り専用のリンク。
+    LinkReadOnly,
+    /// ハードリンクがあるリンク。
+    LinkHardLinked { links: u32 },
+    /// NTFS 以外のファイルシステム上のリンク。
+    LinkUnsupportedFs { fs: String },
+    /// ジャンクションに DIRECTORY 属性がない。
+    JunctionNotDirectory,
+    /// 未対応の再解析タグ。
+    UnknownReparseTag { tag: u32 },
+    /// リンクの削除指示 (disposition) に失敗した。
+    LinkDispositionFailed {
+        source: OsError,
+        close: Option<OsError>,
+    },
+    /// リンクの削除指示後のハンドル解放に失敗した。
+    LinkCloseFailed { source: OsError },
+}
+
+/// `DeleteStatusUnknown` の詳細。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteStatusDetail {
+    /// 対象の種類が変わっている。
+    KindChanged,
+    /// 同じ FileId が残っている (他のハンドルが開いている可能性)。
+    SameFileId,
+    /// 別の FileId に置き換わっている。
+    ReplacedFileId,
+    /// FileId を取得できない。
+    FileIdUnavailable,
+}
+
+impl DeleteStatusDetail {
+    fn message(self) -> &'static str {
+        match self {
+            DeleteStatusDetail::KindChanged => "対象の種類が変わっています",
+            DeleteStatusDetail::SameFileId => {
+                "同じ FileId が残っています (他のハンドルが開いている可能性があります)"
+            }
+            DeleteStatusDetail::ReplacedFileId => "別の FileId に置き換わっています",
+            DeleteStatusDetail::FileIdUnavailable => "FileId を取得できません",
+        }
+    }
+}
+
+impl DeleteReason {
+    /// 安定した reason code (英語のスネークケース)。
+    ///
+    /// dskr 独自の識別子であり、OS のエラーコード (`OsError::code()`) や
+    /// 分類とは別物。0.5.x の JSON には削除エラーを出力しないため、
+    /// 内部識別とテストに使う。
+    pub fn code(&self) -> &'static str {
+        match self {
+            DeleteReason::ThroughLink => "through_link",
+            DeleteReason::NotFound { .. } => "not_found",
+            DeleteReason::StatFailed { .. } => "stat_failed",
+            DeleteReason::ScanFileIdMissing => "scan_file_id_missing",
+            DeleteReason::FileIdUnavailable => "file_id_unavailable",
+            DeleteReason::Replaced => "replaced",
+            DeleteReason::BecameLink => "became_link",
+            DeleteReason::BecameNotLink => "became_not_link",
+            DeleteReason::ProtectedPath { .. } => "protected_path",
+            DeleteReason::KindNotDir => "kind_not_dir",
+            DeleteReason::KindNotFile => "kind_not_file",
+            DeleteReason::KindNotSpecial => "kind_not_special",
+            DeleteReason::ReparseInDirPath => "reparse_in_dir_path",
+            DeleteReason::NotEmpty => "not_empty",
+            DeleteReason::MountBusy => "mount_busy",
+            DeleteReason::AlreadyGone { .. } => "already_gone",
+            DeleteReason::RemoveFailed { .. } => "remove_failed",
+            DeleteReason::HandleUnavailable { .. } => "handle_unavailable",
+            DeleteReason::HandleInfoUnavailable { .. } => "handle_info_unavailable",
+            DeleteReason::FsNameUnavailable { .. } => "fs_name_unavailable",
+            DeleteReason::ReparsePoint => "reparse_point",
+            DeleteReason::ReadOnly => "read_only",
+            DeleteReason::HardLinked { .. } => "hard_linked",
+            DeleteReason::UnsupportedFs { .. } => "unsupported_fs",
+            DeleteReason::DispositionFailed { .. } => "disposition_failed",
+            DeleteReason::CloseFailed { .. } => "close_failed",
+            DeleteReason::StatusCheckFailed { .. } => "status_check_failed",
+            DeleteReason::DeleteStatusUnknown { .. } => "delete_status_unknown",
+            DeleteReason::LinkHandleUnavailable { .. } => "link_handle_unavailable",
+            DeleteReason::LinkInfoUnavailable { .. } => "link_info_unavailable",
+            DeleteReason::LinkTagUnavailable { .. } => "link_tag_unavailable",
+            DeleteReason::NotReparsePoint => "not_reparse_point",
+            DeleteReason::LinkDirectoryMismatch => "link_directory_mismatch",
+            DeleteReason::LinkKindMismatch => "link_kind_mismatch",
+            DeleteReason::LinkReadOnly => "link_read_only",
+            DeleteReason::LinkHardLinked { .. } => "link_hard_linked",
+            DeleteReason::LinkUnsupportedFs { .. } => "link_unsupported_fs",
+            DeleteReason::JunctionNotDirectory => "junction_not_directory",
+            DeleteReason::UnknownReparseTag { .. } => "unknown_reparse_tag",
+            DeleteReason::LinkDispositionFailed { .. } => "link_disposition_failed",
+            DeleteReason::LinkCloseFailed { .. } => "link_close_failed",
+        }
+    }
+
+    /// 正本 (日本語) の文言。
+    ///
+    /// Locale に依存しない固定文言であり、Locale 別の表示は L1.5-D の l10n が
+    /// 担当する。OS の生メッセージ (`OsError::message()`) は翻訳単位として扱わず、
+    /// 補足情報としてそのまま添える。
+    fn message(&self) -> String {
+        match self {
+            DeleteReason::ThroughLink => {
+                "リンク経由で到達した項目は削除できません (リンク先を直接開いてください)".into()
+            }
+            DeleteReason::NotFound { path } => format!("対象が存在しません: {path}"),
+            DeleteReason::StatFailed { source } => {
+                format!("対象を確認できません: {}", source.message())
+            }
+            DeleteReason::ScanFileIdMissing => {
+                "走査時にファイル識別情報を取得できなかったため (ネットワークファイルシステム上を含む)、削除を中止しました"
+                    .into()
+            }
+            DeleteReason::FileIdUnavailable => {
+                "削除対象のファイル識別情報を取得できないため、削除を中止しました".into()
+            }
+            DeleteReason::Replaced => {
+                "走査時から対象が置き換わっています (削除を中止しました)".into()
+            }
+            DeleteReason::BecameLink => "対象がリンクに変わっています (削除を中止しました)".into(),
+            DeleteReason::BecameNotLink => {
+                "対象がリンクではなくなっています (削除を中止しました)".into()
+            }
+            DeleteReason::ProtectedPath { detail } => detail.clone(),
+            DeleteReason::KindNotDir => "対象がフォルダではなくなっています".into(),
+            DeleteReason::KindNotFile => {
+                "対象がフォルダに変わっています (削除を中止しました)".into()
+            }
+            DeleteReason::KindNotSpecial => "対象の種類が変わっています (削除を中止しました)".into(),
+            DeleteReason::ReparseInDirPath => {
+                "リンク / 再解析ポイントは通常のフォルダ削除では削除できません".into()
+            }
+            DeleteReason::NotEmpty => {
+                "フォルダが空ではないため削除しませんでした (表示されていない項目を含む可能性があります)"
+                    .into()
+            }
+            DeleteReason::MountBusy => {
+                "マウントポイントまたは使用中のため削除しませんでした".into()
+            }
+            DeleteReason::AlreadyGone { source } => format!(
+                "対象は既に存在しません。他のプロセスが削除した可能性があります: {}",
+                source.message()
+            ),
+            DeleteReason::RemoveFailed { source } => {
+                format!("削除に失敗: {}", source.message())
+            }
+            DeleteReason::HandleUnavailable { source } => format!(
+                "削除用ハンドルを取得できないため、削除を中止しました: {}",
+                source.message()
+            ),
+            DeleteReason::HandleInfoUnavailable { source } => format!(
+                "削除対象のファイル情報を取得できないため、削除を中止しました: {}",
+                source.message()
+            ),
+            DeleteReason::FsNameUnavailable { source } => format!(
+                "ファイルシステムを確認できないため、削除を中止しました: {}",
+                source.message()
+            ),
+            DeleteReason::ReparsePoint => {
+                "対象がリンク / 再解析ポイントのため、削除を中止しました".into()
+            }
+            DeleteReason::ReadOnly => {
+                "読み取り専用ファイルは削除できません (属性は変更しません)".into()
+            }
+            DeleteReason::HardLinked { links } => {
+                format!("ハードリンク数が {links} のため、削除を中止しました")
+            }
+            DeleteReason::UnsupportedFs { fs } => {
+                format!("NTFS以外のファイルシステムでは削除できません: {fs}")
+            }
+            DeleteReason::DispositionFailed { source, close } => {
+                let mut message = format!("削除指示に失敗しました: {}", source.message());
+                if let Some(close) = close {
+                    message.push_str(&format!(
+                        " / ハンドルの解放にも失敗しました: {}",
+                        close.message()
+                    ));
+                }
+                message
+            }
+            DeleteReason::CloseFailed { source } => format!(
+                "削除指示は成功しましたが、ハンドルの解放に失敗しました。ファイルの状態を確認できません: {}",
+                source.message()
+            ),
+            DeleteReason::StatusCheckFailed { source } => format!(
+                "削除指示は成功しましたが、対象パスの状態を確認できません: {}",
+                source.message()
+            ),
+            DeleteReason::DeleteStatusUnknown { detail } => {
+                format!("削除指示は成功しましたが、最終状態を確認できません: {}", detail.message())
+            }
+            DeleteReason::LinkHandleUnavailable { source } => format!(
+                "リンクの削除用ハンドルを取得できないため、削除を中止しました: {}",
+                source.message()
+            ),
+            DeleteReason::LinkInfoUnavailable { source } => format!(
+                "リンクのファイル情報を取得できないため、削除を中止しました: {}",
+                source.message()
+            ),
+            DeleteReason::LinkTagUnavailable { source } => format!(
+                "リンクの再解析情報を取得できないため、削除を中止しました: {}",
+                source.message()
+            ),
+            DeleteReason::NotReparsePoint => {
+                "対象がリンク / 再解析ポイントではないため、削除を中止しました".into()
+            }
+            DeleteReason::LinkDirectoryMismatch => {
+                "リンクの DIRECTORY 属性が一致しないため、削除を中止しました".into()
+            }
+            DeleteReason::LinkKindMismatch => {
+                "走査時の種別とリンクの DIRECTORY 属性が一致しないため、削除を中止しました".into()
+            }
+            DeleteReason::LinkReadOnly => {
+                "読み取り専用のリンクは削除できません (属性は変更しません)".into()
+            }
+            DeleteReason::LinkHardLinked { links } => {
+                format!("ハードリンク数が {links} のリンクは削除できません")
+            }
+            DeleteReason::LinkUnsupportedFs { fs } => {
+                format!("NTFS以外のファイルシステム上のリンクは削除できません: {fs}")
+            }
+            DeleteReason::JunctionNotDirectory => {
+                "ジャンクションの DIRECTORY 属性がないため、削除を中止しました".into()
+            }
+            DeleteReason::UnknownReparseTag { tag } => {
+                format!("未対応の再解析ポイント (タグ {tag:#010x}) のため、削除を中止しました")
+            }
+            DeleteReason::LinkDispositionFailed { source, close } => {
+                let mut message = format!("リンクの削除指示に失敗しました: {}", source.message());
+                if let Some(close) = close {
+                    message.push_str(&format!(
+                        " / ハンドルの解放にも失敗しました: {}",
+                        close.message()
+                    ));
+                }
+                message
+            }
+            DeleteReason::LinkCloseFailed { source } => format!(
+                "リンクの削除指示は成功しましたが、ハンドルの解放に失敗しました。リンクの状態を確認できません: {}",
+                source.message()
+            ),
+        }
+    }
+}
+
 /// 削除処理の結果。安全性条件を満たさない場合と、実行して失敗した場合、
 /// 最終状態を確定できない場合を区別する。
+///
+/// ペイロードは `DeleteReason` に型付き化した (A案)。移行ガイド:
+/// `Refused(String)` 等の構築は `Refused(DeleteReason::...)` への変更が必要。
+/// 判定ロジック (削除可否・状態) は型化前後で不変である。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeleteError {
     /// 安全性条件を満たさず、削除処理を実行していない。
-    Refused(String),
+    Refused(DeleteReason),
     /// 削除処理を実行したが、失敗を確認できた。
-    Failed(String),
+    Failed(DeleteReason),
     /// 複数対象のうち一部だけ削除された。0.5.x では発生しない。
-    Partial(String),
+    Partial(DeleteReason),
     /// 削除指示後の状態を確定できない。
-    Unknown(String),
+    Unknown(DeleteReason),
 }
 
 impl DeleteError {
-    pub fn message(&self) -> &str {
+    /// 削除の状態。
+    pub fn state(&self) -> DeleteState {
         match self {
-            DeleteError::Refused(message)
-            | DeleteError::Failed(message)
-            | DeleteError::Partial(message)
-            | DeleteError::Unknown(message) => message,
+            DeleteError::Refused(_) => DeleteState::Refused,
+            DeleteError::Failed(_) => DeleteState::Failed,
+            DeleteError::Partial(_) => DeleteState::Partial,
+            DeleteError::Unknown(_) => DeleteState::Unknown,
         }
+    }
+
+    /// 正本 (日本語) の文言。
+    ///
+    /// Locale に依存しない固定文言。Locale 別の表示は L1.5-D の l10n に置き換える。
+    /// JSON には出力しない。
+    pub fn message(&self) -> String {
+        match self {
+            DeleteError::Refused(reason)
+            | DeleteError::Failed(reason)
+            | DeleteError::Partial(reason)
+            | DeleteError::Unknown(reason) => reason.message(),
+        }
+    }
+
+    /// 理由の詳細。
+    pub fn reason(&self) -> &DeleteReason {
+        match self {
+            DeleteError::Refused(reason)
+            | DeleteError::Failed(reason)
+            | DeleteError::Partial(reason)
+            | DeleteError::Unknown(reason) => reason,
+        }
+    }
+
+    /// 安定した reason code (英語のスネークケース)。
+    ///
+    /// dskr 独自の識別子であり、OS のエラーコードとは別物。
+    pub fn code(&self) -> &'static str {
+        self.reason().code()
     }
 
     /// メッセージに指定した文字列が含まれるか。テストと表示用。
@@ -67,23 +485,23 @@ impl DeleteError {
         self.message().contains(needle)
     }
 
-    fn refused(message: impl Into<String>) -> Self {
-        DeleteError::Refused(message.into())
+    fn refused(reason: DeleteReason) -> Self {
+        DeleteError::Refused(reason)
     }
 
-    fn failed(message: impl Into<String>) -> Self {
-        DeleteError::Failed(message.into())
+    fn failed(reason: DeleteReason) -> Self {
+        DeleteError::Failed(reason)
     }
 
     #[allow(dead_code)]
-    fn unknown(message: impl Into<String>) -> Self {
-        DeleteError::Unknown(message.into())
+    fn unknown(reason: DeleteReason) -> Self {
+        DeleteError::Unknown(reason)
     }
 }
 
 impl fmt::Display for DeleteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.message())
+        f.write_str(&self.message())
     }
 }
 
@@ -113,9 +531,7 @@ pub fn check_target(
     through_link: bool,
 ) -> Result<NodeKind, DeleteError> {
     if through_link {
-        return Err(DeleteError::refused(
-            "リンク経由で到達した項目は削除できません (リンク先を直接開いてください)",
-        ));
+        return Err(DeleteError::refused(DeleteReason::ThroughLink));
     }
     verify_target(path, kind, expected, expected_link_like).map(|(kind, _)| kind)
 }
@@ -133,40 +549,39 @@ fn verify_target(
     let fs_path = deletable_path(path);
     let md = fs::symlink_metadata(&fs_path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            DeleteError::refused(format!("対象が存在しません: {}", path.display()))
+            DeleteError::refused(DeleteReason::NotFound {
+                path: path.display().to_string(),
+            })
         } else {
-            DeleteError::refused(format!("対象を確認できません: {e}"))
+            DeleteError::refused(DeleteReason::StatFailed {
+                source: OsError::from_io(&e),
+            })
         }
     })?;
     let ft = md.file_type();
     let link_like = ft.is_symlink() || platform::is_reparse_point(&md);
 
     if !expected.is_known() {
-        return Err(DeleteError::refused(
-            "走査時にファイル識別情報を取得できなかったため (ネットワークファイルシステム上を含む)、削除を中止しました",
-        ));
+        return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
     let Some(current) = platform::file_id(&md, &fs_path, link_like) else {
-        return Err(DeleteError::refused(
-            "削除対象のファイル識別情報を取得できないため、削除を中止しました",
-        ));
+        return Err(DeleteError::refused(DeleteReason::FileIdUnavailable));
     };
     if current != expected {
-        return Err(DeleteError::refused(
-            "走査時から対象が置き換わっています (削除を中止しました)",
-        ));
+        return Err(DeleteError::refused(DeleteReason::Replaced));
     }
     if link_like != expected_link_like {
         return Err(DeleteError::refused(if link_like {
-            "対象がリンクに変わっています (削除を中止しました)"
+            DeleteReason::BecameLink
         } else {
-            "対象がリンクではなくなっています (削除を中止しました)"
+            DeleteReason::BecameNotLink
         }));
     }
 
     // ネットワーク / Unknown は上の ID 検査で拒否済み。ここではローカルと
     // 確認できた対象だけを canonicalize し、保護パスを判定する。
-    protected::check_protected_path(path, link_like).map_err(DeleteError::Refused)?;
+    protected::check_protected_path(path, link_like)
+        .map_err(|detail| DeleteError::Refused(DeleteReason::ProtectedPath { detail }))?;
 
     // リンク・ジャンクションは、記録上の種別にかかわらずリンク自身だけを消す。
     // 走査後に通常ファイルからリンクへ変わった場合は、上の ID 照合で拒否される。
@@ -176,21 +591,19 @@ fn verify_target(
         match kind {
             NodeKind::Dir => {
                 if !ft.is_dir() {
-                    return Err(DeleteError::refused("対象がフォルダではなくなっています"));
+                    return Err(DeleteError::refused(DeleteReason::KindNotDir));
                 }
                 NodeKind::Dir
             }
             NodeKind::File => {
                 if ft.is_dir() {
-                    return Err(DeleteError::refused(
-                        "対象がフォルダに変わっています (削除を中止しました)",
-                    ));
+                    return Err(DeleteError::refused(DeleteReason::KindNotFile));
                 }
                 NodeKind::File
             }
             NodeKind::Blocked => {
                 if !ft.is_dir() {
-                    return Err(DeleteError::refused("対象がフォルダではなくなっています"));
+                    return Err(DeleteError::refused(DeleteReason::KindNotDir));
                 }
                 NodeKind::Blocked
             }
@@ -199,9 +612,7 @@ fn verify_target(
                 // ディレクトリは、リンク追従の重複として Other になった実体を
                 // 空のときだけ削除できる既存動作を維持する。
                 if ft.is_file() {
-                    return Err(DeleteError::refused(
-                        "対象の種類が変わっています (削除を中止しました)",
-                    ));
+                    return Err(DeleteError::refused(DeleteReason::KindNotSpecial));
                 }
                 NodeKind::Other
             }
@@ -229,9 +640,7 @@ pub fn remove_target(
     #[cfg(windows)]
     let recorded_kind = kind;
     if through_link {
-        return Err(DeleteError::refused(
-            "リンク経由で到達した項目は削除できません (リンク先を直接開いてください)",
-        ));
+        return Err(DeleteError::refused(DeleteReason::ThroughLink));
     }
     let (kind, md) = verify_target(path, kind, expected, expected_link_like)?;
 
@@ -251,9 +660,7 @@ pub fn remove_target(
 
     // 再解析ポイントが通常のディレクトリ経路に流れ込んだ場合は削除しない。
     if platform::is_reparse_point(&md) {
-        return Err(DeleteError::refused(
-            "リンク / 再解析ポイントは通常のフォルダ削除では削除できません",
-        ));
+        return Err(DeleteError::refused(DeleteReason::ReparseInDirPath));
     }
 
     let fs_path = deletable_path(path);
@@ -272,23 +679,21 @@ pub fn remove_target(
 fn remove_empty_dir(path: &Path) -> Result<(), DeleteError> {
     match fs::remove_dir(path) {
         Ok(()) => Ok(()),
-        Err(e) if is_dir_not_empty(&e) => Err(DeleteError::refused(
-            "フォルダが空ではないため削除しませんでした (表示されていない項目を含む可能性があります)",
-        )),
-        Err(e) if is_mount_busy(&e) => Err(DeleteError::refused(
-            "マウントポイントまたは使用中のため削除しませんでした",
-        )),
+        Err(e) if is_dir_not_empty(&e) => Err(DeleteError::refused(DeleteReason::NotEmpty)),
+        Err(e) if is_mount_busy(&e) => Err(DeleteError::refused(DeleteReason::MountBusy)),
         Err(e) => Err(map_remove_file_error(e)),
     }
 }
 
 fn map_remove_file_error(e: std::io::Error) -> DeleteError {
     if e.kind() == std::io::ErrorKind::NotFound {
-        DeleteError::failed(format!(
-            "対象は既に存在しません。他のプロセスが削除した可能性があります: {e}"
-        ))
+        DeleteError::failed(DeleteReason::AlreadyGone {
+            source: OsError::from_io(&e),
+        })
     } else {
-        DeleteError::failed(format!("削除に失敗: {e}"))
+        DeleteError::failed(DeleteReason::RemoveFailed {
+            source: OsError::from_io(&e),
+        })
     }
 }
 
@@ -324,44 +729,41 @@ fn validate_handle_info(
     info: &BY_HANDLE_FILE_INFORMATION,
     expected: FileId,
     fs_name: &str,
-) -> Result<(), String> {
+) -> Result<(), DeleteReason> {
     if !expected.is_known() {
-        return Err(
-            "走査時にファイル識別情報を取得できなかったため (ネットワークファイルシステム上を含む)、削除を中止しました"
-                .into(),
-        );
+        return Err(DeleteReason::ScanFileIdMissing);
     }
 
     let volume = info.dwVolumeSerialNumber as u64;
     let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
     if volume != expected.volume || index != expected.index {
-        return Err("走査時から対象が置き換わっています (削除を中止しました)".into());
+        return Err(DeleteReason::Replaced);
     }
 
     if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-        return Err("対象がフォルダに変わっています (削除を中止しました)".into());
+        return Err(DeleteReason::KindNotFile);
     }
     if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err("対象がリンク / 再解析ポイントのため、削除を中止しました".into());
+        return Err(DeleteReason::ReparsePoint);
     }
     if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
-        return Err("読み取り専用ファイルは削除できません (属性は変更しません)".into());
+        return Err(DeleteReason::ReadOnly);
     }
     if info.nNumberOfLinks != 1 {
-        return Err(format!(
-            "ハードリンク数が {} のため、削除を中止しました",
-            info.nNumberOfLinks
-        ));
+        return Err(DeleteReason::HardLinked {
+            links: info.nNumberOfLinks,
+        });
     }
     if !fs_name.eq_ignore_ascii_case("NTFS") {
-        return Err(format!(
-            "NTFS以外のファイルシステムでは削除できません: {fs_name}"
-        ));
+        return Err(DeleteReason::UnsupportedFs {
+            fs: fs_name.to_owned(),
+        });
     }
     Ok(())
 }
 
-#[cfg(windows)]
+/// Windows のエラーを表示用の文字列にする (テストのアサートメッセージ用)。
+#[cfg(all(windows, test))]
 fn windows_error(code: u32) -> String {
     std::io::Error::from_raw_os_error(code as i32).to_string()
 }
@@ -420,7 +822,7 @@ impl Drop for DeleteHandle {
 }
 
 #[cfg(windows)]
-fn volume_fs_name(handle: HANDLE) -> Result<String, String> {
+fn volume_fs_name(handle: HANDLE) -> Result<String, DeleteReason> {
     let mut serial: u32 = 0;
     let mut max_component: u32 = 0;
     let mut fs_flags: u32 = 0;
@@ -439,10 +841,9 @@ fn volume_fs_name(handle: HANDLE) -> Result<String, String> {
         )
     };
     if ok == 0 {
-        return Err(format!(
-            "ファイルシステムを確認できないため、削除を中止しました: {}",
-            windows_error(last_error())
-        ));
+        return Err(DeleteReason::FsNameUnavailable {
+            source: OsError::from_raw(last_error()),
+        });
     }
     let len = fs_name
         .iter()
@@ -484,28 +885,26 @@ fn verify_deleted_status(
         Ok(md) => md,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => {
-            return Err(DeleteError::unknown(format!(
-                "削除指示は成功しましたが、対象パスの状態を確認できません: {e}"
-            )));
+            return Err(DeleteError::unknown(DeleteReason::StatusCheckFailed {
+                source: OsError::from_io(&e),
+            }));
         }
     };
 
     let current_link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
     let detail = if current_link_like != expected_link_like {
-        "対象の種類が変わっています".to_string()
+        DeleteStatusDetail::KindChanged
     } else {
         match platform::file_id(&md, fs_path, current_link_like) {
-            Some(id) if id == expected => {
-                "同じ FileId が残っています (他のハンドルが開いている可能性があります)".to_string()
-            }
-            Some(_) => "別の FileId に置き換わっています".to_string(),
-            None => "FileId を取得できません".to_string(),
+            Some(id) if id == expected => DeleteStatusDetail::SameFileId,
+            Some(_) => DeleteStatusDetail::ReplacedFileId,
+            None => DeleteStatusDetail::FileIdUnavailable,
         }
     };
 
-    Err(DeleteError::unknown(format!(
-        "削除指示は成功しましたが、最終状態を確認できません: {detail}"
-    )))
+    Err(DeleteError::unknown(DeleteReason::DeleteStatusUnknown {
+        detail,
+    }))
 }
 
 /// Windows ローカル NTFS の通常ファイルを、同一ハンドルで検証して削除する。
@@ -514,9 +913,7 @@ fn verify_deleted_status(
 #[cfg(windows)]
 fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteError> {
     if !expected.is_known() {
-        return Err(DeleteError::refused(
-            "走査時にファイル識別情報を取得できなかったため (ネットワークファイルシステム上を含む)、削除を中止しました",
-        ));
+        return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
 
     let fs_path = deletable_path(path);
@@ -533,41 +930,34 @@ fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteErro
         )
     };
     if raw == INVALID_HANDLE_VALUE || raw.is_null() {
-        return Err(DeleteError::refused(format!(
-            "削除用ハンドルを取得できないため、削除を中止しました: {}",
-            windows_error(last_error())
-        )));
+        return Err(DeleteError::refused(DeleteReason::HandleUnavailable {
+            source: OsError::from_raw(last_error()),
+        }));
     }
     let mut handle = DeleteHandle::new(raw);
 
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     if unsafe { GetFileInformationByHandle(handle.raw(), &mut info) } == 0 {
-        return Err(DeleteError::refused(format!(
-            "削除対象のファイル情報を取得できないため、削除を中止しました: {}",
-            windows_error(last_error())
-        )));
+        return Err(DeleteError::refused(DeleteReason::HandleInfoUnavailable {
+            source: OsError::from_raw(last_error()),
+        }));
     }
     let fs_name = volume_fs_name(handle.raw()).map_err(DeleteError::Refused)?;
     validate_handle_info(&info, expected, &fs_name).map_err(DeleteError::Refused)?;
 
     if let Err(code) = set_delete_disposition(handle.raw()) {
         let close = handle.close();
-        let mut message = format!("削除指示に失敗しました: {}", windows_error(code));
-        if let Err(close_code) = close {
-            message.push_str(&format!(
-                " / ハンドルの解放にも失敗しました: {}",
-                windows_error(close_code)
-            ));
-        }
-        return Err(DeleteError::failed(message));
+        return Err(DeleteError::failed(DeleteReason::DispositionFailed {
+            source: OsError::from_raw(code),
+            close: close.err().map(OsError::from_raw),
+        }));
     }
 
     match handle.close() {
         Ok(()) => verify_deleted_status(&fs_path, expected, false),
-        Err(code) => Err(DeleteError::unknown(format!(
-            "削除指示は成功しましたが、ハンドルの解放に失敗しました。ファイルの状態を確認できません: {}",
-            windows_error(code)
-        ))),
+        Err(code) => Err(DeleteError::unknown(DeleteReason::CloseFailed {
+            source: OsError::from_raw(code),
+        })),
     }
 }
 
@@ -590,30 +980,27 @@ fn validate_link_handle_info(
     expected: FileId,
     fs_name: &str,
     recorded_kind: NodeKind,
-) -> Result<(), String> {
+) -> Result<(), DeleteReason> {
     if !expected.is_known() {
-        return Err(
-            "走査時にファイル識別情報を取得できなかったため (ネットワークファイルシステム上を含む)、削除を中止しました"
-                .into(),
-        );
+        return Err(DeleteReason::ScanFileIdMissing);
     }
 
     let volume = info.dwVolumeSerialNumber as u64;
     let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
     if volume != expected.volume || index != expected.index {
-        return Err("走査時から対象が置き換わっています (削除を中止しました)".into());
+        return Err(DeleteReason::Replaced);
     }
 
     let info_reparse = info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
     let tag_reparse = tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
     if !info_reparse || !tag_reparse {
-        return Err("対象がリンク / 再解析ポイントではないため、削除を中止しました".into());
+        return Err(DeleteReason::NotReparsePoint);
     }
 
     let info_directory = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
     let tag_directory = tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
     if info_directory != tag_directory {
-        return Err("リンクの DIRECTORY 属性が一致しないため、削除を中止しました".into());
+        return Err(DeleteReason::LinkDirectoryMismatch);
     }
 
     // `NodeKind::Other` はファイルリンク・ディレクトリリンク・ジャンクションを
@@ -626,26 +1013,23 @@ fn validate_link_handle_info(
         NodeKind::Other | NodeKind::Blocked => None,
     };
     if expected_directory.is_some_and(|expected| expected != info_directory) {
-        return Err(
-            "走査時の種別とリンクの DIRECTORY 属性が一致しないため、削除を中止しました".into(),
-        );
+        return Err(DeleteReason::LinkKindMismatch);
     }
 
     if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0
         || tag.FileAttributes & FILE_ATTRIBUTE_READONLY != 0
     {
-        return Err("読み取り専用のリンクは削除できません (属性は変更しません)".into());
+        return Err(DeleteReason::LinkReadOnly);
     }
     if info.nNumberOfLinks != 1 {
-        return Err(format!(
-            "ハードリンク数が {} のリンクは削除できません",
-            info.nNumberOfLinks
-        ));
+        return Err(DeleteReason::LinkHardLinked {
+            links: info.nNumberOfLinks,
+        });
     }
     if !fs_name.eq_ignore_ascii_case("NTFS") {
-        return Err(format!(
-            "NTFS以外のファイルシステム上のリンクは削除できません: {fs_name}"
-        ));
+        return Err(DeleteReason::LinkUnsupportedFs {
+            fs: fs_name.to_owned(),
+        });
     }
 
     match tag.ReparseTag {
@@ -655,13 +1039,11 @@ fn validate_link_handle_info(
         }
         IO_REPARSE_TAG_MOUNT_POINT => {
             if !info_directory {
-                return Err("ジャンクションの DIRECTORY 属性がないため、削除を中止しました".into());
+                return Err(DeleteReason::JunctionNotDirectory);
             }
         }
         other => {
-            return Err(format!(
-                "未対応の再解析ポイント (タグ {other:#010x}) のため、削除を中止しました"
-            ));
+            return Err(DeleteReason::UnknownReparseTag { tag: other });
         }
     }
     Ok(())
@@ -681,9 +1063,7 @@ fn remove_link_by_handle(
     recorded_kind: NodeKind,
 ) -> Result<(), DeleteError> {
     if !expected.is_known() {
-        return Err(DeleteError::refused(
-            "走査時にファイル識別情報を取得できなかったため (ネットワークファイルシステム上を含む)、削除を中止しました",
-        ));
+        return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
 
     let fs_path = deletable_path(path);
@@ -700,19 +1080,17 @@ fn remove_link_by_handle(
         )
     };
     if raw == INVALID_HANDLE_VALUE || raw.is_null() {
-        return Err(DeleteError::refused(format!(
-            "リンクの削除用ハンドルを取得できないため、削除を中止しました: {}",
-            windows_error(last_error())
-        )));
+        return Err(DeleteError::refused(DeleteReason::LinkHandleUnavailable {
+            source: OsError::from_raw(last_error()),
+        }));
     }
     let mut handle = DeleteHandle::new(raw);
 
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     if unsafe { GetFileInformationByHandle(handle.raw(), &mut info) } == 0 {
-        return Err(DeleteError::refused(format!(
-            "リンクのファイル情報を取得できないため、削除を中止しました: {}",
-            windows_error(last_error())
-        )));
+        return Err(DeleteError::refused(DeleteReason::LinkInfoUnavailable {
+            source: OsError::from_raw(last_error()),
+        }));
     }
 
     let mut tag: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
@@ -725,10 +1103,9 @@ fn remove_link_by_handle(
         )
     };
     if ok == 0 {
-        return Err(DeleteError::refused(format!(
-            "リンクの再解析情報を取得できないため、削除を中止しました: {}",
-            windows_error(last_error())
-        )));
+        return Err(DeleteError::refused(DeleteReason::LinkTagUnavailable {
+            source: OsError::from_raw(last_error()),
+        }));
     }
 
     let fs_name = volume_fs_name(handle.raw()).map_err(DeleteError::Refused)?;
@@ -737,22 +1114,17 @@ fn remove_link_by_handle(
 
     if let Err(code) = set_delete_disposition(handle.raw()) {
         let close = handle.close();
-        let mut message = format!("リンクの削除指示に失敗しました: {}", windows_error(code));
-        if let Err(close_code) = close {
-            message.push_str(&format!(
-                " / ハンドルの解放にも失敗しました: {}",
-                windows_error(close_code)
-            ));
-        }
-        return Err(DeleteError::failed(message));
+        return Err(DeleteError::failed(DeleteReason::LinkDispositionFailed {
+            source: OsError::from_raw(code),
+            close: close.err().map(OsError::from_raw),
+        }));
     }
 
     match handle.close() {
         Ok(()) => verify_deleted_status(&fs_path, expected, true),
-        Err(code) => Err(DeleteError::unknown(format!(
-            "リンクの削除指示は成功しましたが、ハンドルの解放に失敗しました。リンクの状態を確認できません: {}",
-            windows_error(code)
-        ))),
+        Err(code) => Err(DeleteError::unknown(DeleteReason::LinkCloseFailed {
+            source: OsError::from_raw(code),
+        })),
     }
 }
 
@@ -958,6 +1330,55 @@ mod tests {
 
         assert!(!link.exists());
         assert!(target.exists());
+    }
+
+    #[test]
+    fn delete_error_exposes_state_and_reason_code() {
+        // 状態 (Refused / Failed / Unknown) と reason code は、文言と別に安定して
+        // 参照できる。文言の一部一致 (contains) から code 比較への移行先。
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::create_dir_all(victim.join("nested")).unwrap();
+        fs::write(victim.join("nested").join("a.bin"), b"x").unwrap();
+        let (id, link_like) = id_of(&victim);
+
+        let err = remove_target(&victim, NodeKind::Dir, id, link_like, false).unwrap_err();
+        assert_eq!(err.state(), DeleteState::Refused);
+        assert_eq!(err.code(), "not_empty");
+        assert!(matches!(err.reason(), DeleteReason::NotEmpty));
+
+        let missing = dir.path().join("missing.txt");
+        let err =
+            remove_target(&missing, NodeKind::File, FileId::UNKNOWN, false, false).unwrap_err();
+        // 存在確認は ID 照合より先に行われる。
+        assert_eq!(err.state(), DeleteState::Refused);
+        assert_eq!(err.code(), "not_found");
+
+        let existing = dir.path().join("existing.txt");
+        fs::write(&existing, b"x").unwrap();
+        let err =
+            remove_target(&existing, NodeKind::File, FileId::UNKNOWN, false, false).unwrap_err();
+        // 走査時に ID を取得できていない対象は拒否する。
+        assert_eq!(err.state(), DeleteState::Refused);
+        assert_eq!(err.code(), "scan_file_id_missing");
+
+        let link_err =
+            remove_target(&dir.path().join("x"), NodeKind::File, id, link_like, true).unwrap_err();
+        assert_eq!(link_err.code(), "through_link");
+        assert_eq!(link_err.reason().code(), "through_link");
+        // reason code は OS のエラーコードや存在確認の結果とは別物。
+        assert!(link_err.reason().code() != "not_found");
+    }
+
+    #[test]
+    fn delete_status_detail_messages_are_stable() {
+        // Windows の pending delete 等で使う詳細文言。OS 固有のテストは cfg で分岐する。
+        let detail = DeleteStatusDetail::SameFileId.message();
+        assert!(detail.contains("FileId"), "{detail}");
+        assert_eq!(
+            DeleteStatusDetail::KindChanged.message(),
+            "対象の種類が変わっています"
+        );
     }
 
     #[cfg(unix)]
@@ -1383,38 +1804,54 @@ mod tests {
         fn handle_validation_rejects_directory_reparse_readonly_and_links() {
             let mut info = info_for(id());
             info.dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
-            assert!(validate_handle_info(&info, id(), "NTFS")
-                .unwrap_err()
-                .contains("フォルダ"));
+            assert_eq!(
+                validate_handle_info(&info, id(), "NTFS")
+                    .unwrap_err()
+                    .code(),
+                "kind_not_file"
+            );
 
             info = info_for(id());
             info.dwFileAttributes = FILE_ATTRIBUTE_REPARSE_POINT;
-            assert!(validate_handle_info(&info, id(), "NTFS")
-                .unwrap_err()
-                .contains("リンク"));
+            assert_eq!(
+                validate_handle_info(&info, id(), "NTFS")
+                    .unwrap_err()
+                    .code(),
+                "reparse_point"
+            );
 
             info = info_for(id());
             info.dwFileAttributes = FILE_ATTRIBUTE_READONLY;
-            assert!(validate_handle_info(&info, id(), "NTFS")
-                .unwrap_err()
-                .contains("読み取り専用"));
+            assert_eq!(
+                validate_handle_info(&info, id(), "NTFS")
+                    .unwrap_err()
+                    .code(),
+                "read_only"
+            );
 
             info = info_for(id());
             info.nNumberOfLinks = 2;
-            assert!(validate_handle_info(&info, id(), "NTFS")
-                .unwrap_err()
-                .contains("ハードリンク"));
+            assert_eq!(
+                validate_handle_info(&info, id(), "NTFS")
+                    .unwrap_err()
+                    .code(),
+                "hard_linked"
+            );
         }
 
         #[test]
         fn handle_validation_rejects_non_ntfs() {
             let info = info_for(id());
-            assert!(validate_handle_info(&info, id(), "FAT32")
-                .unwrap_err()
-                .contains("NTFS"));
-            assert!(validate_handle_info(&info, id(), "")
-                .unwrap_err()
-                .contains("NTFS"));
+            assert_eq!(
+                validate_handle_info(&info, id(), "FAT32")
+                    .unwrap_err()
+                    .code(),
+                "unsupported_fs"
+            );
+            assert_eq!(
+                validate_handle_info(&info, id(), "").unwrap_err().code(),
+                "unsupported_fs"
+            );
         }
 
         #[test]
@@ -1571,7 +2008,7 @@ mod tests {
             let tag = link_tag(IO_REPARSE_TAG_MOUNT_POINT, false, false);
             let err =
                 validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
-            assert!(err.contains("DIRECTORY"), "{err}");
+            assert_eq!(err.code(), "junction_not_directory");
         }
 
         #[test]
@@ -1580,7 +2017,7 @@ mod tests {
             let tag = link_tag(0x9000_001A, true, false);
             let err =
                 validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
-            assert!(err.contains("未対応の再解析ポイント"), "{err}");
+            assert_eq!(err.code(), "unknown_reparse_tag");
         }
 
         #[test]
@@ -1593,7 +2030,7 @@ mod tests {
             };
             let err =
                 validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
-            assert!(err.contains("リンク"), "{err}");
+            assert_eq!(err.code(), "not_reparse_point");
         }
 
         #[test]
@@ -1602,43 +2039,46 @@ mod tests {
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
             let err =
                 validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
-            assert!(err.contains("DIRECTORY"), "{err}");
+            assert_eq!(err.code(), "link_directory_mismatch");
 
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, true, false);
             let err =
                 validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::File).unwrap_err();
-            assert!(err.contains("走査時の種別"), "{err}");
+            assert_eq!(err.code(), "link_kind_mismatch");
             let info = link_info(id(), false, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
             let err =
                 validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Dir).unwrap_err();
-            assert!(err.contains("走査時の種別"), "{err}");
+            assert_eq!(err.code(), "link_kind_mismatch");
         }
 
         #[test]
         fn link_validation_rejects_readonly_hardlink_and_non_ntfs() {
             let info = link_info(id(), false, true, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, true);
-            assert!(
+            assert_eq!(
                 validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other)
                     .unwrap_err()
-                    .contains("読み取り専用")
+                    .code(),
+                "link_read_only"
             );
 
             let info = link_info(id(), false, false, 2);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
-            assert!(
+            assert_eq!(
                 validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other)
                     .unwrap_err()
-                    .contains("ハードリンク")
+                    .code(),
+                "link_hard_linked"
             );
 
             let info = link_info(id(), false, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
-            assert!(
+            assert_eq!(
                 validate_link_handle_info(&info, &tag, id(), "FAT32", NodeKind::Other)
                     .unwrap_err()
-                    .contains("NTFS")
+                    .code(),
+                "link_unsupported_fs"
             );
         }
 
