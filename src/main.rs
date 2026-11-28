@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io::{stdout, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -5,7 +6,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::Parser;
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -15,11 +15,13 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use dskr::app::App;
+use dskr::cli;
 use dskr::cli::{
     Cli, ColorArg, LoadPreset, LoadValues, MetricOpt, OutputFormatArg, ProfileOpt, UnitArg,
     UnitSystemArg,
 };
 use dskr::format::{parse_size, SizeFormat, UnitDisplay, UnitSystem};
+use dskr::locale::{self, Locale};
 use dskr::output::{self, OutputFormat, OutputOptions};
 use dskr::path::{classify_root, RootKind};
 use dskr::report::{self, ReportMeta};
@@ -34,7 +36,39 @@ enum ScanMsg {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    // help / version の表示言語だけを決める pre-scan。
+    // 通常の引数解釈の唯一の正は clap であり、pre-scan はここでしか使わない。
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let (help_locale, pre_scan_invalid) = locale::locale_for_help(&args);
+
+    let cli = match cli::try_parse_with(help_locale) {
+        Ok(cli) => cli,
+        Err(e) => {
+            // help / version を表示する場合に限り、pre-scan の DSKR_LANG 警告を出す。
+            // 警告は stderr、help / version は stdout。順序は保証しない。
+            if !e.use_stderr() {
+                if let Some(value) = &pre_scan_invalid {
+                    eprintln!("{}", help_locale.invalid_dskr_lang_warning(value));
+                }
+            }
+            e.exit()
+        }
+    };
+
+    // 通常実行の Locale。`--lang` が指定されている場合は下位候補を評価しないため、
+    // DSKR_LANG の警告も出さない。
+    let (locale, invalid_dskr_lang) = match cli.lang {
+        Some(lang) => (Locale::from(lang), None),
+        None => {
+            let resolved = locale::resolve_from_env(locale::os_locale());
+            (resolved.locale, resolved.invalid_dskr_lang)
+        }
+    };
+    if let Some(value) = &invalid_dskr_lang {
+        // 警告は解決後の Locale で stderr に出す。stdout はレポート / JSON / CSV 専用。
+        eprintln!("{}", locale.invalid_dskr_lang_warning(value));
+    }
+
     match try_main(cli) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(130) => {
