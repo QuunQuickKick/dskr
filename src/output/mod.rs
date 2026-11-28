@@ -10,6 +10,7 @@ use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
 use crate::format::{human_count, pct, sanitize_display, SizeFormat};
+use crate::locale::Locale;
 use crate::report::ReportMeta;
 use crate::scan::engine::ScanOutcome;
 use crate::scan::node::{NodeKind, Tree};
@@ -95,6 +96,8 @@ pub struct OutputOptions {
     pub ascii: bool,
     pub color: bool,
     pub metric_alloc: bool,
+    /// 人間向け表示 (text / Markdown / HTML) の言語。JSON / CSV には使わない。
+    pub locale: Locale,
 }
 
 impl OutputOptions {
@@ -106,12 +109,9 @@ impl OutputOptions {
         }
     }
 
+    /// サイズの種類の表示名。機械処理用の値 (`allocated` / `logical`) とは別物。
     pub fn metric_label(&self) -> &'static str {
-        if self.metric_alloc {
-            "ディスク使用量"
-        } else {
-            "見かけのサイズ"
-        }
+        crate::l10n::metric_label(self.locale, self.metric_alloc)
     }
 }
 
@@ -476,15 +476,6 @@ pub(crate) fn md_code(s: &str) -> String {
     out
 }
 
-fn root_kind_display(kind: &str) -> &str {
-    match kind {
-        "local" => "ローカル",
-        "unc" => "ネットワーク (UNC)",
-        "mapped_network" => "ネットワークドライブ",
-        other => other,
-    }
-}
-
 pub(crate) fn count(n: u64) -> String {
     human_count(n)
 }
@@ -597,6 +588,7 @@ mod tests {
             ascii: false,
             color: false,
             metric_alloc: true,
+            locale: Locale::Ja,
         }
     }
 

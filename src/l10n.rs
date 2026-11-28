@@ -16,6 +16,7 @@
 use std::path::Path;
 
 use crate::delete::{DeleteError, DeleteReason, DeleteState, DeleteStatusDetail};
+use crate::format::human_count;
 use crate::locale::Locale;
 use crate::scan::engine::ScanErrorKind;
 use crate::scan::platform::PriorityWarning;
@@ -424,6 +425,213 @@ fn en_priority_warning(warning: &PriorityWarning) -> &'static str {
             "I/O priority control is not supported on this platform"
         }
         PriorityWarning::LowerPriorityFailed => "Could not lower the process priority",
+    }
+}
+
+/// レポート (text / Markdown / HTML) の共通文言。
+///
+/// 機械処理用の値 (`allocated` / `report` など) は含まない。表示のみに使う。
+#[derive(Debug, Clone, Copy)]
+pub struct ReportLabels {
+    /// text レポートの見出し。
+    pub title: &'static str,
+    /// HTML の `<h1>`。
+    pub h1: &'static str,
+    pub target: &'static str,
+    pub kind: &'static str,
+    pub generated_at: &'static str,
+    pub scan: &'static str,
+    pub total: &'static str,
+    pub files: &'static str,
+    pub generated: &'static str,
+    pub apparent_total: &'static str,
+    pub entries_unit: &'static str,
+    pub folders_unit: &'static str,
+    pub seconds_unit: &'static str,
+    pub threads_unit: &'static str,
+    pub files_unit: &'static str,
+    pub cancelled_note: &'static str,
+    pub truncated_note: &'static str,
+    pub incomplete_note: &'static str,
+    pub none: &'static str,
+    pub largest_folders: &'static str,
+    pub largest_files: &'static str,
+    pub summary: &'static str,
+    pub item: &'static str,
+    pub value: &'static str,
+    pub file_count: &'static str,
+    pub folder_count: &'static str,
+    pub error_count: &'static str,
+    pub skipped_folders: &'static str,
+    pub ratio: &'static str,
+    pub size: &'static str,
+    pub path: &'static str,
+    pub contents: &'static str,
+    pub folder_tree: &'static str,
+    pub skipped_mark: &'static str,
+}
+
+/// Locale に応じたレポート文言を返す。
+pub fn report_labels(locale: Locale) -> ReportLabels {
+    match locale {
+        Locale::Ja => ReportLabels {
+            title: "dskr レポート",
+            h1: "ディスク使用量レポート",
+            target: "対象",
+            kind: "種類",
+            generated_at: "生成日時",
+            scan: "走査",
+            total: "合計",
+            files: "ファイル",
+            generated: "生成",
+            apparent_total: "見かけのサイズ",
+            entries_unit: "項目",
+            folders_unit: "フォルダ",
+            seconds_unit: "秒",
+            threads_unit: "スレッド",
+            files_unit: "ファイル",
+            cancelled_note: "注意: 走査は中止されました (途中までの結果)",
+            truncated_note: "注意: 深さ/件数の上限により一部が省略されています",
+            incomplete_note: "注意: アクセスできない項目があります。合計は不完全です",
+            none: "(なし)",
+            largest_folders: "容量の大きいフォルダ",
+            largest_files: "容量の大きいファイル",
+            summary: "サマリー",
+            item: "項目",
+            value: "値",
+            file_count: "ファイル数",
+            folder_count: "フォルダ数",
+            error_count: "エラー数",
+            skipped_folders: "対象外フォルダ",
+            ratio: "割合",
+            size: "サイズ",
+            path: "パス",
+            contents: "内容",
+            folder_tree: "フォルダ構成",
+            skipped_mark: "(対象外)",
+        },
+        Locale::En => ReportLabels {
+            title: "dskr Report",
+            h1: "dskr Disk Usage Report",
+            target: "Target",
+            kind: "Kind",
+            generated_at: "Generated",
+            scan: "Scan",
+            total: "Total",
+            files: "Files",
+            generated: "Generated",
+            apparent_total: "Apparent size",
+            entries_unit: "entries",
+            folders_unit: "folders",
+            seconds_unit: "s",
+            threads_unit: "threads",
+            files_unit: "files",
+            cancelled_note: "Note: the scan was cancelled (partial results)",
+            truncated_note: "Note: some entries are omitted due to depth/count limits",
+            incomplete_note: "Note: some items could not be accessed; the total is incomplete",
+            none: "(none)",
+            largest_folders: "Largest folders",
+            largest_files: "Largest files",
+            summary: "Summary",
+            item: "Item",
+            value: "Value",
+            file_count: "Files",
+            folder_count: "Folders",
+            error_count: "Errors",
+            skipped_folders: "Skipped folders",
+            ratio: "Share",
+            size: "Size",
+            path: "Path",
+            contents: "Details",
+            folder_tree: "Folder tree",
+            skipped_mark: "(skipped)",
+        },
+    }
+}
+
+/// サイズの種類の表示名。機械処理用の値 (`allocated` / `logical`) とは別物。
+pub fn metric_label(locale: Locale, metric_alloc: bool) -> &'static str {
+    match locale {
+        Locale::Ja => {
+            if metric_alloc {
+                "ディスク使用量"
+            } else {
+                "見かけのサイズ"
+            }
+        }
+        Locale::En => {
+            if metric_alloc {
+                "Disk usage"
+            } else {
+                "Apparent size"
+            }
+        }
+    }
+}
+
+/// ルート種別の表示名。`kind` は `RootKind::label()` の機械処理用の値。
+///
+/// JSON の `root_kind` は機械処理用の値のまま変更しない。
+pub fn root_kind_display(locale: Locale, kind: &str) -> &str {
+    match locale {
+        Locale::Ja => match kind {
+            "local" => "ローカル",
+            "unc" => "ネットワーク (UNC)",
+            "mapped_network" => "ネットワークドライブ",
+            other => other,
+        },
+        Locale::En => match kind {
+            "local" => "Local",
+            "unc" => "Network (UNC)",
+            "mapped_network" => "Network drive",
+            other => other,
+        },
+    }
+}
+
+/// `-x` / `--local-only` による対象外フォルダの注意文。
+pub fn blocked_note(locale: Locale, blocked: u64) -> String {
+    match locale {
+        Locale::Ja => format!(
+            "注意: -x / --local-only により対象外のフォルダが {} 件あります (中身は集計されません)",
+            human_count(blocked)
+        ),
+        Locale::En => format!(
+            "Note: {} folder(s) were skipped by -x / --local-only (their contents are not counted)",
+            human_count(blocked)
+        ),
+    }
+}
+
+/// エラー一覧の見出し (text)。全件に対する表示件数を添える。
+pub fn text_errors_header(locale: Locale, total: u64, shown: usize) -> String {
+    match locale {
+        Locale::Ja => format!("エラー ({} 件中 {} 件を表示):", human_count(total), shown),
+        Locale::En => format!("Errors (showing {} of {}):", shown, human_count(total)),
+    }
+}
+
+/// エラー表示件数の説明 (Markdown / HTML)。文末の句点は含まない。
+pub fn shown_note(locale: Locale, total: u64, shown: usize) -> String {
+    match locale {
+        Locale::Ja => format!(
+            "全 {} 件のうち先頭 {} 件を表示しています",
+            human_count(total),
+            shown
+        ),
+        Locale::En => format!(
+            "Showing the first {} of {} entries",
+            shown,
+            human_count(total)
+        ),
+    }
+}
+
+/// フォルダ構成 (ツリー) の summary 行。
+pub fn folder_tree_summary(locale: Locale, depth: usize) -> String {
+    match locale {
+        Locale::Ja => format!("フォルダ構成 (深さ {depth})"),
+        Locale::En => format!("Folder tree (depth {depth})"),
     }
 }
 

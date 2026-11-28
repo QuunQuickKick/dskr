@@ -945,6 +945,7 @@ mod tests {
             Arc::new(Control::new()),
             2,
             "{}".to_string(),
+            crate::locale::Locale::Ja,
         )
     }
 

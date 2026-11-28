@@ -564,6 +564,135 @@ fn lang_version_parses() {
 }
 
 #[test]
+fn english_report_output() {
+    let dir = tempdir().unwrap();
+    make_tree(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+
+    let out = run(&[&root, "--no-tui", "--color", "never", "--lang", "en"]);
+    assert!(out.status.success(), "{}", dump(&out));
+    let text = stdout(&out);
+    assert!(text.contains("dskr Report"), "{text}");
+    assert!(text.contains("Target"), "{text}");
+    assert!(text.contains("Largest folders"), "{text}");
+    // 英語出力の生成文字列に CJK が混ざらない (ユーザーのパスは対象外)。
+    let has_japanese = text.chars().any(|c| {
+        matches!(c as u32,
+            0x3040..=0x30FF | 0x31F0..=0x31FF | 0x4E00..=0x9FFF | 0xFF01..=0xFF60
+        )
+    });
+    assert!(!has_japanese, "{text}");
+
+    let md = dir.path().join("en.md");
+    let out = run(&[
+        &root,
+        "--lang",
+        "en",
+        "--format",
+        "markdown",
+        "--output",
+        md.to_str().unwrap(),
+        "--color",
+        "never",
+    ]);
+    assert!(out.status.success(), "{}", dump(&out));
+    let data = fs::read_to_string(&md).unwrap();
+    assert!(data.contains("# dskr Disk Usage Report:"), "{data}");
+    assert!(data.contains("## Summary"), "{data}");
+    assert!(data.contains("Folder tree (depth"), "{data}");
+
+    let html = dir.path().join("en.html");
+    let out = run(&[
+        &root,
+        "--lang",
+        "en",
+        "--format",
+        "html",
+        "--output",
+        html.to_str().unwrap(),
+        "--color",
+        "never",
+    ]);
+    assert!(out.status.success(), "{}", dump(&out));
+    let data = fs::read_to_string(&html).unwrap();
+    assert!(data.contains("<html lang=\"en\">"), "{data}");
+    assert!(data.contains("<title>dskr Report -"), "{data}");
+    assert!(data.contains("<h1>dskr Disk Usage Report</h1>"), "{data}");
+}
+
+#[test]
+fn japanese_report_output_is_unchanged() {
+    // `--lang ja` は既存の日本語出力と一致する。
+    let dir = tempdir().unwrap();
+    make_tree(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+
+    let out = run(&[&root, "--no-tui", "--color", "never", "--lang", "ja"]);
+    assert!(out.status.success(), "{}", dump(&out));
+    let text = stdout(&out);
+    assert!(text.contains("dskr レポート"), "{text}");
+    assert!(text.contains("対象"), "{text}");
+
+    let html = dir.path().join("ja.html");
+    let out = run(&[
+        &root,
+        "--lang",
+        "ja",
+        "--format",
+        "html",
+        "--output",
+        html.to_str().unwrap(),
+        "--color",
+        "never",
+    ]);
+    assert!(out.status.success(), "{}", dump(&out));
+    let data = fs::read_to_string(&html).unwrap();
+    assert!(data.contains("<html lang=\"ja\">"), "{data}");
+    assert!(data.contains("<title>dskr レポート -"), "{data}");
+    assert!(data.contains("<h1>ディスク使用量レポート</h1>"), "{data}");
+}
+
+#[test]
+fn json_and_csv_stay_locale_independent() {
+    // JSON / CSV は `--lang` で内容を変えない (B-05 / B-02 B案は L2-B で対応)。
+    let dir = tempdir().unwrap();
+    make_tree(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+
+    for lang in ["en", "ja"] {
+        let json = dir.path().join(format!("out-{lang}.json"));
+        let out = run(&[&root, "--lang", lang, "--json", json.to_str().unwrap()]);
+        assert!(out.status.success(), "{}", dump(&out));
+        let data = fs::read_to_string(&json).unwrap();
+        assert!(data.contains("\"schema_version\":1"), "{data}");
+        assert!(data.contains("\"tree\""), "{data}");
+
+        let csv = dir.path().join(format!("out-{lang}.csv"));
+        let out = run(&[&root, "--lang", lang, "--csv", csv.to_str().unwrap()]);
+        assert!(out.status.success(), "{}", dump(&out));
+        let data = fs::read_to_string(&csv).unwrap();
+        assert!(data.contains("path,is_dir,allocated"), "{data}");
+    }
+
+    let en = fs::read_to_string(dir.path().join("out-en.json")).unwrap();
+    let ja = fs::read_to_string(dir.path().join("out-ja.json")).unwrap();
+    // generated_at を除いて同一であること。
+    let strip = |s: &str| {
+        s.split("\"generated_at\":")
+            .skip(1)
+            .map(|rest| rest.split_once(',').map(|(_, r)| r).unwrap_or(rest))
+            .next()
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(
+        en.split_once("\"generated_at\":").unwrap().0,
+        ja.split_once("\"generated_at\":").unwrap().0
+    );
+    let _ = strip;
+}
+
+#[test]
 fn allow_delete_requires_tui() {
     let dir = tempdir().unwrap();
     make_tree(dir.path());

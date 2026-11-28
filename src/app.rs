@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::delete;
 use crate::format::SizeFormat;
+use crate::locale::Locale;
 use crate::output::{self, OutputFormat, OutputOptions};
 use crate::path::RootKind;
 use crate::report;
@@ -82,6 +83,8 @@ pub struct App {
     /// Windows のネットワークプロファイルでは取得しないことがある。
     pub alloc_collected: bool,
     pub allow_delete: bool,
+    /// 人間向け表示 (エラーメッセージ、export) の言語。判定ロジックには使わない。
+    pub locale: Locale,
     /// ネットワーク等の理由で削除処理全体を使用できない場合の説明。
     pub delete_blocked_reason: Option<String>,
     pub delete_target: Option<DeleteTarget>,
@@ -165,30 +168,9 @@ fn has_current_link_ancestor(root: &Path, path: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
-fn delete_error_message(path: &Path, err: &delete::DeleteError) -> String {
-    match err {
-        delete::DeleteError::Refused(_) => {
-            format!("削除しませんでした: {}: {err}", path.display())
-        }
-        delete::DeleteError::Failed(_) => {
-            format!(
-                "削除に失敗しました (削除されていません): {}: {err}",
-                path.display()
-            )
-        }
-        delete::DeleteError::Partial(_) => {
-            format!(
-                "一部のみ削除されました。再走査してください: {}: {err}",
-                path.display()
-            )
-        }
-        delete::DeleteError::Unknown(_) => {
-            format!(
-                "削除の最終状態を確認できません。再走査してください: {}: {err}",
-                path.display()
-            )
-        }
-    }
+/// 削除結果のメッセージ。l10n (`crate::l10n`) の表示変換へ委譲する。
+fn delete_error_message(locale: Locale, path: &Path, err: &delete::DeleteError) -> String {
+    crate::l10n::delete_error_message(locale, path, err)
 }
 
 impl App {
@@ -203,6 +185,7 @@ impl App {
         control: Arc<Control>,
         threads: usize,
         engine_options: String,
+        locale: Locale,
     ) -> Self {
         let root_display = root.to_string_lossy().into_owned();
         // Windows ネットワークでは、明示的に --metric allocated を選んだ場合を
@@ -216,6 +199,7 @@ impl App {
             show_allocated,
             alloc_collected,
             allow_delete,
+            locale,
             delete_blocked_reason: None,
             delete_target: None,
             outcome: None,
@@ -653,7 +637,7 @@ impl App {
             }
             Err(e) => {
                 self.mode = Mode::Normal;
-                self.message = Some(delete_error_message(&target.path, &e));
+                self.message = Some(delete_error_message(self.locale, &target.path, &e));
             }
         }
     }
@@ -882,6 +866,7 @@ impl App {
             ascii: false,
             color: false,
             metric_alloc: self.show_allocated,
+            locale: self.locale,
         };
         let mut w = std::io::BufWriter::new(file);
         output::write_output(&mut w, out, &meta, &opts).map_err(|e| e.to_string())?;
@@ -1106,6 +1091,7 @@ mod tests {
             Arc::new(Control::new()),
             2,
             "{}".to_string(),
+            Locale::Ja,
         )
     }
 
@@ -1148,6 +1134,7 @@ mod tests {
             Arc::new(Control::new()),
             2,
             "{}".to_string(),
+            Locale::Ja,
         )
     }
 
@@ -1533,6 +1520,7 @@ mod tests {
             Arc::new(Control::new()),
             2,
             "{}".to_string(),
+            Locale::Ja,
         );
         assert!(!app.alloc_collected);
         app.scanning = false;
@@ -1720,20 +1708,24 @@ mod tests {
     fn delete_error_message_distinguishes_states() {
         let path = Path::new("/tmp/victim");
         // ペイロードの理由にかかわらず、状態の接頭辞が区別されることを確認する。
+        // ja は正本の文言 (l10n 委譲後も不変)。
         let refused = delete::DeleteError::Refused(delete::DeleteReason::ThroughLink);
-        assert!(delete_error_message(path, &refused).contains("削除しませんでした"));
+        assert!(delete_error_message(Locale::Ja, path, &refused).contains("削除しませんでした"));
         let failed = delete::DeleteError::Failed(delete::DeleteReason::RemoveFailed {
             source: delete::OsError::new(None, "failed"),
         });
-        assert!(delete_error_message(path, &failed).contains("削除されていません"));
+        assert!(delete_error_message(Locale::Ja, path, &failed).contains("削除されていません"));
         let partial = delete::DeleteError::Partial(delete::DeleteReason::ThroughLink);
-        let message = delete_error_message(path, &partial);
+        let message = delete_error_message(Locale::Ja, path, &partial);
         assert!(message.contains("一部のみ"));
         assert!(message.contains("再走査"));
         let unknown = delete::DeleteError::Unknown(delete::DeleteReason::ThroughLink);
-        let message = delete_error_message(path, &unknown);
+        let message = delete_error_message(Locale::Ja, path, &unknown);
         assert!(message.contains("最終状態"));
         assert!(message.contains("再走査"));
+        // en は英語の接頭辞になる。
+        let message = delete_error_message(Locale::En, path, &refused);
+        assert!(message.contains("Not deleted"), "{message}");
     }
 
     #[test]

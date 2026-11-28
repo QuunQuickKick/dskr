@@ -28,7 +28,6 @@ use dskr::report::{self, ReportMeta};
 use dskr::scan::engine::{Control, ControlState, EngineConfig, Progress};
 use dskr::scan::run;
 use dskr::sort::{SortDir, SortField, SortSpec};
-use dskr::startup;
 use dskr::startup::{RootError, StartupError, StartupWarning};
 use dskr::ui;
 
@@ -37,12 +36,27 @@ enum ScanMsg {
     Failed(String),
 }
 
+/// 起動時の警告を Locale に応じて stderr に出す。
+fn startup_warn(locale: Locale, warning: &StartupWarning) {
+    eprintln!(
+        "警告: {}",
+        dskr::l10n::startup_warning_message(locale, warning)
+    );
+}
+
+/// 優先度適用の警告を Locale に応じて stderr に出す。
+fn priority_warn(locale: Locale, warning: dskr::scan::platform::PriorityWarning) {
+    eprintln!(
+        "警告: {}",
+        dskr::l10n::priority_warning_message(locale, &warning)
+    );
+}
+
 fn main() -> ExitCode {
     // help / version の表示言語だけを決める pre-scan。
     // 通常の引数解釈の唯一の正は clap であり、pre-scan はここでしか使わない。
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let (help_locale, pre_scan_invalid) = locale::locale_for_help(&args);
-
     let cli = match cli::try_parse_with(help_locale) {
         Ok(cli) => cli,
         Err(e) => {
@@ -71,7 +85,7 @@ fn main() -> ExitCode {
         eprintln!("{}", locale.invalid_dskr_lang_warning(value));
     }
 
-    match try_main(cli) {
+    match try_main(cli, locale) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(130) => {
             eprintln!("dskr: 中止されました");
@@ -85,7 +99,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn try_main(cli: Cli) -> Result<u32, StartupError> {
+fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
     let root = cli.path.clone().unwrap_or_else(|| PathBuf::from("."));
     let kind = classify_root(&root)?;
     let md = fs::metadata(&root).map_err(|e| {
@@ -102,11 +116,11 @@ fn try_main(cli: Cli) -> Result<u32, StartupError> {
 
     #[cfg(windows)]
     if cli.nice.is_some() {
-        startup::warn(&StartupWarning::NiceUnsupportedOnWindows);
+        startup_warn(locale, &StartupWarning::NiceUnsupportedOnWindows);
     }
     #[cfg(not(windows))]
     if cli.skip_cloud_placeholders {
-        startup::warn(&StartupWarning::SkipCloudPlaceholdersUnsupported);
+        startup_warn(locale, &StartupWarning::SkipCloudPlaceholdersUnsupported);
     }
 
     let network_profile = match cli.profile {
@@ -118,7 +132,7 @@ fn try_main(cli: Cli) -> Result<u32, StartupError> {
     // --local-only: ネットワークFSへのアクセスを一切行わない
     if cli.local_only {
         if cli.follow_links {
-            startup::warn(&StartupWarning::FollowLinksDisabledByLocalOnly);
+            startup_warn(locale, &StartupWarning::FollowLinksDisabledByLocalOnly);
         }
         if kind.is_network() {
             return Err(StartupError::Root(RootError::LocalOnlyNetworkPath));
@@ -135,12 +149,12 @@ fn try_main(cli: Cli) -> Result<u32, StartupError> {
     let (mut threads, mut nice, mut io, mut rate) =
         (preset.threads, preset.nice, preset.io, preset.rate);
     if cli.one_file_system && cli.follow_links {
-        startup::warn(&StartupWarning::FollowLinksDisabledByOneFileSystem);
+        startup_warn(locale, &StartupWarning::FollowLinksDisabledByOneFileSystem);
     }
     if let Some(t) = cli.threads {
         // スレッド爆発によるリソース枯渇を防ぐ
         if t > 256 {
-            startup::warn(&StartupWarning::ThreadsClamped { max: 256 });
+            startup_warn(locale, &StartupWarning::ThreadsClamped { max: 256 });
         }
         threads = t.clamp(1, 256);
     }
@@ -155,7 +169,7 @@ fn try_main(cli: Cli) -> Result<u32, StartupError> {
     }
 
     for w in dskr::scan::platform::apply_priority(nice, io) {
-        eprintln!("警告: {}", w.message());
+        priority_warn(locale, w);
     }
 
     let want_allocated = match cli.metric {
@@ -171,7 +185,7 @@ fn try_main(cli: Cli) -> Result<u32, StartupError> {
     };
     // ノード番号は u32 のため、上限を u32::MAX にクランプする
     let max_nodes = if cli.max_nodes > u32::MAX as u64 {
-        startup::warn(&StartupWarning::MaxNodesClamped { max: u32::MAX });
+        startup_warn(locale, &StartupWarning::MaxNodesClamped { max: u32::MAX });
         u32::MAX as u64
     } else {
         cli.max_nodes
@@ -233,9 +247,9 @@ fn try_main(cli: Cli) -> Result<u32, StartupError> {
         None
     };
     if let Some(reason) = &delete_blocked_reason {
-        startup::warn(&StartupWarning::DeleteBlocked {
-            detail: reason.clone(),
-        });
+        // 削除ブロック理由は安全性に関わる文言のため、L3-B (TUI 削除 UI) と
+        // ともに型付けする。現状は正本 (日本語) のまま表示する。
+        eprintln!("警告: {reason}");
     }
 
     if headless_requested(&cli) {
@@ -250,6 +264,7 @@ fn try_main(cli: Cli) -> Result<u32, StartupError> {
             &options_json,
             sort_spec,
             size_format,
+            locale,
         )
         .map_err(|e| StartupError::Runtime { detail: e })
     } else {
@@ -267,6 +282,7 @@ fn try_main(cli: Cli) -> Result<u32, StartupError> {
             options_json,
             sort_spec,
             size_format,
+            locale,
         })
         .map_err(|e| StartupError::Runtime { detail: e })
     }
@@ -424,6 +440,7 @@ fn headless(
     options_json: &str,
     sort_spec: SortSpec,
     size_format: SizeFormat,
+    locale: Locale,
 ) -> Result<u32, String> {
     let cfg_root = cfg.root.clone();
     let want_allocated = cfg.want_allocated;
@@ -472,6 +489,7 @@ fn headless(
             ascii: cli.ascii,
             color: color_enabled(cli.color, to_file),
             metric_alloc: want_allocated,
+            locale,
         };
         write_output_target(path, &outcome, &meta, &opts)?;
     }
@@ -488,6 +506,7 @@ fn headless(
             ascii: false,
             color: false,
             metric_alloc: want_allocated,
+            locale,
         };
         write_output_target(Some(j), &outcome, &meta, &opts)?;
     }
@@ -502,6 +521,7 @@ fn headless(
             ascii: false,
             color: false,
             metric_alloc: want_allocated,
+            locale,
         };
         write_output_target(Some(c), &outcome, &meta, &opts)?;
     }
@@ -524,6 +544,7 @@ struct TuiParams {
     options_json: String,
     sort_spec: SortSpec,
     size_format: SizeFormat,
+    locale: Locale,
 }
 
 fn tui(p: TuiParams) -> Result<u32, String> {
@@ -574,6 +595,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         options_json,
         sort_spec,
         size_format,
+        locale,
     } = p;
 
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout())).map_err(|e| e.to_string())?;
@@ -612,6 +634,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         control,
         threads,
         options_json,
+        locale,
     );
     app.sort_field = sort_spec.field;
     app.sort_dir = sort_spec.dir;
