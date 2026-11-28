@@ -154,7 +154,12 @@ pub(crate) fn write_markdown(
         writeln!(w, "| {} | {} |", t.path, t.contents)?;
         writeln!(w, "|---|---|")?;
         for e in &outcome.errors {
-            writeln!(w, "| {} | {} |", md_code(&e.path), md_text(&e.message()))?;
+            writeln!(
+                w,
+                "| {} | {} |",
+                md_code(&e.path),
+                md_text(&crate::l10n::scan_error_message(opts.locale, &e.kind))
+            )?;
         }
         writeln!(w)?;
     }

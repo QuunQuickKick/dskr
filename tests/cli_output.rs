@@ -693,6 +693,117 @@ fn json_and_csv_stay_locale_independent() {
 }
 
 #[test]
+fn english_startup_errors_are_translated() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+
+    // ソート指定エラー。
+    let out = run(&[
+        &root, "--no-tui", "--sort", "badkey", "--color", "never", "--lang", "en",
+    ]);
+    assert!(!out.status.success());
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Unknown sort key"), "{stderr}");
+    assert!(!stderr.contains("未知の"), "{stderr}");
+
+    // `--min-size` の形式エラー。
+    let out = run(&[
+        &root,
+        "--no-tui",
+        "--min-size",
+        "nope",
+        "--color",
+        "never",
+        "--lang",
+        "en",
+    ]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Invalid --min-size format"), "{stderr}");
+
+    // `--allow-delete` と画面なし出力の併用。
+    let out = run(&[
+        &root,
+        "--no-tui",
+        "--allow-delete",
+        "--color",
+        "never",
+        "--lang",
+        "en",
+    ]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("can only be used in the TUI"), "{stderr}");
+
+    // 存在しないパス (PathError::StatFailed)。
+    let out = run(&["/tmp/no-such-dir-xyz", "--no-tui", "--lang", "en"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Cannot inspect the path"), "{stderr}");
+
+    // 日本語は既存文言のまま (正本)。
+    let out = run(&[&root, "--no-tui", "--sort", "badkey", "--color", "never"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("未知の"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn english_warning_prefix() {
+    let dir = tempdir().unwrap();
+    make_tree(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+
+    let out = run(&[
+        &root,
+        "--no-tui",
+        "--color",
+        "never",
+        "--lang",
+        "en",
+        "--threads",
+        "300",
+    ]);
+    assert!(out.status.success(), "{}", dump(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("warning: --threads is limited to at most 256"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("警告"), "{stderr}");
+    // stdout に警告が混ざらないこと。
+    assert!(!stdout(&out).contains("limited"), "{}", dump(&out));
+}
+
+#[test]
+fn english_output_notice() {
+    let dir = tempdir().unwrap();
+    make_tree(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+    let out_path = dir.path().join("en-report.txt");
+
+    let out = run(&[
+        &root,
+        "--no-tui",
+        "--color",
+        "never",
+        "--lang",
+        "en",
+        "--output",
+        out_path.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "{}", dump(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!("Wrote: {}", out_path.display())),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("出力"), "{stderr}");
+}
+
+#[test]
 fn allow_delete_requires_tui() {
     let dir = tempdir().unwrap();
     make_tree(dir.path());

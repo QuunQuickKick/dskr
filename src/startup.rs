@@ -9,6 +9,7 @@
 
 use std::fmt;
 
+use crate::oserror::OsError;
 pub use crate::path::PathError;
 pub use crate::sort::SortError;
 
@@ -59,7 +60,9 @@ pub enum StartupError {
     AllowDeleteHeadless,
     /// `--min-size` の形式が不正。
     MinSizeInvalid { input: String },
-    /// 起動後の実行時エラー (出力失敗など)。L2-A で型付けを検討する。
+    /// 出力 (ファイル書き出し / stdout) のエラー。
+    Output(OutputError),
+    /// 起動後の実行時エラー (TUI の端末操作など)。L2-A で型付けを検討する。
     Runtime { detail: String },
 }
 
@@ -73,6 +76,7 @@ impl StartupError {
             StartupError::FormatAliasConflict { .. } => "format_alias_conflict",
             StartupError::AllowDeleteHeadless => "allow_delete_headless",
             StartupError::MinSizeInvalid { .. } => "min_size_invalid",
+            StartupError::Output(error) => error.code(),
             StartupError::Runtime { .. } => "runtime",
         }
     }
@@ -93,6 +97,7 @@ impl StartupError {
             StartupError::MinSizeInvalid { input } => {
                 format!("--min-size の形式が不正です: {input}")
             }
+            StartupError::Output(error) => error.message(),
             StartupError::Runtime { detail } => detail.clone(),
         }
     }
@@ -139,8 +144,6 @@ pub enum StartupWarning {
     ThreadsClamped { max: u32 },
     /// `--max-nodes` を上限に制限した。
     MaxNodesClamped { max: u32 },
-    /// 削除機能がブロックされている。詳細は文言に含む (安全性の判定は変更しない)。
-    DeleteBlocked { detail: String },
 }
 
 impl StartupWarning {
@@ -157,7 +160,6 @@ impl StartupWarning {
             }
             StartupWarning::ThreadsClamped { .. } => "threads_clamped",
             StartupWarning::MaxNodesClamped { .. } => "max_nodes_clamped",
-            StartupWarning::DeleteBlocked { .. } => "delete_blocked",
         }
     }
 
@@ -182,12 +184,87 @@ impl StartupWarning {
             StartupWarning::MaxNodesClamped { max } => {
                 format!("--max-nodes は {max} に制限します")
             }
-            StartupWarning::DeleteBlocked { detail } => detail.clone(),
         }
     }
 }
 
-/// 警告を stderr に出す。stdout はレポート / JSON / CSV の出力専用である。
-pub fn warn(warning: &StartupWarning) {
-    eprintln!("警告: {}", warning.message());
+/// 出力 (ファイル書き出し / stdout への書き出し) のエラー。
+///
+/// reason code とパラメータだけを持ち、正本 (日本語) の文言は `message()` が
+/// 生成する。Locale 別の表示は l10n が担当する。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OutputError {
+    /// 出力先ファイルを開けなかった。
+    OpenFailed { path: String, source: OsError },
+    /// 出力先への書き出しに失敗した。
+    WriteFailed { path: String, source: OsError },
+    /// stdout への書き出しに失敗した。
+    StdoutFailed { source: OsError },
+}
+
+impl OutputError {
+    /// 安定した reason code (英語のスネークケース)。
+    pub fn code(&self) -> &'static str {
+        match self {
+            OutputError::OpenFailed { .. } => "output_open_failed",
+            OutputError::WriteFailed { .. } => "output_write_failed",
+            OutputError::StdoutFailed { .. } => "output_stdout_failed",
+        }
+    }
+
+    /// 正本 (日本語) の文言。Locale に依存しない固定文言。
+    pub fn message(&self) -> String {
+        match self {
+            OutputError::OpenFailed { path, source } => {
+                format!("出力先を開けません {}: {}", path, source.message())
+            }
+            OutputError::WriteFailed { path, source } => {
+                format!("書き出しに失敗 {}: {}", path, source.message())
+            }
+            OutputError::StdoutFailed { source } => {
+                format!("出力に失敗: {}", source.message())
+            }
+        }
+    }
+}
+
+/// 警告を stderr に出すヘルパは表示層 (l10n) とともに呼び出し側で用意する
+/// (`main` の `startup_warn` など)。固定文言を出すだけのヘルパは置かない。
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_error_messages_are_canonical_japanese() {
+        let error = OutputError::OpenFailed {
+            path: "/tmp/out.json".into(),
+            source: OsError::new(Some(13), "Permission denied"),
+        };
+        assert_eq!(error.code(), "output_open_failed");
+        assert_eq!(
+            error.message(),
+            "出力先を開けません /tmp/out.json: Permission denied"
+        );
+
+        let error = OutputError::WriteFailed {
+            path: "/tmp/out.json".into(),
+            source: OsError::new(None, "disk full"),
+        };
+        assert_eq!(error.code(), "output_write_failed");
+        assert!(error.message().contains("書き出しに失敗"));
+
+        let error = OutputError::StdoutFailed {
+            source: OsError::new(None, "broken pipe"),
+        };
+        assert_eq!(error.code(), "output_stdout_failed");
+        assert!(error.message().contains("出力に失敗"));
+    }
+
+    #[test]
+    fn startup_error_delegates_output_codes() {
+        let error = StartupError::Output(OutputError::StdoutFailed {
+            source: OsError::new(None, "x"),
+        });
+        assert_eq!(error.code(), "output_stdout_failed");
+    }
 }

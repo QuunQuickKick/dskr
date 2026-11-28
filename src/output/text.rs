@@ -186,7 +186,7 @@ pub(crate) fn write_report(
                 w,
                 "  {}: {}",
                 ansi(&sanitize(&e.path), "33", color),
-                sanitize(&e.message())
+                sanitize(&crate::l10n::scan_error_message(opts.locale, &e.kind))
             )?;
         }
     }

@@ -39,7 +39,8 @@ enum ScanMsg {
 /// 起動時の警告を Locale に応じて stderr に出す。
 fn startup_warn(locale: Locale, warning: &StartupWarning) {
     eprintln!(
-        "警告: {}",
+        "{}{}",
+        dskr::l10n::warning_prefix(locale),
         dskr::l10n::startup_warning_message(locale, warning)
     );
 }
@@ -47,7 +48,8 @@ fn startup_warn(locale: Locale, warning: &StartupWarning) {
 /// 優先度適用の警告を Locale に応じて stderr に出す。
 fn priority_warn(locale: Locale, warning: dskr::scan::platform::PriorityWarning) {
     eprintln!(
-        "警告: {}",
+        "{}{}",
+        dskr::l10n::warning_prefix(locale),
         dskr::l10n::priority_warning_message(locale, &warning)
     );
 }
@@ -88,12 +90,12 @@ fn main() -> ExitCode {
     match try_main(cli, locale) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(130) => {
-            eprintln!("dskr: 中止されました");
+            eprintln!("dskr: {}", dskr::l10n::aborted_message(locale));
             ExitCode::from(130)
         }
         Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("dskr: {e}");
+            eprintln!("dskr: {}", dskr::l10n::startup_error_message(locale, &e));
             ExitCode::FAILURE
         }
     }
@@ -266,7 +268,6 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
             size_format,
             locale,
         )
-        .map_err(|e| StartupError::Runtime { detail: e })
     } else {
         tui(TuiParams {
             cfg,
@@ -399,17 +400,29 @@ fn write_output_target(
     outcome: &dskr::scan::ScanOutcome,
     meta: &ReportMeta,
     opts: &OutputOptions,
-) -> Result<(), String> {
+) -> Result<(), StartupError> {
     if let Some(p) = path.filter(|p| *p != Path::new("-")) {
-        let file = report::create_private(p, false)
-            .map_err(|e| format!("出力先を開けません {}: {e}", p.display()))?;
+        let file = report::create_private(p, false).map_err(|e| {
+            StartupError::Output(dskr::startup::OutputError::OpenFailed {
+                path: p.display().to_string(),
+                source: dskr::oserror::OsError::from_io(&e),
+            })
+        })?;
         let mut w = std::io::BufWriter::new(file);
-        output::write_output(&mut w, outcome, meta, opts)
-            .map_err(|e| format!("書き出しに失敗 {}: {e}", p.display()))?;
+        output::write_output(&mut w, outcome, meta, opts).map_err(|e| {
+            StartupError::Output(dskr::startup::OutputError::WriteFailed {
+                path: p.display().to_string(),
+                source: dskr::oserror::OsError::from_io(&e),
+            })
+        })?;
         use std::io::Write;
-        w.flush()
-            .map_err(|e| format!("書き出しに失敗 {}: {e}", p.display()))?;
-        eprintln!("出力: {}", p.display());
+        w.flush().map_err(|e| {
+            StartupError::Output(dskr::startup::OutputError::WriteFailed {
+                path: p.display().to_string(),
+                source: dskr::oserror::OsError::from_io(&e),
+            })
+        })?;
+        eprintln!("{}", dskr::l10n::output_written(opts.locale, p));
         Ok(())
     } else {
         let stdout = std::io::stdout();
@@ -417,13 +430,23 @@ fn write_output_target(
         match output::write_output(&mut w, outcome, meta, opts) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),
-            Err(e) => return Err(format!("出力に失敗: {e}")),
+            Err(e) => {
+                return Err(StartupError::Output(
+                    dskr::startup::OutputError::StdoutFailed {
+                        source: dskr::oserror::OsError::from_io(&e),
+                    },
+                ))
+            }
         }
         use std::io::Write;
         match w.flush() {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-            Err(e) => Err(format!("出力に失敗: {e}")),
+            Err(e) => Err(StartupError::Output(
+                dskr::startup::OutputError::StdoutFailed {
+                    source: dskr::oserror::OsError::from_io(&e),
+                },
+            )),
         }
     }
 }
@@ -441,7 +464,7 @@ fn headless(
     sort_spec: SortSpec,
     size_format: SizeFormat,
     locale: Locale,
-) -> Result<u32, String> {
+) -> Result<u32, StartupError> {
     let cfg_root = cfg.root.clone();
     let want_allocated = cfg.want_allocated;
     let allocated_collected = !cfg!(windows) || want_allocated || !cfg.network;

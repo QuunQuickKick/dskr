@@ -219,7 +219,7 @@ pub(crate) fn write_html(
                 w,
                 "<tr><td><code>{}</code></td><td>{}</td></tr>",
                 html_escape(&e.path),
-                html_escape(&e.message())
+                html_escape(&crate::l10n::scan_error_message(opts.locale, &e.kind))
             )?;
         }
         writeln!(w, "</tbody></table>")?;

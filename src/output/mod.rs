@@ -1235,6 +1235,46 @@ mod tests {
         assert_eq!(report.errors[1].path, "/root/denied");
     }
 
+    /// エラーを含む人間向け出力 (text / Markdown / HTML) が、Locale に応じた
+    /// メッセージを使うことを確認する。en の生成文字列に CJK が混ざらない。
+    #[test]
+    fn human_output_renders_scan_errors_per_locale() {
+        let (mut outcome, mut meta) = fixture();
+        outcome
+            .errors
+            .push(scan_error("/root/denied", "permission denied"));
+        meta.errors = 1;
+
+        for format in [
+            OutputFormat::Report,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+        ] {
+            let mut buf = Vec::new();
+            let mut options = opts(format);
+            options.locale = Locale::En;
+            output_for_test(&mut buf, &outcome, &meta, &options).unwrap();
+            let s = String::from_utf8(buf).unwrap();
+            assert!(s.contains("permission denied"), "{format:?}: {s}");
+
+            let has_japanese = s.chars().any(|c| {
+                matches!(c as u32,
+                    0x3040..=0x30FF | 0x31F0..=0x31FF | 0x4E00..=0x9FFF | 0xFF01..=0xFF60
+                )
+            });
+            assert!(!has_japanese, "{format:?}: {s}");
+        }
+
+        // ja は正本の文言 (OS 由来の生メッセージ) を使う。
+        let mut buf = Vec::new();
+        let mut options = opts(OutputFormat::Report);
+        options.locale = Locale::Ja;
+        output_for_test(&mut buf, &outcome, &meta, &options).unwrap();
+        let s = String::from_utf8(buf).unwrap();
+        assert!(s.contains("エラー"), "{s}");
+        assert!(s.contains("permission denied"), "{s}");
+    }
+
     #[test]
     fn deep_json_full_parse_reaches_deepest_node() {
         let (_, meta) = fixture();

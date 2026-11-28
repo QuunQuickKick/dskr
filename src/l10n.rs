@@ -9,9 +9,10 @@
 //!   翻訳する。
 //! - OS の生メッセージ (`OsError::message()`) は OS の言語に依存するため、
 //!   翻訳単位として扱わず、どの Locale でも補足情報としてそのまま添える。
-//! - まだ型付きになっていない実行時エラー (`StartupError::Runtime`) と
-//!   削除ブロック理由 (`StartupWarning::DeleteBlocked`) の detail は
-//!   正本 (日本語) のまま表示する。L2-A / L3-B で型付けを検討する。
+//! - まだ型付きになっていない実行時エラー (`StartupError::Runtime`) の
+//!   detail は正本 (日本語) のまま表示する。L2-A / L3-B で型付けを検討する。
+//!   ただし出力 (ファイル書き出し) のエラーは `StartupError::Output` として
+//!   型付き化済み。
 
 use std::path::Path;
 
@@ -383,8 +384,57 @@ fn en_startup_error(error: &StartupError) -> String {
         StartupError::MinSizeInvalid { input } => {
             format!("Invalid --min-size format: {input}")
         }
+        StartupError::Output(error) => en_output_error(error),
         // 起動後の実行時エラーはまだ文言のまま。L2-A で型付けを検討する。
         StartupError::Runtime { detail } => detail.clone(),
+    }
+}
+
+/// 警告の接頭辞。Locale に応じて `警告: ` / `warning: ` を返す。
+pub fn warning_prefix(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Ja => "警告: ",
+        Locale::En => "warning: ",
+    }
+}
+
+/// Ctrl-C による中止のメッセージ。
+pub fn aborted_message(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Ja => "中止されました",
+        Locale::En => "aborted",
+    }
+}
+
+/// 出力先ファイルへの書き出し完了の通知。
+pub fn output_written(locale: Locale, path: &Path) -> String {
+    match locale {
+        Locale::Ja => format!("出力: {}", path.display()),
+        Locale::En => format!("Wrote: {}", path.display()),
+    }
+}
+
+/// 出力 (ファイル書き出し) のエラー。
+pub fn output_error_message(locale: Locale, error: &crate::startup::OutputError) -> String {
+    match locale {
+        Locale::Ja => error.message(),
+        Locale::En => en_output_error(error),
+    }
+}
+
+fn en_output_error(error: &crate::startup::OutputError) -> String {
+    match error {
+        crate::startup::OutputError::OpenFailed { path, source } => format!(
+            "Cannot open the output destination {}: {}",
+            path,
+            source.message()
+        ),
+        crate::startup::OutputError::WriteFailed { path, source } => {
+            format!("Failed to write {}: {}", path, source.message())
+        }
+        crate::startup::OutputError::StdoutFailed { source } => {
+            format!("Failed to write to stdout: {}", source.message())
+        }
     }
 }
 
@@ -406,9 +456,6 @@ fn en_startup_warning(warning: &StartupWarning) -> String {
         StartupWarning::MaxNodesClamped { max } => {
             format!("--max-nodes is limited to {max}")
         }
-        // 削除ブロック理由の詳細は安全性に関わる文言のため、L3-B (TUI 削除 UI) と
-        // ともに型付けする。現状は正本 (日本語) のまま表示する。
-        StartupWarning::DeleteBlocked { detail } => detail.clone(),
     }
 }
 
@@ -467,8 +514,6 @@ pub struct ReportLabels {
     pub size: &'static str,
     pub path: &'static str,
     pub contents: &'static str,
-    pub folder_tree: &'static str,
-    pub skipped_mark: &'static str,
 }
 
 /// Locale に応じたレポート文言を返す。
@@ -507,8 +552,6 @@ pub fn report_labels(locale: Locale) -> ReportLabels {
             size: "サイズ",
             path: "パス",
             contents: "内容",
-            folder_tree: "フォルダ構成",
-            skipped_mark: "(対象外)",
         },
         Locale::En => ReportLabels {
             title: "dskr Report",
@@ -543,8 +586,6 @@ pub fn report_labels(locale: Locale) -> ReportLabels {
             size: "Size",
             path: "Path",
             contents: "Details",
-            folder_tree: "Folder tree",
-            skipped_mark: "(skipped)",
         },
     }
 }

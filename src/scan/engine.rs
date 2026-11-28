@@ -305,9 +305,9 @@ impl ScanError {
 
     /// 正本 (日本語) の文言。
     ///
-    /// Locale に依存しない固定文言。Locale 別の表示は L1.5-D / L2-A で l10n に
-    /// 置き換える。JSON には B-02 B案により出力しない (0.5.x の schema 1 では
-    /// 互換性のため出力し続ける)。
+    /// Locale に依存しない固定文言。Locale 別の表示は l10n
+    /// (`crate::l10n::scan_error_message`) が担当する。JSON (schema 2) には
+    /// 出力しない (`errors[]` は `path` + `code`)。人間向け表示でのみ使用する。
     pub fn message(&self) -> String {
         self.kind.message()
     }
