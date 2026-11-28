@@ -8,6 +8,9 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::delete::DeleteReason;
+use crate::oserror::OsError;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProtectMode {
     Exact,
@@ -24,7 +27,7 @@ pub(crate) struct ProtectedPath {
 ///
 /// `link_like` が true のときは末端を解決せず「親 + 名前」で判定する。
 /// ホーム直下の保護は、ファイル / ディレクトリ / リンクを問わず適用する。
-pub(crate) fn check_protected_path(path: &Path, link_like: bool) -> Result<(), String> {
+pub(crate) fn check_protected_path(path: &Path, link_like: bool) -> Result<(), DeleteReason> {
     check_protected_with(path, link_like, default_rules(), home_roots())
 }
 
@@ -33,7 +36,7 @@ fn check_protected_with(
     link_like: bool,
     rules: &[ProtectedPath],
     home_roots: &[PathBuf],
-) -> Result<(), String> {
+) -> Result<(), DeleteReason> {
     let target = normalize_target(path, link_like)?;
     for rule in rules {
         if rule_matches(&target, rule) {
@@ -41,47 +44,52 @@ fn check_protected_with(
                 ProtectMode::Exact => "Exact",
                 ProtectMode::Subtree => "Subtree",
             };
-            return Err(format!(
-                "保護対象のパスです ({label}): {}",
-                target.display()
-            ));
+            return Err(DeleteReason::ProtectedPath {
+                mode: label,
+                path: target.clone(),
+            });
         }
     }
     // ホームルート直下は、ユーザーのホーム本体やプロファイル用のエントリ。
     // リンクやジャンクションでも、そのエントリ自体の削除は拒否する。
     if let Some(parent) = target.parent() {
         if home_roots.iter().any(|root| paths_equal(parent, root)) {
-            return Err(format!(
-                "ホームディレクトリ本体は削除できません: {}",
-                target.display()
-            ));
+            return Err(DeleteReason::ProtectedHomeRoot {
+                path: target.clone(),
+            });
         }
     }
     Ok(())
 }
 
-fn normalize_target(path: &Path, link_like: bool) -> Result<PathBuf, String> {
+fn normalize_target(path: &Path, link_like: bool) -> Result<PathBuf, DeleteReason> {
     let abs = absolute_lexical(path)?;
     if link_like {
         let parent = abs
             .parent()
-            .ok_or_else(|| "リンクの親ディレクトリを判定できません".to_string())?;
+            .ok_or(DeleteReason::ProtectedLinkParentUnknown)?;
         let name = abs
             .file_name()
-            .ok_or_else(|| "リンク名を判定できません".to_string())?;
-        let parent = std::fs::canonicalize(parent)
-            .map_err(|e| format!("リンクの親ディレクトリを確認できません: {e}"))?;
+            .ok_or(DeleteReason::ProtectedLinkNameUnknown)?;
+        let parent =
+            std::fs::canonicalize(parent).map_err(|e| DeleteReason::ProtectedLinkParentFailed {
+                source: OsError::from_io(&e),
+            })?;
         Ok(strip_verbatim(&parent).join(name))
     } else {
         let canonical =
-            std::fs::canonicalize(&abs).map_err(|e| format!("保護対象かを確認できません: {e}"))?;
+            std::fs::canonicalize(&abs).map_err(|e| DeleteReason::ProtectedStatFailed {
+                source: OsError::from_io(&e),
+            })?;
         Ok(strip_verbatim(&canonical))
     }
 }
 
 /// カレントディレクトリを基準に絶対パス化し、`.` と `..` を字句的に畳む。
-fn absolute_lexical(path: &Path) -> Result<PathBuf, String> {
-    let abs = std::path::absolute(path).map_err(|e| format!("パスを絶対パスにできません: {e}"))?;
+fn absolute_lexical(path: &Path) -> Result<PathBuf, DeleteReason> {
+    let abs = std::path::absolute(path).map_err(|e| DeleteReason::ProtectedAbsoluteFailed {
+        source: OsError::from_io(&e),
+    })?;
     let mut out = PathBuf::new();
     for c in abs.components() {
         match c {
@@ -93,7 +101,7 @@ fn absolute_lexical(path: &Path) -> Result<PathBuf, String> {
         }
     }
     if out.as_os_str().is_empty() {
-        return Err("パスを正規化できません".into());
+        return Err(DeleteReason::ProtectedNormalizeFailed);
     }
     Ok(out)
 }
@@ -290,6 +298,7 @@ fn push_existing_canonical(out: &mut Vec<PathBuf>, path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::delete::DeleteError;
     use std::fs;
 
     fn rules_for(path: &Path, mode: ProtectMode) -> Vec<ProtectedPath> {
@@ -311,7 +320,9 @@ mod tests {
         fs::create_dir_all(root.join("child")).unwrap();
         let rules = rules_for(&root, ProtectMode::Exact);
 
-        let err = check_protected_with(&root, false, &rules, &[]).unwrap_err();
+        let err = check_protected_with(&root, false, &rules, &[])
+            .map_err(DeleteError::Refused)
+            .unwrap_err();
         assert!(err.contains("保護対象"), "{err}");
         assert!(check_protected_with(&root.join("child"), false, &rules, &[]).is_ok());
     }
@@ -349,8 +360,9 @@ mod tests {
         let rules = Vec::new();
         let homes = canonical(&homes);
 
-        let err =
-            check_protected_with(&user, false, &rules, std::slice::from_ref(&homes)).unwrap_err();
+        let err = check_protected_with(&user, false, &rules, std::slice::from_ref(&homes))
+            .map_err(DeleteError::Refused)
+            .unwrap_err();
         assert!(err.contains("ホーム"), "{err}");
         assert!(check_protected_with(
             &user.join("project"),
@@ -376,8 +388,9 @@ mod tests {
         let rules = Vec::new();
         let homes = canonical(&homes);
 
-        let err =
-            check_protected_with(&link, true, &rules, std::slice::from_ref(&homes)).unwrap_err();
+        let err = check_protected_with(&link, true, &rules, std::slice::from_ref(&homes))
+            .map_err(DeleteError::Refused)
+            .unwrap_err();
         assert!(err.contains("ホーム"), "{err}");
         assert!(outside.exists());
     }

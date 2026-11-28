@@ -2,6 +2,7 @@ pub mod app;
 pub mod cli;
 pub mod delete;
 pub mod format;
+pub mod l10n;
 pub mod locale;
 pub mod oserror;
 pub mod output;

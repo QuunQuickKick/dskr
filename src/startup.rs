@@ -31,7 +31,8 @@ impl RootError {
         }
     }
 
-    fn message(&self) -> &'static str {
+    /// 正本 (日本語) の文言。Locale に依存しない固定文言。
+    pub(crate) fn message(&self) -> &'static str {
         match self {
             RootError::LocalOnlyNetworkPath => {
                 "--local-only 指定のためネットワークパス (UNC/ネットワークドライブ) は走査しません"

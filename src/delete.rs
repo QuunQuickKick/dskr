@@ -80,8 +80,22 @@ pub enum DeleteReason {
     BecameLink,
     /// 対象がリンクではなくなっている。
     BecameNotLink,
-    /// 保護対象パス。
-    ProtectedPath { detail: String },
+    /// 保護対象パス (Exact / Subtree ルール)。
+    ProtectedPath { mode: &'static str, path: PathBuf },
+    /// ホームディレクトリ本体。
+    ProtectedHomeRoot { path: PathBuf },
+    /// リンクの親ディレクトリを判定できない。
+    ProtectedLinkParentUnknown,
+    /// リンク名を判定できない。
+    ProtectedLinkNameUnknown,
+    /// リンクの親ディレクトリを確認できない。
+    ProtectedLinkParentFailed { source: OsError },
+    /// 保護対象かを確認できない。
+    ProtectedStatFailed { source: OsError },
+    /// パスを絶対パスにできない。
+    ProtectedAbsoluteFailed { source: OsError },
+    /// パスを正規化できない。
+    ProtectedNormalizeFailed,
     /// 対象がフォルダではなくなっている。
     KindNotDir,
     /// 対象がフォルダに変わっている。
@@ -168,7 +182,7 @@ pub enum DeleteStatusDetail {
 }
 
 impl DeleteStatusDetail {
-    fn message(self) -> &'static str {
+    pub(crate) fn message(self) -> &'static str {
         match self {
             DeleteStatusDetail::KindChanged => "対象の種類が変わっています",
             DeleteStatusDetail::SameFileId => {
@@ -197,6 +211,13 @@ impl DeleteReason {
             DeleteReason::BecameLink => "became_link",
             DeleteReason::BecameNotLink => "became_not_link",
             DeleteReason::ProtectedPath { .. } => "protected_path",
+            DeleteReason::ProtectedHomeRoot { .. } => "protected_home_root",
+            DeleteReason::ProtectedLinkParentUnknown => "protected_link_parent_unknown",
+            DeleteReason::ProtectedLinkNameUnknown => "protected_link_name_unknown",
+            DeleteReason::ProtectedLinkParentFailed { .. } => "protected_link_parent_failed",
+            DeleteReason::ProtectedStatFailed { .. } => "protected_stat_failed",
+            DeleteReason::ProtectedAbsoluteFailed { .. } => "protected_absolute_failed",
+            DeleteReason::ProtectedNormalizeFailed => "protected_normalize_failed",
             DeleteReason::KindNotDir => "kind_not_dir",
             DeleteReason::KindNotFile => "kind_not_file",
             DeleteReason::KindNotSpecial => "kind_not_special",
@@ -234,10 +255,10 @@ impl DeleteReason {
 
     /// 正本 (日本語) の文言。
     ///
-    /// Locale に依存しない固定文言であり、Locale 別の表示は L1.5-D の l10n が
-    /// 担当する。OS の生メッセージ (`OsError::message()`) は翻訳単位として扱わず、
+    /// Locale に依存しない固定文言であり、Locale 別の表示は l10n (`crate::l10n`)
+    /// が担当する。OS の生メッセージ (`OsError::message()`) は翻訳単位として扱わず、
     /// 補足情報としてそのまま添える。
-    fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             DeleteReason::ThroughLink => {
                 "リンク経由で到達した項目は削除できません (リンク先を直接開いてください)".into()
@@ -260,7 +281,29 @@ impl DeleteReason {
             DeleteReason::BecameNotLink => {
                 "対象がリンクではなくなっています (削除を中止しました)".into()
             }
-            DeleteReason::ProtectedPath { detail } => detail.clone(),
+            DeleteReason::ProtectedPath { mode, path } => {
+                format!("保護対象のパスです ({mode}): {}", path.display())
+            }
+            DeleteReason::ProtectedHomeRoot { path } => {
+                format!("ホームディレクトリ本体は削除できません: {}", path.display())
+            }
+            DeleteReason::ProtectedLinkParentUnknown => {
+                "リンクの親ディレクトリを判定できません".into()
+            }
+            DeleteReason::ProtectedLinkNameUnknown => "リンク名を判定できません".into(),
+            DeleteReason::ProtectedLinkParentFailed { source } => {
+                format!(
+                    "リンクの親ディレクトリを確認できません: {}",
+                    source.message()
+                )
+            }
+            DeleteReason::ProtectedStatFailed { source } => {
+                format!("保護対象かを確認できません: {}", source.message())
+            }
+            DeleteReason::ProtectedAbsoluteFailed { source } => {
+                format!("パスを絶対パスにできません: {}", source.message())
+            }
+            DeleteReason::ProtectedNormalizeFailed => "パスを正規化できません".into(),
             DeleteReason::KindNotDir => "対象がフォルダではなくなっています".into(),
             DeleteReason::KindNotFile => {
                 "対象がフォルダに変わっています (削除を中止しました)".into()
@@ -541,8 +584,7 @@ fn verify_target(
 
     // ネットワーク / Unknown は上の ID 検査で拒否済み。ここではローカルと
     // 確認できた対象だけを canonicalize し、保護パスを判定する。
-    protected::check_protected_path(path, link_like)
-        .map_err(|detail| DeleteError::Refused(DeleteReason::ProtectedPath { detail }))?;
+    protected::check_protected_path(path, link_like).map_err(DeleteError::Refused)?;
 
     // リンク・ジャンクションは、記録上の種別にかかわらずリンク自身だけを消す。
     // 走査後に通常ファイルからリンクへ変わった場合は、上の ID 照合で拒否される。

@@ -267,7 +267,7 @@ impl ScanErrorKind {
     ///
     /// OS の生メッセージ (`OsError::message()`) は翻訳単位として扱わず、
     /// 補足情報としてそのまま添える。
-    fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             ScanErrorKind::ReadDirFailed { source }
             | ScanErrorKind::FileTypeFailed { source }
