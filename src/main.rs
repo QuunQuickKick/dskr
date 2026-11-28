@@ -243,15 +243,17 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
 
     let delete_blocked_reason = if cli.allow_delete {
         cfg.identity_blocked_reason()
-            .map(str::to_string)
             .or_else(|| root_link_delete_reason(&root))
     } else {
         None
     };
     if let Some(reason) = &delete_blocked_reason {
-        // 削除ブロック理由は安全性に関わる文言のため、L3-B (TUI 削除 UI) と
-        // ともに型付けする。現状は正本 (日本語) のまま表示する。
-        eprintln!("警告: {reason}");
+        // 削除ブロック理由は安全性に関わる文言のため、Locale 別の表示は l10n 経由。
+        eprintln!(
+            "{}{}",
+            dskr::l10n::warning_prefix(locale),
+            dskr::l10n::delete_block_reason_message(locale, reason)
+        );
     }
 
     if headless_requested(&cli) {
@@ -299,15 +301,13 @@ fn headless_requested(cli: &Cli) -> bool {
 }
 
 /// 走査ルート自体がリンクの場合、リンク経由の削除を避けるため削除を拒否する。
-fn root_link_delete_reason(root: &Path) -> Option<String> {
+fn root_link_delete_reason(root: &Path) -> Option<dskr::delete::DeleteBlockReason> {
     // `..` はリンクを辿った後に親へ移動するため、リンク判定を単純化できない。
     if root
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Some(
-            "走査ルートに `..` を含むため削除できません。正規化したパスを指定してください".into(),
-        );
+        return Some(dskr::delete::DeleteBlockReason::RootContainsParentDir);
     }
     // 末尾の区切りや `./` は symlink_metadata がリンクを辿る原因になるため、
     // 字句的に落としてから最終要素を判定する。
@@ -317,13 +317,9 @@ fn root_link_delete_reason(root: &Path) -> Option<String> {
         .collect();
     let md = fs::symlink_metadata(&normalized).ok()?;
     if md.file_type().is_symlink() || dskr::scan::platform::is_reparse_point(&md) {
-        Some(
-            "走査ルートがシンボリックリンク / ジャンクションのため削除できません。実体のパスを指定してください"
-                .into(),
-        )
-    } else {
-        None
+        return Some(dskr::delete::DeleteBlockReason::RootIsLink);
     }
+    None
 }
 
 fn to_output_format(arg: OutputFormatArg) -> OutputFormat {
@@ -563,7 +559,7 @@ struct TuiParams {
     threads: usize,
     show_allocated: bool,
     allow_delete: bool,
-    delete_blocked_reason: Option<String>,
+    delete_blocked_reason: Option<dskr::delete::DeleteBlockReason>,
     options_json: String,
     sort_spec: SortSpec,
     size_format: SizeFormat,
@@ -630,6 +626,8 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         let cfg = cfg.clone();
         let progress = progress.clone();
         let control = control.clone();
+        let panic_msg =
+            dskr::l10n::app_message(locale, &dskr::l10n::AppMsg::ScanWorkerPanicked).to_string();
         std::thread::Builder::new()
             .name("dskr-scan".into())
             .spawn(move || {
@@ -638,9 +636,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
                 }));
                 let msg = match result {
                     Ok(out) => ScanMsg::Done(Box::new(out)),
-                    Err(_) => {
-                        ScanMsg::Failed("内部エラー: 走査スレッドが異常終了しました".to_string())
-                    }
+                    Err(_) => ScanMsg::Failed(panic_msg),
                 };
                 let _ = tx.send(msg);
             })

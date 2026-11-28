@@ -130,6 +130,16 @@ impl SizeFormat {
         self.system = self.system.toggle();
     }
 
+    /// 自動単位か。
+    pub fn is_auto(&self) -> bool {
+        self.display == UnitDisplay::Auto
+    }
+
+    /// 単位系が IEC (1024 基準) か。
+    pub fn is_iec(&self) -> bool {
+        self.system == UnitSystem::Iec
+    }
+
     pub fn cycle_fixed(&mut self) {
         self.display = self.display.cycle();
     }

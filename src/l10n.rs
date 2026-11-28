@@ -826,3 +826,868 @@ mod tests {
         }
     }
 }
+
+/// 削除ブロック理由の表示。Locale 別の文言。
+pub fn delete_block_reason_message(
+    locale: Locale,
+    reason: &crate::delete::DeleteBlockReason,
+) -> &'static str {
+    match locale {
+        Locale::Ja => reason.message(),
+        Locale::En => match reason {
+            crate::delete::DeleteBlockReason::NetworkProfile => {
+                "File IDs are not collected for the network profile; deletion is unavailable"
+            }
+            crate::delete::DeleteBlockReason::NetworkRoot => {
+                "File IDs are not collected on network paths; deletion is unavailable"
+            }
+            crate::delete::DeleteBlockReason::RootContainsParentDir => {
+                "The scan root contains `..`; deletion is unavailable. Use a normalized path"
+            }
+            crate::delete::DeleteBlockReason::RootIsLink => {
+                "The scan root is a symbolic link / junction; deletion is unavailable. Use the real path"
+            }
+        },
+    }
+}
+
+/// TUI (ui.rs / app.rs) の文言。L3-A / L3-B で使用する。
+pub mod tui {
+    use crate::locale::Locale;
+    use crate::sort::SortField;
+
+    /// TUI の固定ラベル。桁合わせに使われる前後の空白も含めて保持する。
+    #[derive(Debug, Clone, Copy)]
+    pub struct Labels {
+        // ヘッダ
+        pub threads: &'static str,
+        pub delete_on: &'static str,
+        // 走査中ヘッダ
+        pub status_paused: &'static str,
+        pub status_cancel_requested: &'static str,
+        pub status_scanning: &'static str,
+        pub entries_unit: &'static str,
+        pub entries_per_sec: &'static str,
+        pub seconds_short: &'static str,
+        pub scan_hint: &'static str,
+        // 集計ヘッダ
+        pub total: &'static str,
+        pub files: &'static str,
+        pub folders: &'static str,
+        pub unit: &'static str,
+        pub seconds: &'static str,
+        pub sort_order: &'static str,
+        pub errors_brief: &'static str,
+        pub errors_list_hint: &'static str,
+        pub no_scan_results: &'static str,
+        // 一覧ヘッダ
+        pub size: &'static str,
+        pub share: &'static str,
+        pub name: &'static str,
+        pub file_count: &'static str,
+        pub modified: &'static str,
+        // 本文
+        pub body_scanning: &'static str,
+        pub body_no_results: &'static str,
+        pub truncated_children: &'static str,
+        pub no_children: &'static str,
+        // 行
+        pub skipped_mark: &'static str,
+        pub files_suffix: &'static str,
+        // フッタ
+        pub footer_scanning_paused: &'static str,
+        pub footer_scanning: &'static str,
+        pub open: &'static str,
+        pub up: &'static str,
+        pub move_hint: &'static str,
+        pub sort_hint: &'static str,
+        pub reverse: &'static str,
+        pub unit_hint: &'static str,
+        pub filter_hint: &'static str,
+        pub errors_hint: &'static str,
+        pub save_hint: &'static str,
+        pub delete_hint: &'static str,
+        pub help_hint: &'static str,
+        pub quit_hint: &'static str,
+        // エラー一覧
+        pub no_errors: &'static str,
+        pub count_unit: &'static str,
+        pub shown_brief: &'static str,
+        pub close_hint_short: &'static str,
+        // 終了確認
+        pub confirm_title: &'static str,
+        pub confirm_quit_body: &'static str,
+        pub confirm_quit_keys: &'static str,
+        // 削除ダイアログ
+        pub delete_title: &'static str,
+        pub delete_no_target: &'static str,
+        pub target_label: &'static str,
+        pub kind_label: &'static str,
+        pub size_label: &'static str,
+        pub contents_label: &'static str,
+        pub dir_kind: &'static str,
+        pub file_kind: &'static str,
+        pub link_kind: &'static str,
+        pub blocked_kind: &'static str,
+        pub close_hint: &'static str,
+        pub irreversible: &'static str,
+        pub dir_empty_only: &'static str,
+        pub truncated_delete_warn: &'static str,
+        pub link_target_kept: &'static str,
+        pub blocked_delete_note: &'static str,
+        pub network_item: &'static str,
+        pub confirm_yes: &'static str,
+        pub enter_delete_esc_cancel: &'static str,
+        pub y_delete_esc_cancel: &'static str,
+        // 保存フォーム
+        pub export_title: &'static str,
+        pub export_save_active: &'static str,
+        pub export_save_idle: &'static str,
+        pub format_label: &'static str,
+        pub count_label: &'static str,
+        pub unlimited: &'static str,
+        pub depth_label: &'static str,
+        pub no_tree: &'static str,
+        pub save_dest: &'static str,
+        pub export_keys_1: &'static str,
+        pub export_keys_2: &'static str,
+    }
+
+    /// Locale に応じた TUI ラベルを返す。
+    pub fn labels(locale: Locale) -> Labels {
+        match locale {
+            Locale::Ja => Labels {
+                threads: "スレッド",
+                delete_on: "  削除:有効",
+                status_paused: "一時停止",
+                status_cancel_requested: "中止要求済み",
+                status_scanning: "走査中",
+                entries_unit: "項目",
+                entries_per_sec: "項目/秒",
+                seconds_short: "秒",
+                scan_hint: "Space: 一時停止/再開   Esc: 中止 (途中までの結果を表示)   q: 中止して終了",
+                total: "合計",
+                files: "ファイル",
+                folders: "フォルダ",
+                unit: "単位",
+                seconds: "秒",
+                sort_order: "並び順",
+                errors_brief: "エラー",
+                errors_list_hint: "(E:一覧)",
+                no_scan_results: "走査結果がありません",
+                size: "サイズ",
+                share: "割合",
+                name: "名前",
+                file_count: "ファイル数",
+                modified: "更新日時",
+                skipped_mark: "(対象外)",
+                files_suffix: "ファイル",
+                body_scanning: "走査中… (進み具合は上部を参照)  Space: 一時停止  Esc: 中止  q: 終了",
+                body_no_results: "走査結果がありません (走査に失敗しました)",
+                truncated_children: "(子要素は上限により省略されています)",
+                no_children: "(子要素なし)",
+                footer_scanning_paused: "Space: 再開   Esc: 中止 (部分結果を表示)   q: 中止して終了",
+                footer_scanning: "Space: 一時停止   Esc: 中止 (部分結果を表示)   q: 中止して終了",
+                open: "開く",
+                up: "上へ",
+                move_hint: "移動",
+                sort_hint: "並び順",
+                reverse: "逆順",
+                unit_hint: "単位",
+                filter_hint: "絞込",
+                errors_hint: "エラー",
+                save_hint: "保存",
+                delete_hint: "削除",
+                help_hint: "ヘルプ",
+                quit_hint: "終了",
+                no_errors: "エラーはありません",
+                count_unit: "件",
+                shown_brief: "件を表示",
+                close_hint_short: "閉じる",
+                confirm_title: " 確認 ",
+                confirm_quit_body: " 走査を中止して終了しますか?",
+                confirm_quit_keys: " [y] 終了   [n/Esc] キャンセル",
+                delete_title: " 削除の確認 ",
+                delete_no_target: "削除対象がありません",
+                target_label: " 対象   : ",
+                kind_label: " 種類   : ",
+                size_label: " サイズ : ",
+                contents_label: " 内容   : ",
+                dir_kind: "フォルダ (空のときのみ)",
+                file_kind: "ファイル",
+                link_kind: "リンク / 特殊 (中身は削除しません)",
+                blocked_kind: "走査対象外 (空のときのみ)",
+                close_hint: " [Esc] 閉じる",
+                irreversible: " この操作は取り消せません。",
+                dir_empty_only: " 空のフォルダのみ削除できます。中身は削除しません。",
+                truncated_delete_warn: " 表示されていない項目がある場合、空でも削除できないことがあります。",
+                link_target_kept: " リンク先は削除せず、リンク自体だけを削除します。",
+                blocked_delete_note: " 走査していない項目です。空のフォルダしか削除できません。",
+                network_item: " ネットワーク上の項目です。",
+                confirm_yes: " 確認のため yes と入力: ",
+                enter_delete_esc_cancel: " [Enter] 削除   [Esc] キャンセル",
+                y_delete_esc_cancel: " [y] 削除   [Esc] キャンセル",
+                export_title: " 保存の設定 ",
+                export_save_active: "[ 保存 ]",
+                export_save_idle: "  保存  ",
+                format_label: "形式   : ",
+                count_label: "件数   : ",
+                unlimited: " (0 = 無制限)",
+                depth_label: "深さ   : ",
+                no_tree: " (0 = ツリーなし)",
+                save_dest: " 保存先: ",
+                export_keys_1: " [Tab] 項目移動  [←/→] 形式変更  [↑/↓] ±1",
+                export_keys_2: " [Enter] 次へ / 保存   [Esc] キャンセル",
+            },
+            Locale::En => Labels {
+                threads: "threads",
+                delete_on: "  Delete: on",
+                status_paused: "Paused",
+                status_cancel_requested: "Cancel requested",
+                status_scanning: "Scanning",
+                entries_unit: "entries",
+                entries_per_sec: "entries/s",
+                seconds_short: "s",
+                scan_hint: "Space: pause/resume   Esc: cancel (show partial results)   q: cancel and quit",
+                total: "Total",
+                files: "Files",
+                folders: "Folders",
+                unit: "Unit",
+                seconds: "s",
+                sort_order: "Sort",
+                errors_brief: "Errors",
+                errors_list_hint: "(E: list)",
+                no_scan_results: "No scan results yet",
+                size: "Size",
+                share: "Share",
+                name: "Name",
+                file_count: "Files",
+                modified: "Modified",
+                skipped_mark: "(skipped)",
+                files_suffix: "files",
+                body_scanning: "Scanning… (see the header for progress)  Space: pause  Esc: cancel  q: quit",
+                body_no_results: "No scan results (the scan failed)",
+                truncated_children: "(children are omitted due to the node limit)",
+                no_children: "(no children)",
+                footer_scanning_paused: "Space: resume   Esc: cancel (partial results)   q: cancel and quit",
+                footer_scanning: "Space: pause   Esc: cancel (partial results)   q: cancel and quit",
+                open: "Open",
+                up: "Up",
+                move_hint: "Move",
+                sort_hint: "Sort",
+                reverse: "Rev",
+                unit_hint: "Unit",
+                filter_hint: "Filter",
+                errors_hint: "Errors",
+                save_hint: "Save",
+                delete_hint: "Delete",
+                help_hint: "Help",
+                quit_hint: "Quit",
+                no_errors: "No errors",
+                count_unit: "",
+                shown_brief: "shown",
+                close_hint_short: "Close",
+                confirm_title: " Confirm ",
+                confirm_quit_body: " Cancel the scan and quit?",
+                confirm_quit_keys: " [y] Quit   [n/Esc] Cancel",
+                delete_title: " Delete Confirmation ",
+                delete_no_target: "No deletion target",
+                target_label: " Target  : ",
+                kind_label: " Kind    : ",
+                size_label: " Size    : ",
+                contents_label: " Contents: ",
+                dir_kind: "Folder (empty folders only)",
+                file_kind: "File",
+                link_kind: "Link / special (contents are not deleted)",
+                blocked_kind: "Not scanned (empty folders only)",
+                close_hint: " [Esc] Close",
+                irreversible: " This operation cannot be undone.",
+                dir_empty_only: " Only empty folders are deleted. Contents are not deleted.",
+                truncated_delete_warn: " If there are items not shown, the folder may not be deletable even when empty.",
+                link_target_kept: " The link target is not deleted; only the link itself is deleted.",
+                blocked_delete_note: " This item was not scanned. Only empty folders can be deleted.",
+                network_item: " This item is on a network.",
+                confirm_yes: " Type yes to confirm: ",
+                enter_delete_esc_cancel: " [Enter] Delete   [Esc] Cancel",
+                y_delete_esc_cancel: " [y] Delete   [Esc] Cancel",
+                export_title: " Export Settings ",
+                export_save_active: "[ Save ]",
+                export_save_idle: "  Save  ",
+                format_label: "Format  : ",
+                count_label: "Count   : ",
+                unlimited: " (0 = unlimited)",
+                depth_label: "Depth   : ",
+                no_tree: " (0 = no tree)",
+                save_dest: " Save to: ",
+                export_keys_1: " [Tab] Move  [←/→] Format  [↑/↓] ±1",
+                export_keys_2: " [Enter] Next / Save   [Esc] Cancel",
+            },
+        }
+    }
+
+    /// 保存フォームの項目名 (ラベル飾りなし)。
+    pub fn export_field_name(locale: Locale, top: bool) -> &'static str {
+        match locale {
+            Locale::Ja => {
+                if top {
+                    "件数"
+                } else {
+                    "深さ"
+                }
+            }
+            Locale::En => {
+                if top {
+                    "Count"
+                } else {
+                    "Depth"
+                }
+            }
+        }
+    }
+
+    /// ルート種別の表示名。
+    pub fn root_kind_label(locale: Locale, kind: crate::path::RootKind) -> &'static str {
+        match locale {
+            Locale::Ja => kind.display_label(),
+            Locale::En => match kind {
+                crate::path::RootKind::Local => "Local",
+                crate::path::RootKind::Unc => "Network (UNC)",
+                crate::path::RootKind::MappedNetwork => "Network drive",
+            },
+        }
+    }
+
+    /// ソートキーの表示名。一覧ヘッダとフッタ、app メッセージで使用する。
+    pub fn sort_field_label(locale: Locale, field: SortField) -> &'static str {
+        match locale {
+            Locale::Ja => field.label(),
+            Locale::En => match field {
+                SortField::Size => "Size",
+                SortField::Name => "Name",
+                SortField::Count => "Files",
+                SortField::Mtime => "Modified",
+            },
+        }
+    }
+
+    /// 単位表示のラベル (自動 / 固定プレフィックス)。
+    pub fn size_display_label(locale: Locale, auto: bool, prefix: &str) -> String {
+        if !auto {
+            return prefix.to_string();
+        }
+        match locale {
+            Locale::Ja => "自動".to_string(),
+            Locale::En => "Auto".to_string(),
+        }
+    }
+
+    /// 単位系の説明 (IEC / SI)。
+    pub fn system_description(locale: Locale, iec: bool) -> &'static str {
+        match locale {
+            Locale::Ja => {
+                if iec {
+                    "1024基準"
+                } else {
+                    "1000基準"
+                }
+            }
+            Locale::En => {
+                if iec {
+                    "1024 base"
+                } else {
+                    "1000 base"
+                }
+            }
+        }
+    }
+
+    /// 出力形式の表示名。機械処理用の値 (`report` / `tree` 等) とは別物。
+    /// `label_ja` は正本 (日本語) の表示名、`machine` は `OutputFormat::as_str()` 相当の値。
+    pub fn export_format_label(locale: Locale, label_ja: &str, machine: &str) -> String {
+        match locale {
+            Locale::Ja => label_ja.to_string(),
+            Locale::En => match machine {
+                "report" => "Summary report".to_string(),
+                "tree" => "Folder tree".to_string(),
+                "flat" => "Flat list".to_string(),
+                "markdown" => "Markdown".to_string(),
+                "html" => "HTML".to_string(),
+                "json" => "JSON".to_string(),
+                "csv" => "CSV".to_string(),
+                other => other.to_string(),
+            },
+        }
+    }
+
+    /// ヘルプ画面の行。
+    pub fn help_lines(locale: Locale) -> Vec<&'static str> {
+        match locale {
+            Locale::Ja => vec![
+                "キー操作",
+                "",
+                "  j/k / ↑↓      項目を移動",
+                "  PgUp/PgDn      ページ移動 (ヘルプ)",
+                "  Enter / l      フォルダを開く",
+                "  h / BS         一つ上へ (左キーも可)",
+                "  g / G          先頭 / 末尾へ",
+                "",
+                "  s              並び順 (サイズ→名前→ファイル数→更新日時)",
+                "  S              昇順 / 降順の反転",
+                "  a              合計の種類 (ディスク使用量 ⇔ 見かけのサイズ)",
+                "  u              表示単位 (自動→B→KiB→MiB→...)",
+                "  U              単位の基準 (IEC=1024基準 ⇔ SI=1000基準)",
+                "  /              名前で絞り込み (Enter 適用 / Esc 解除)",
+                "  E              エラー一覧",
+                "  e              結果を保存 (形式・件数・深さを指定)",
+                "  d              選択項目を削除 (--allow-delete 指定時のみ)",
+                "  ?              このヘルプ",
+                "  q              終了",
+                "",
+                "  削除は確認ダイアログで確定します (ファイルは y、空のフォルダは yes 入力)",
+                "  削除は完全削除で、フォルダは空のときだけ削除されます",
+                "  削除できるのは現在のフォルダの子項目だけです (走査中は不可)",
+                "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
+                "  既定の並び順: サイズの大きい順",
+                "  隠しファイル・システムファイルは既定で非表示です (--hidden で表示)",
+                "  Esc で中止しても q → y で強制終了できます",
+                "  更新日時は画面が広いときだけ表示されます",
+                "  保存設定: Tab で移動, ←→ で形式, ↑↓ で ±1, Enter で保存",
+            ],
+            Locale::En => vec![
+                "Key bindings",
+                "",
+                "  j/k / ↑↓      Move selection",
+                "  PgUp/PgDn      Page (help)",
+                "  Enter / l      Open folder",
+                "  h / BS         Go up (left key also works)",
+                "  g / G          Top / bottom",
+                "",
+                "  s              Sort order (size→name→files→mtime)",
+                "  S              Reverse ascending / descending",
+                "  a              Total kind (disk usage ⇔ apparent size)",
+                "  u              Display unit (Auto→B→KiB→MiB→...)",
+                "  U              Unit base (IEC=1024 ⇔ SI=1000)",
+                "  /              Filter by name (Enter apply / Esc clear)",
+                "  E              Error list",
+                "  e              Save results (format / count / depth)",
+                "  d              Delete selection (--allow-delete only)",
+                "  ?              This help",
+                "  q              Quit",
+                "",
+                "  Deletion is confirmed in a dialog (files: y, empty folders: type yes)",
+                "  Deletion is permanent; folders are deleted only when empty",
+                "  Only children of the current folder can be deleted (not while scanning)",
+                "  Scanning: Space=pause/resume, Esc=cancel (shows partial results), q=cancel and quit",
+                "  Default order: largest first",
+                "  Hidden and system files are hidden by default (--hidden to show)",
+                "  After Esc, q → y force-quits",
+                "  Modified time is shown only on wide screens",
+                "  Save settings: Tab to move, ←→ format, ↑↓ ±1, Enter to save",
+            ],
+        }
+    }
+
+    /// 走査ステータスの表示。pausrd / cancel_requested / scanning の3状態。
+    pub fn scan_status(locale: Locale, paused: bool, cancel_requested: bool) -> &'static str {
+        let labels = labels(locale);
+        if paused {
+            labels.status_paused
+        } else if cancel_requested {
+            labels.status_cancel_requested
+        } else {
+            labels.status_scanning
+        }
+    }
+
+    /// 削除ダイアログの「内容」行。
+    pub fn delete_contents_value(
+        locale: Locale,
+        files: impl std::fmt::Display,
+        folders: impl std::fmt::Display,
+    ) -> String {
+        match locale {
+            Locale::Ja => format!("ファイル {files} / フォルダ {folders}"),
+            Locale::En => format!("Files {files} / Folders {folders}"),
+        }
+    }
+}
+
+/// TUI の操作フィードバックメッセージ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppMsg {
+    /// 走査を中止した (部分結果表示)。
+    ScanCancelledPartial,
+    /// 対象がフォルダではない。
+    NotFolder,
+    /// これ以上上へ移動できない。
+    CannotGoUp,
+    /// `--allow-delete` が必要。
+    DeleteRequiresOption,
+    /// 走査中は削除できない。
+    DeleteWhileScanning,
+    /// 削除する項目がない。
+    DeleteNoItem,
+    /// 削除する結果がない。
+    DeleteNoResult,
+    /// 削除を拒否した (詳細付き)。
+    DeleteRefused { detail: String },
+    /// リンク経由で到達した項目を削除しようとした。
+    DeleteRefusedViaLink,
+    /// 削除対象が走査ルートの外にある。
+    DeleteOutsideRoot,
+    /// 削除対象の祖先を確認できない。
+    DeleteAncestorCheckFailed { source: String },
+    /// 削除を完了した。
+    DeleteDone { path: String, bytes: String },
+    /// 削除をキャンセルした。
+    DeleteCancelled,
+    /// 確認のため yes が必要。
+    ConfirmYesRequired,
+    /// `--follow-links` で辿ったリンクは削除できない。
+    FollowedLinkNotDeletable,
+    /// 保存する結果がない。
+    SaveNoResult,
+    /// 保存をキャンセルした。
+    SaveCancelled,
+    /// 保存を完了した。
+    SaveDone { path: String, format: String },
+    /// 保存に失敗した (詳細付き)。
+    SaveFailed { detail: String },
+    /// 保存先が既に存在する。
+    SaveAlreadyExists { path: String },
+    /// 保存入力が空。
+    ExportInputRequired { field: &'static str },
+    /// 保存入力が大きすぎる。
+    ExportInputTooLarge { field: &'static str },
+    /// 出力ファイル名を決定できない。
+    ExportPathUnavailable,
+    /// 絞込の結果。
+    FilterApplied { filter: String, count: usize },
+    /// 再開した。
+    Resumed,
+    /// 一時停止した。
+    Paused,
+    /// 中止要求を送信した。
+    CancelRequested,
+    /// 並び順を変更した。
+    SortChanged { label: String, hint: bool },
+    /// 単位を変更した。
+    UnitChanged { label: String },
+    /// 単位系を変更した。
+    UnitSystemChanged {
+        base: &'static str,
+        description: &'static str,
+    },
+    /// ネットワークプロファイルでの割当サイズの注意。
+    NetworkMetricNote,
+    /// 合計の種類を変更した。
+    MetricChanged { label: String },
+    /// 保存入力のエラー。
+    ExportInputError { message: String },
+    /// 走査スレッドの異常終了。
+    ScanWorkerPanicked,
+}
+
+/// TUI の操作フィードバックメッセージを生成する。
+pub fn app_message(locale: Locale, msg: &AppMsg) -> String {
+    match locale {
+        Locale::Ja => ja_app_message(msg),
+        Locale::En => en_app_message(msg),
+    }
+}
+
+fn ja_app_message(msg: &AppMsg) -> String {
+    match msg {
+        AppMsg::ScanCancelledPartial => "走査を中止しました (入手できた部分結果を表示中)".into(),
+        AppMsg::NotFolder => "フォルダではありません".into(),
+        AppMsg::CannotGoUp => "これ以上上へは移動できません".into(),
+        AppMsg::DeleteRequiresOption => {
+            "削除するには起動時に --allow-delete を指定してください".into()
+        }
+        AppMsg::DeleteWhileScanning => "走査中は削除できません".into(),
+        AppMsg::DeleteNoItem => "削除する項目がありません".into(),
+        AppMsg::DeleteNoResult => "削除する結果がありません".into(),
+        AppMsg::DeleteRefused { detail } => format!("削除しませんでした: {detail}"),
+        AppMsg::DeleteRefusedViaLink => {
+            "削除しませんでした: リンク経由で到達した項目は削除できません (リンク先を直接開いてください)"
+                .into()
+        }
+        AppMsg::DeleteOutsideRoot => {
+            "削除対象が走査ルートの外にあります (削除を中止しました)".into()
+        }
+        AppMsg::DeleteAncestorCheckFailed { source } => {
+            format!("削除対象の祖先を確認できないため、削除を中止しました: {source}")
+        }
+        AppMsg::DeleteDone { path, bytes } => format!("削除しました: {path} ({bytes})"),
+        AppMsg::DeleteCancelled => "削除をキャンセルしました".into(),
+        AppMsg::ConfirmYesRequired => "確認のため yes と入力してください".into(),
+        AppMsg::FollowedLinkNotDeletable => {
+            "--follow-links で辿ったリンクは削除できません (リンク先を直接開いてください)".into()
+        }
+        AppMsg::SaveNoResult => "保存する結果がありません".into(),
+        AppMsg::SaveCancelled => "保存をキャンセルしました".into(),
+        AppMsg::SaveDone { path, format } => format!("保存しました: {path} ({format})"),
+        AppMsg::SaveFailed { detail } => format!("保存に失敗: {detail}"),
+        AppMsg::SaveAlreadyExists { path } => format!("既に存在します: {path}"),
+        AppMsg::ExportInputRequired { field } => format!("{field}を入力してください"),
+        AppMsg::ExportInputTooLarge { field } => format!("{field}が大きすぎます"),
+        AppMsg::ExportPathUnavailable => "出力ファイル名を決定できません".into(),
+        AppMsg::FilterApplied { filter, count } => {
+            format!("絞込: \"{filter}\" ({count} 件表示)")
+        }
+        AppMsg::Resumed => "再開しました".into(),
+        AppMsg::Paused => "一時停止しました".into(),
+        AppMsg::CancelRequested => {
+            "中止要求を送信しました (完了後も部分結果を表示できます)".into()
+        }
+        AppMsg::SortChanged { label, hint: true } => {
+            format!("並び順: {label} (S で昇順/降順)")
+        }
+        AppMsg::SortChanged { label, hint: false } => format!("並び順: {label}"),
+        AppMsg::UnitChanged { label } => format!("単位: {label}"),
+        AppMsg::UnitSystemChanged { base, description } => {
+            format!("単位系: {base} ({description})")
+        }
+        AppMsg::NetworkMetricNote => {
+            "このプロファイルではディスク使用量を取得していません (見かけのサイズのみ)".into()
+        }
+        AppMsg::MetricChanged { label } => format!("合計: {label}"),
+        AppMsg::ExportInputError { message } => message.clone(),
+        AppMsg::ScanWorkerPanicked => "内部エラー: 走査スレッドが異常終了しました".into(),
+    }
+}
+
+fn en_app_message(msg: &AppMsg) -> String {
+    match msg {
+        AppMsg::ScanCancelledPartial => {
+            "Scan cancelled (showing partial results)".into()
+        }
+        AppMsg::NotFolder => "Not a folder".into(),
+        AppMsg::CannotGoUp => "Cannot go up any further".into(),
+        AppMsg::DeleteRequiresOption => {
+            "Start with --allow-delete to enable deletion".into()
+        }
+        AppMsg::DeleteWhileScanning => "Cannot delete while scanning".into(),
+        AppMsg::DeleteNoItem => "Nothing to delete".into(),
+        AppMsg::DeleteNoResult => "No results to delete".into(),
+        AppMsg::DeleteRefused { detail } => format!("Not deleted: {detail}"),
+        AppMsg::DeleteRefusedViaLink => {
+            "Not deleted: items reached through a link cannot be deleted (open the link target directly)"
+                .into()
+        }
+        AppMsg::DeleteOutsideRoot => {
+            "The deletion target is outside the scan root (deletion cancelled)".into()
+        }
+        AppMsg::DeleteAncestorCheckFailed { source } => {
+            format!("Cancelled deletion: cannot inspect the ancestors of the target: {source}")
+        }
+        AppMsg::DeleteDone { path, bytes } => format!("Deleted: {path} ({bytes})"),
+        AppMsg::DeleteCancelled => "Deletion cancelled".into(),
+        AppMsg::ConfirmYesRequired => "Type yes to confirm".into(),
+        AppMsg::FollowedLinkNotDeletable => {
+            "Links followed with --follow-links cannot be deleted (open the link target directly)"
+                .into()
+        }
+        AppMsg::SaveNoResult => "No results to save".into(),
+        AppMsg::SaveCancelled => "Save cancelled".into(),
+        AppMsg::SaveDone { path, format } => format!("Saved: {path} ({format})"),
+        AppMsg::SaveFailed { detail } => format!("Save failed: {detail}"),
+        AppMsg::SaveAlreadyExists { path } => format!("Already exists: {path}"),
+        AppMsg::ExportInputRequired { field } => format!("Enter a value for {field}"),
+        AppMsg::ExportInputTooLarge { field } => format!("{field} is too large"),
+        AppMsg::ExportPathUnavailable => "Cannot determine the output file name".into(),
+        AppMsg::FilterApplied { filter, count } => {
+            format!("Filter: \"{filter}\" ({count} shown)")
+        }
+        AppMsg::Resumed => "Resumed".into(),
+        AppMsg::Paused => "Paused".into(),
+        AppMsg::CancelRequested => {
+            "Cancel requested (partial results remain available after completion)".into()
+        }
+        AppMsg::SortChanged { label, hint: true } => {
+            format!("Sort: {label} (S to reverse)")
+        }
+        AppMsg::SortChanged { label, hint: false } => format!("Sort: {label}"),
+        AppMsg::UnitChanged { label } => format!("Unit: {label}"),
+        AppMsg::UnitSystemChanged { base, description } => {
+            format!("Unit base: {base} ({description})")
+        }
+        AppMsg::NetworkMetricNote => {
+            "Disk usage is not collected for this profile (apparent size only)".into()
+        }
+        AppMsg::MetricChanged { label } => format!("Total: {label}"),
+        AppMsg::ExportInputError { message } => message.clone(),
+        AppMsg::ScanWorkerPanicked => "Internal error: the scan worker thread panicked".into(),
+    }
+}
+
+#[cfg(test)]
+mod tui_tests {
+    use super::*;
+
+    /// dskr が生成する en 文字列に CJK が混ざらないこと (ja は正本に一致)。
+    fn has_cjk(s: &str) -> bool {
+        s.chars().any(|c| {
+            matches!(
+                c as u32,
+                0x3040..=0x30FF | 0x31F0..=0x31FF | 0x4E00..=0x9FFF | 0xFF01..=0xFF60
+            )
+        })
+    }
+
+    #[test]
+    fn tui_labels_en_have_no_cjk() {
+        let labels = tui::labels(Locale::En);
+        let fields = [
+            labels.threads,
+            labels.delete_on,
+            labels.scan_hint,
+            labels.total,
+            labels.files,
+            labels.folders,
+            labels.unit,
+            labels.sort_order,
+            labels.size,
+            labels.share,
+            labels.name,
+            labels.file_count,
+            labels.modified,
+            labels.skipped_mark,
+            labels.footer_scanning,
+            labels.footer_scanning_paused,
+            labels.no_errors,
+            labels.confirm_title,
+            labels.confirm_quit_body,
+            labels.confirm_quit_keys,
+            labels.delete_title,
+            labels.target_label,
+            labels.kind_label,
+            labels.size_label,
+            labels.contents_label,
+            labels.dir_kind,
+            labels.file_kind,
+            labels.link_kind,
+            labels.blocked_kind,
+            labels.close_hint,
+            labels.irreversible,
+            labels.dir_empty_only,
+            labels.truncated_delete_warn,
+            labels.link_target_kept,
+            labels.blocked_delete_note,
+            labels.network_item,
+            labels.confirm_yes,
+            labels.enter_delete_esc_cancel,
+            labels.y_delete_esc_cancel,
+            labels.export_title,
+            labels.format_label,
+            labels.count_label,
+            labels.unlimited,
+            labels.depth_label,
+            labels.no_tree,
+            labels.save_dest,
+            labels.export_keys_1,
+            labels.export_keys_2,
+            labels.body_scanning,
+            labels.body_no_results,
+            labels.truncated_children,
+            labels.no_children,
+        ];
+        for f in fields {
+            assert!(!has_cjk(f), "en ラベルに CJK: {f}");
+        }
+        for line in tui::help_lines(Locale::En) {
+            assert!(!has_cjk(line), "en ヘルプに CJK: {line}");
+        }
+    }
+
+    #[test]
+    fn app_message_en_has_no_cjk_and_ja_is_canonical() {
+        use crate::path::RootKind;
+        let messages = [
+            AppMsg::ScanCancelledPartial,
+            AppMsg::NotFolder,
+            AppMsg::CannotGoUp,
+            AppMsg::DeleteRequiresOption,
+            AppMsg::DeleteWhileScanning,
+            AppMsg::DeleteNoItem,
+            AppMsg::DeleteNoResult,
+            AppMsg::DeleteRefusedViaLink,
+            AppMsg::DeleteOutsideRoot,
+            AppMsg::DeleteAncestorCheckFailed {
+                source: "os error".into(),
+            },
+            AppMsg::DeleteDone {
+                path: "/tmp/x".into(),
+                bytes: "1 B".into(),
+            },
+            AppMsg::DeleteCancelled,
+            AppMsg::ConfirmYesRequired,
+            AppMsg::FollowedLinkNotDeletable,
+            AppMsg::SaveNoResult,
+            AppMsg::SaveDone {
+                path: "/tmp/x".into(),
+                format: "JSON".into(),
+            },
+            AppMsg::SaveFailed {
+                detail: "err".into(),
+            },
+            AppMsg::SaveAlreadyExists {
+                path: "/tmp/x".into(),
+            },
+            AppMsg::ExportInputRequired { field: "Count" },
+            AppMsg::ExportInputTooLarge { field: "Count" },
+            AppMsg::ExportPathUnavailable,
+            AppMsg::FilterApplied {
+                filter: "a".into(),
+                count: 1,
+            },
+            AppMsg::Resumed,
+            AppMsg::Paused,
+            AppMsg::CancelRequested,
+            AppMsg::SortChanged {
+                label: "Size↓".into(),
+                hint: true,
+            },
+            AppMsg::UnitChanged {
+                label: "KiB".into(),
+            },
+            AppMsg::UnitSystemChanged {
+                base: "IEC",
+                description: "1024 base",
+            },
+            AppMsg::NetworkMetricNote,
+            AppMsg::MetricChanged {
+                label: "Disk usage".into(),
+            },
+            AppMsg::ScanWorkerPanicked,
+        ];
+        for msg in &messages {
+            let en = app_message(Locale::En, msg);
+            assert!(!has_cjk(&en), "en メッセージに CJK: {en}");
+
+            let ja = app_message(Locale::Ja, msg);
+            assert!(has_cjk(&ja), "ja メッセージが日本語でない: {ja}");
+        }
+
+        // en の削除ブロック理由。
+        for reason in [
+            crate::delete::DeleteBlockReason::NetworkProfile,
+            crate::delete::DeleteBlockReason::NetworkRoot,
+            crate::delete::DeleteBlockReason::RootContainsParentDir,
+            crate::delete::DeleteBlockReason::RootIsLink,
+        ] {
+            let en = delete_block_reason_message(Locale::En, &reason);
+            assert!(!has_cjk(en), "en ブロック理由に CJK: {en}");
+            assert_eq!(
+                delete_block_reason_message(Locale::Ja, &reason),
+                reason.message()
+            );
+        }
+
+        // ルート種別。
+        for kind in [RootKind::Local, RootKind::Unc, RootKind::MappedNetwork] {
+            assert!(!has_cjk(tui::root_kind_label(Locale::En, kind)));
+            assert_eq!(tui::root_kind_label(Locale::Ja, kind), kind.display_label());
+        }
+    }
+}

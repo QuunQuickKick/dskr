@@ -207,11 +207,11 @@ impl EngineConfig {
     }
 
     /// ネットワークのために ID 収集を停止している理由。
-    pub fn identity_blocked_reason(&self) -> Option<&'static str> {
+    pub fn identity_blocked_reason(&self) -> Option<crate::delete::DeleteBlockReason> {
         if self.network {
-            Some("ネットワークプロファイルではファイル ID を収集しないため削除できません")
+            Some(crate::delete::DeleteBlockReason::NetworkProfile)
         } else if self.root_is_network {
-            Some("ネットワーク上のパスではファイル ID を収集しないため削除できません")
+            Some(crate::delete::DeleteBlockReason::NetworkRoot)
         } else {
             None
         }

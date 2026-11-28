@@ -41,7 +41,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_footer(f, app, chunks[2]);
 
     if app.mode == Mode::ConfirmQuit {
-        draw_confirm_quit(f, area);
+        draw_confirm_quit(f, app, area);
     } else if app.mode == Mode::ExportForm {
         draw_export_form(f, app, area);
     } else if app.mode == Mode::ConfirmDelete {
@@ -50,15 +50,17 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+    let labels = crate::l10n::tui::labels(app.locale);
     let mut lines = Vec::new();
     let title = format!(
-        "dskr v{}  {}  [{}]  スレッド {}{}",
+        "dskr v{}  {}  [{}]  {} {}{}",
         env!("CARGO_PKG_VERSION"),
         sanitize_display(&app.root_display),
-        app.root_kind.display_label(),
+        crate::l10n::tui::root_kind_label(app.locale, app.root_kind),
+        labels.threads,
         app.threads,
         if app.allow_delete {
-            "  削除:有効"
+            labels.delete_on
         } else {
             ""
         },
@@ -73,34 +75,28 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         let secs = p.elapsed().as_secs_f64().max(0.001);
         let entries = p.entries.load(std::sync::atomic::Ordering::Relaxed);
         let rate = entries as f64 / secs;
-        let status = if app.paused {
-            "一時停止"
-        } else if app.cancel_requested {
-            "中止要求済み"
-        } else {
-            "走査中"
-        };
+        let status = crate::l10n::tui::scan_status(app.locale, app.paused, app.cancel_requested);
         let line = format!(
-            "{}  {} 項目  {} / {}  {} 項目/秒  {}  ({}秒)",
+            "{}  {} {}  {} / {}  {} {}  {}  ({}{})",
             status,
             human_count(entries),
+            labels.entries_unit,
             app.size_format
                 .format(p.bytes_alloc.load(std::sync::atomic::Ordering::Relaxed)),
             app.size_format
                 .format(p.bytes_logical.load(std::sync::atomic::Ordering::Relaxed)),
             human_count(rate as u64),
+            labels.entries_per_sec,
             short_path_display(
                 &sanitize_display(&p.current_dir()),
                 area.width.saturating_sub(30) as usize
             ),
             p.elapsed().as_secs(),
+            labels.seconds_short,
         );
         lines.push(Line::from(fit_width(&line, area.width as usize)));
         lines.push(Line::from(Span::styled(
-            fit_width(
-                "Space: 一時停止/再開   Esc: 中止 (途中までの結果を表示)   q: 中止して終了",
-                area.width as usize,
-            ),
+            fit_width(labels.scan_hint, area.width as usize),
             Style::new().fg(Color::DarkGray),
         )));
     } else if let Some(out) = app.outcome.as_ref() {
@@ -111,25 +107,40 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
             n.total_logical
         };
         let errs = if out.error_count > 0 {
-            format!("  エラー {} (E:一覧)", human_count(out.error_count))
+            format!(
+                "  {} {} {}",
+                labels.errors_brief,
+                human_count(out.error_count),
+                labels.errors_list_hint
+            )
         } else {
             String::new()
         };
         let line = format!(
-            "合計 {} ({})  ファイル {}  フォルダ {}  単位 {} / {}{}  {:.1}秒  並び順 {}",
+            "{} {} ({})  {} {}  {} {}  {} {} / {}{}  {:.1}{}  {} {}",
+            labels.total,
             app.size_format.format(metric),
             app.metric_display_label(),
+            labels.files,
             human_count(n.file_count),
+            labels.folders,
             human_count(n.dir_count),
-            app.size_format.display_label(),
+            labels.unit,
+            crate::l10n::tui::size_display_label(
+                app.locale,
+                app.size_format.is_auto(),
+                &app.size_format.display_label(),
+            ),
             app.size_format.system_label(),
             errs,
             out.elapsed.as_secs_f64(),
+            labels.seconds,
+            labels.sort_order,
             app.sort_label(),
         );
         lines.push(Line::from(fit_width(&line, area.width as usize)));
     } else {
-        lines.push(Line::from("走査結果がありません"));
+        lines.push(Line::from(labels.no_scan_results));
     }
 
     f.render_widget(Paragraph::new(lines), area);
@@ -197,10 +208,11 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     let inner_h = area.height.saturating_sub(2) as usize;
 
     let Some(tree) = app.tree() else {
+        let labels = crate::l10n::tui::labels(app.locale);
         let msg = if app.scanning {
-            "走査中… (進み具合は上部を参照)  Space: 一時停止  Esc: 中止  q: 終了"
+            labels.body_scanning
         } else {
-            "走査結果がありません (走査に失敗しました)"
+            labels.body_no_results
         };
         f.render_widget(
             Paragraph::new(msg).block(Block::new().borders(Borders::ALL).title(" dskr ")),
@@ -218,10 +230,12 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     let cols = Columns::new(inner_w);
 
     let title = {
+        let labels = crate::l10n::tui::labels(app.locale);
         let mut t = format!(" {}", sanitize_display(&app.current_path()));
         if !app.filter.is_empty() {
             t.push_str(&format!(
-                "  [絞込: {} ({}/{})]",
+                "  [{}: {} ({}/{})]",
+                labels.filter_hint,
                 sanitize_display(&app.filter),
                 app.listing.len(),
                 tree.node(cur).children.len()
@@ -260,10 +274,11 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     }
 
     if app.listing.is_empty() {
+        let labels = crate::l10n::tui::labels(app.locale);
         let msg = if tree.node(cur).truncated {
-            " (子要素は上限により省略されています)"
+            format!(" {}", labels.truncated_children)
         } else {
-            " (子要素なし)"
+            format!(" {}", labels.no_children)
         };
         lines.push(Line::from(Span::styled(
             msg.to_string(),
@@ -289,6 +304,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn header_line(app: &App, cols: &Columns) -> Line<'static> {
+    let labels = crate::l10n::tui::labels(app.locale);
     let style = Style::new()
         .fg(Color::DarkGray)
         .add_modifier(Modifier::BOLD);
@@ -297,9 +313,9 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
     let arrow = app.sort_dir.arrow();
 
     let size_label = if sort_field == SortField::Size {
-        format!("サイズ{arrow}")
+        format!("{}{arrow}", labels.size)
     } else {
-        "サイズ".to_string()
+        labels.size.to_string()
     };
     spans.push(Span::styled(pad_left(&size_label, cols.size), style));
     spans.push(Span::styled("  ", style));
@@ -307,29 +323,29 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
     let ratio_w =
         cols.pct + usize::from(cols.pct > 0) + cols.bar + if cols.bar > 0 { 2 } else { 0 };
     if ratio_w > 0 {
-        spans.push(Span::styled(pad_right("割合", ratio_w), style));
+        spans.push(Span::styled(pad_right(labels.share, ratio_w), style));
     }
 
     let name_label = if sort_field == SortField::Name {
-        format!("名前{arrow}")
+        format!("{}{arrow}", labels.name)
     } else {
-        "名前".to_string()
+        labels.name.to_string()
     };
     spans.push(Span::styled(pad_right(&name_label, cols.name), style));
 
     let count_label = if sort_field == SortField::Count {
-        format!("ファイル数{arrow}")
+        format!("{}{arrow}", labels.file_count)
     } else {
-        "ファイル数".to_string()
+        labels.file_count.to_string()
     };
     spans.push(Span::styled(" ", style));
     spans.push(Span::styled(pad_left(&count_label, cols.count), style));
 
     if cols.mtime > 0 {
         let mtime_label = if sort_field == SortField::Mtime {
-            format!("更新日時{arrow}")
+            format!("{}{arrow}", labels.modified)
         } else {
-            "更新日時".to_string()
+            labels.modified.to_string()
         };
         spans.push(Span::styled(" ", style));
         spans.push(Span::styled(pad_right(&mtime_label, cols.mtime), style));
@@ -393,7 +409,10 @@ fn row(
     match n.kind {
         NodeKind::Dir => name.push('/'),
         NodeKind::Other => name.push_str(" (link)"),
-        NodeKind::Blocked => name.push_str(" (対象外)"),
+        NodeKind::Blocked => {
+            name.push(' ');
+            name.push_str(crate::l10n::tui::labels(app.locale).skipped_mark);
+        }
         NodeKind::File => {}
     }
 
@@ -466,35 +485,72 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn footer_hints(app: &App, width: usize) -> String {
+    let labels = crate::l10n::tui::labels(app.locale);
     if app.scanning {
         return if app.paused {
-            "Space: 再開   Esc: 中止 (部分結果を表示)   q: 中止して終了".to_string()
+            labels.footer_scanning_paused.to_string()
         } else {
-            "Space: 一時停止   Esc: 中止 (部分結果を表示)   q: 中止して終了".to_string()
+            labels.footer_scanning.to_string()
         };
     }
 
     let sort = app.sort_label();
-    let delete = if app.allow_delete { "[d]削除 " } else { "" };
+    let delete = if app.allow_delete {
+        format!("[d]{} ", labels.delete_hint)
+    } else {
+        String::new()
+    };
     if width >= 110 {
         format!(
-            "[Enter]開く [h/BS]上へ [j/k]移動 [s]並び順:{} [S]逆順 [u]単位:{} [U]IEC/SI [/]絞込 [E]エラー [e]保存 {delete}[?]ヘルプ [q]終了",
+            "[Enter]{} [h/BS]{} [j/k]{} [s]{}:{} [S]{} [u]{}:{} [U]IEC/SI [/]{} [E]{} [e]{} {delete}[?]{} [q]{}",
+            labels.open,
+            labels.up,
+            labels.move_hint,
+            labels.sort_hint,
             sort,
-            app.size_format.display_label()
+            labels.reverse,
+            labels.unit_hint,
+            crate::l10n::tui::size_display_label(
+                app.locale,
+                app.size_format.is_auto(),
+                &app.size_format.display_label(),
+            ),
+            labels.filter_hint,
+            labels.errors_hint,
+            labels.save_hint,
+            labels.help_hint,
+            labels.quit_hint,
         )
     } else if width >= 80 {
         format!(
-            "[Enter]開く [h/BS]上へ [s]{} [S]逆順 [u]単位 [U]IEC/SI [/]絞込 {delete}[?]ヘルプ [q]終了",
-            sort
+            "[Enter]{} [h/BS]{} [s]{} [S]{} [u]{} [U]IEC/SI [/]{} {delete}[?]{} [q]{}",
+            labels.open,
+            labels.up,
+            sort,
+            labels.reverse,
+            labels.unit_hint,
+            labels.filter_hint,
+            labels.help_hint,
+            labels.quit_hint,
         )
     } else {
-        "[Enter]開く [h/BS]上へ [s]並び順 [S]逆順 [/]絞込 [?]ヘルプ [q]終了".to_string()
+        format!(
+            "[Enter]{} [h/BS]{} [s]{} [S]{} [/]{} [?]{} [q]{}",
+            labels.open,
+            labels.up,
+            labels.sort_hint,
+            labels.reverse,
+            labels.filter_hint,
+            labels.help_hint,
+            labels.quit_hint,
+        )
     }
 }
 
 fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
     let inner_w = area.width.saturating_sub(2) as usize;
     let inner_h = area.height.saturating_sub(2) as usize;
+    let labels = crate::l10n::tui::labels(app.locale);
     let (total, recorded) = app
         .outcome
         .as_ref()
@@ -502,19 +558,24 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         .unwrap_or((0, 0));
     let title = fit_width(
         &format!(
-            " エラー: {} 件 ({} 件を表示)  [Esc] 閉じる ",
-            total, recorded
+            " {}: {}{} ({}{})  [Esc] {} ",
+            labels.errors_hint,
+            total,
+            labels.count_unit,
+            recorded,
+            labels.shown_brief,
+            labels.close_hint_short,
         ),
         area.width.saturating_sub(2) as usize,
     );
     let block = Block::new().borders(Borders::ALL).title(title);
 
     let Some(out) = app.outcome.as_ref() else {
-        f.render_widget(Paragraph::new("エラーはありません").block(block), area);
+        f.render_widget(Paragraph::new(labels.no_errors).block(block), area);
         return;
     };
     if out.errors.is_empty() {
-        f.render_widget(Paragraph::new("エラーはありません").block(block), area);
+        f.render_widget(Paragraph::new(labels.no_errors).block(block), area);
         return;
     }
     let start = app.err_sel.saturating_sub(inner_h / 2).min(
@@ -534,7 +595,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         let text = format!(
             "{}: {}",
             short_path_display(&sanitize_display(&e.path), inner_w / 2),
-            sanitize_display(&e.message())
+            sanitize_display(&crate::l10n::scan_error_message(app.locale, &e.kind))
         );
         lines.push(Line::from(vec![
             Span::styled(format!("{:>5} ", start + i + 1), style.fg(Color::DarkGray)),
@@ -555,43 +616,9 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
     }
 }
 
-fn help_lines() -> Vec<&'static str> {
-    vec![
-        "キー操作",
-        "",
-        "  j/k / ↑↓      項目を移動",
-        "  PgUp/PgDn      ページ移動 (ヘルプ)",
-        "  Enter / l      フォルダを開く",
-        "  h / BS         一つ上へ (左キーも可)",
-        "  g / G          先頭 / 末尾へ",
-        "",
-        "  s              並び順 (サイズ→名前→ファイル数→更新日時)",
-        "  S              昇順 / 降順の反転",
-        "  a              合計の種類 (ディスク使用量 ⇔ 見かけのサイズ)",
-        "  u              表示単位 (自動→B→KiB→MiB→...)",
-        "  U              単位の基準 (IEC=1024基準 ⇔ SI=1000基準)",
-        "  /              名前で絞り込み (Enter 適用 / Esc 解除)",
-        "  E              エラー一覧",
-        "  e              結果を保存 (形式・件数・深さを指定)",
-        "  d              選択項目を削除 (--allow-delete 指定時のみ)",
-        "  ?              このヘルプ",
-        "  q              終了",
-        "",
-        "  削除は確認ダイアログで確定します (ファイルは y、空のフォルダは yes 入力)",
-        "  削除は完全削除で、フォルダは空のときだけ削除されます",
-        "  削除できるのは現在のフォルダの子項目だけです (走査中は不可)",
-        "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
-        "  既定の並び順: サイズの大きい順",
-        "  隠しファイル・システムファイルは既定で非表示です (--hidden で表示)",
-        "  Esc で中止しても q → y で強制終了できます",
-        "  更新日時は画面が広いときだけ表示されます",
-        "  保存設定: Tab で移動, ←→ で形式, ↑↓ で ±1, Enter で保存",
-    ]
-}
-
 fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Clear, area);
-    let lines: Vec<Line<'static>> = help_lines()
+    let lines: Vec<Line<'static>> = crate::l10n::tui::help_lines(app.locale)
         .into_iter()
         .map(|text| Line::from(fit_width(text, area.width.saturating_sub(4) as usize)))
         .collect();
@@ -602,28 +629,33 @@ fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
     let scroll = (app.help_scroll as usize).min(max_scroll);
     app.help_scroll = scroll as u16;
 
+    let title = match app.locale {
+        crate::locale::Locale::Ja => " ヘルプ (?/Esc/q で閉じる) ",
+        crate::locale::Locale::En => " Help (close with ?/Esc/q) ",
+    };
     f.render_widget(
         Paragraph::new(lines)
-            .block(
-                Block::new()
-                    .borders(Borders::ALL)
-                    .title(" ヘルプ (?/Esc/q で閉じる) "),
-            )
+            .block(Block::new().borders(Borders::ALL).title(title))
             .scroll((scroll as u16, 0)),
         area,
     );
 }
 
-fn draw_confirm_quit(f: &mut Frame, area: Rect) {
+fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
+    let labels = crate::l10n::tui::labels(app.locale);
     let rect = centered(area, 62, 5);
     f.render_widget(Clear, rect);
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(" 走査を中止して終了しますか?"),
+            Line::from(labels.confirm_quit_body),
             Line::from(""),
-            Line::from(" [y] 終了   [n/Esc] キャンセル"),
+            Line::from(labels.confirm_quit_keys),
         ])
-        .block(Block::new().borders(Borders::ALL).title(" 確認 ")),
+        .block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(labels.confirm_title),
+        ),
         rect,
     );
 }
@@ -633,9 +665,13 @@ fn draw_confirm_delete(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Clear, rect);
     let inner_w = rect.width.saturating_sub(2) as usize;
     let Some(target) = app.delete_target.as_ref() else {
+        let labels = crate::l10n::tui::labels(app.locale);
         f.render_widget(
-            Paragraph::new("削除対象がありません")
-                .block(Block::new().borders(Borders::ALL).title(" 削除の確認 ")),
+            Paragraph::new(labels.delete_no_target).block(
+                Block::new()
+                    .borders(Borders::ALL)
+                    .title(labels.delete_title),
+            ),
             rect,
         );
         return;
@@ -643,29 +679,30 @@ fn draw_confirm_delete(f: &mut Frame, app: &App, area: Rect) {
 
     let dim = Style::new().fg(Color::DarkGray);
     let value = Style::new().fg(Color::Cyan);
+    let labels = crate::l10n::tui::labels(app.locale);
     let kind = match target.kind {
-        NodeKind::Dir => "フォルダ (空のときのみ)",
-        NodeKind::File => "ファイル",
-        NodeKind::Other => "リンク / 特殊 (中身は削除しません)",
-        NodeKind::Blocked => "走査対象外 (空のときのみ)",
+        NodeKind::Dir => labels.dir_kind,
+        NodeKind::File => labels.file_kind,
+        NodeKind::Other => labels.link_kind,
+        NodeKind::Blocked => labels.blocked_kind,
     };
     let path = target.path.display().to_string();
     let path = short_path_display(
         &sanitize_display(&path),
-        inner_w.saturating_sub(" 対象   : ".len()),
+        inner_w.saturating_sub(labels.target_label.len()),
     );
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(vec![
-        Span::styled(" 対象   : ", dim),
+        Span::styled(labels.target_label, dim),
         Span::styled(fit_width(&path, inner_w.saturating_sub(9)), value),
     ]));
     lines.push(Line::from(vec![
-        Span::styled(" 種類   : ", dim),
+        Span::styled(labels.kind_label, dim),
         Span::styled(kind, Style::new()),
     ]));
     lines.push(Line::from(vec![
-        Span::styled(" サイズ : ", dim),
+        Span::styled(labels.size_label, dim),
         Span::styled(
             format!(
                 "{} ({})",
@@ -677,12 +714,12 @@ fn draw_confirm_delete(f: &mut Frame, app: &App, area: Rect) {
     ]));
     if target.kind == NodeKind::Dir {
         lines.push(Line::from(vec![
-            Span::styled(" 内容   : ", dim),
+            Span::styled(labels.contents_label, dim),
             Span::styled(
-                format!(
-                    "ファイル {} / フォルダ {}",
+                crate::l10n::tui::delete_contents_value(
+                    app.locale,
                     human_count(target.files),
-                    human_count(target.dirs)
+                    human_count(target.dirs),
                 ),
                 Style::new(),
             ),
@@ -691,53 +728,50 @@ fn draw_confirm_delete(f: &mut Frame, app: &App, area: Rect) {
     lines.push(Line::from(""));
     if let Some(reason) = &target.blocked_reason {
         lines.push(Line::from(Span::styled(
-            fit_width(&format!(" {reason}"), inner_w),
+            fit_width(
+                &format!(
+                    " {}",
+                    crate::l10n::delete_block_reason_message(app.locale, reason)
+                ),
+                inner_w,
+            ),
             Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            fit_width(" [Esc] 閉じる", inner_w),
+            fit_width(labels.close_hint, inner_w),
             dim,
         )));
     } else {
         lines.push(Line::from(Span::styled(
-            fit_width(" この操作は取り消せません。", inner_w),
+            fit_width(labels.irreversible, inner_w),
             Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
         )));
         if target.kind == NodeKind::Dir {
             lines.push(Line::from(Span::styled(
-                fit_width(
-                    " 空のフォルダのみ削除できます。中身は削除しません。",
-                    inner_w,
-                ),
+                fit_width(labels.dir_empty_only, inner_w),
                 Style::new().fg(Color::Red),
             )));
             if target.truncated {
                 lines.push(Line::from(Span::styled(
-                    fit_width(
-                        " 表示されていない項目がある場合、空でも削除できないことがあります。",
-                        inner_w,
-                    ),
+                    fit_width(labels.truncated_delete_warn, inner_w),
                     Style::new().fg(Color::Red),
                 )));
             }
         } else if target.kind == NodeKind::Other {
             lines.push(Line::from(Span::styled(
-                fit_width(" リンク先は削除せず、リンク自体だけを削除します。", inner_w),
+                fit_width(labels.link_target_kept, inner_w),
                 Style::new(),
             )));
         } else if target.kind == NodeKind::Blocked {
             lines.push(Line::from(Span::styled(
-                fit_width(
-                    " 走査していない項目です。空のフォルダしか削除できません。",
-                    inner_w,
-                ),
+                fit_width(labels.blocked_delete_note, inner_w),
                 Style::new().fg(Color::Yellow),
             )));
         }
         if app.profile_label == "network" {
             lines.push(Line::from(Span::styled(
-                fit_width(" ネットワーク上の項目です。", inner_w),
+                fit_width(labels.network_item, inner_w),
                 Style::new().fg(Color::Yellow),
             )));
         }
@@ -745,19 +779,19 @@ fn draw_confirm_delete(f: &mut Frame, app: &App, area: Rect) {
 
         if target.kind == NodeKind::Dir {
             lines.push(Line::from(vec![
-                Span::styled(" 確認のため yes と入力: ", Style::new()),
+                Span::styled(labels.confirm_yes, Style::new()),
                 Span::styled(
                     format!("[ {} ]", target.input),
                     Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD),
                 ),
             ]));
             lines.push(Line::from(Span::styled(
-                fit_width(" [Enter] 削除   [Esc] キャンセル", inner_w),
+                fit_width(labels.enter_delete_esc_cancel, inner_w),
                 dim,
             )));
         } else {
             lines.push(Line::from(Span::styled(
-                fit_width(" [y] 削除   [Esc] キャンセル", inner_w),
+                fit_width(labels.y_delete_esc_cancel, inner_w),
                 Style::new().fg(Color::Yellow),
             )));
         }
@@ -771,7 +805,11 @@ fn draw_confirm_delete(f: &mut Frame, app: &App, area: Rect) {
     });
 
     f.render_widget(
-        Paragraph::new(lines).block(Block::new().borders(Borders::ALL).title(" 削除の確認 ")),
+        Paragraph::new(lines).block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(labels.delete_title),
+        ),
         rect,
     );
 }
@@ -791,15 +829,27 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
         }
     };
     let dim = Style::new().fg(Color::DarkGray);
+    let labels = crate::l10n::tui::labels(app.locale);
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(vec![
         Span::styled(
-            format!(" {} 形式   : ", marker(ExportFocus::Format)),
+            format!(" {} {}", marker(ExportFocus::Format), labels.format_label),
             Style::new(),
         ),
         Span::styled(
-            pad_right(&format!("{}  .{}", format.label(), format.extension()), 28),
+            pad_right(
+                &format!(
+                    "{}  .{}",
+                    crate::l10n::tui::export_format_label(
+                        app.locale,
+                        format.label(),
+                        export_machine_name(format),
+                    ),
+                    format.extension()
+                ),
+                28,
+            ),
             field_style(ExportFocus::Format),
         ),
     ]));
@@ -812,7 +862,7 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     };
     lines.push(Line::from(vec![
         Span::styled(
-            format!(" {} 件数   : ", marker(ExportFocus::Top)),
+            format!(" {} {}", marker(ExportFocus::Top), labels.count_label),
             Style::new(),
         ),
         Span::styled(
@@ -823,7 +873,7 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
                 dim
             },
         ),
-        Span::styled(" (0 = 無制限)", dim),
+        Span::styled(labels.unlimited, dim),
     ]));
 
     let depth_enabled = format.uses_depth();
@@ -834,7 +884,7 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     };
     lines.push(Line::from(vec![
         Span::styled(
-            format!(" {} 深さ   : ", marker(ExportFocus::Depth)),
+            format!(" {} {}", marker(ExportFocus::Depth), labels.depth_label),
             Style::new(),
         ),
         Span::styled(
@@ -845,16 +895,16 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
                 dim
             },
         ),
-        Span::styled(" (0 = ツリーなし)", dim),
+        Span::styled(labels.no_tree, dim),
     ]));
 
     lines.push(Line::from(vec![
         Span::styled(format!(" {} ", marker(ExportFocus::Save)), Style::new()),
         Span::styled(
             if focus == ExportFocus::Save {
-                "[ 保存 ]"
+                labels.export_save_active
             } else {
-                "  保存  "
+                labels.export_save_idle
             },
             field_style(ExportFocus::Save),
         ),
@@ -864,16 +914,16 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let preview = app.export_preview_path().display().to_string();
     let path = short_path_display(&sanitize_display(&preview), inner_w.saturating_sub(9));
     lines.push(Line::from(Span::styled(
-        fit_width(&format!(" 保存先: {path}"), inner_w),
+        fit_width(&format!("{}{path}", labels.save_dest), inner_w),
         Style::new().fg(Color::Cyan),
     )));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        fit_width(" [Tab] 項目移動  [←/→] 形式変更  [↑/↓] ±1", inner_w),
+        fit_width(labels.export_keys_1, inner_w),
         dim,
     )));
     lines.push(Line::from(Span::styled(
-        fit_width(" [Enter] 次へ / 保存   [Esc] キャンセル", inner_w),
+        fit_width(labels.export_keys_2, inner_w),
         dim,
     )));
     lines.push(match &app.export_error {
@@ -885,9 +935,27 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     });
 
     f.render_widget(
-        Paragraph::new(lines).block(Block::new().borders(Borders::ALL).title(" 保存の設定 ")),
+        Paragraph::new(lines).block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(labels.export_title),
+        ),
         rect,
     );
+}
+
+/// `OutputFormat` の機械処理用の値。CLI の `--format` 引数と同じ表現。
+pub(crate) fn export_machine_name(format: crate::output::OutputFormat) -> &'static str {
+    use crate::output::OutputFormat;
+    match format {
+        OutputFormat::Report => "report",
+        OutputFormat::Tree => "tree",
+        OutputFormat::Flat => "flat",
+        OutputFormat::Markdown => "markdown",
+        OutputFormat::Html => "html",
+        OutputFormat::Json => "json",
+        OutputFormat::Csv => "csv",
+    }
 }
 
 /// 表示幅 (日本語は2桁) で末尾を省略する (先頭を残す)。
@@ -972,6 +1040,176 @@ mod tests {
         assert!(fit_width("あいうえお", 6).width() <= 6);
     }
 
+    /// dskr が生成した TUI 文字列に CJK が混ざらないことを確認する
+    /// (ユーザーのパスは対象外)。
+    fn has_cjk(s: &str) -> bool {
+        s.chars().any(|c| {
+            matches!(
+                c as u32,
+                0x3040..=0x30FF | 0x31F0..=0x31FF | 0x4E00..=0x9FFF | 0xFF01..=0xFF60
+            )
+        })
+    }
+
+    fn en_app() -> App {
+        App::new(
+            std::path::PathBuf::from("/tmp"),
+            RootKind::Local,
+            "local".to_string(),
+            true,
+            true,
+            Arc::new(Progress::new()),
+            Arc::new(Control::new()),
+            2,
+            "{}".to_string(),
+            crate::locale::Locale::En,
+        )
+    }
+
+    fn sample_outcome() -> crate::scan::ScanOutcome {
+        use crate::scan::node::{Node, Tree};
+        let mut tree = Tree::with_root("/tmp".into(), 0);
+        let dir = tree
+            .push_child_capped(0, Node::dir("sub".into(), 0, 1, 0), 100)
+            .unwrap();
+        tree.push_child_capped(
+            dir,
+            Node::file("a.bin".into(), dir, 2, 100, 100, 1_704_067_200),
+            100,
+        )
+        .unwrap();
+        tree.aggregate();
+        crate::scan::ScanOutcome {
+            tree,
+            errors: Vec::new(),
+            hardlink_groups: Default::default(),
+            truncated: false,
+            cancelled: false,
+            entries: 3,
+            dirs: 2,
+            error_count: 0,
+            bytes_alloc: 100,
+            bytes_logical: 100,
+            elapsed: std::time::Duration::from_millis(5),
+            root: std::path::PathBuf::from("/tmp"),
+        }
+    }
+
+    /// 通常画面・ヘルプ・終了確認・削除確認・保存フォームを表示マトリクスで
+    /// レンダリングし、en では CJK が出ないこと、ja は既定文言と一致することを
+    /// 確認する。
+    #[test]
+    fn tui_en_renders_without_cjk_across_sizes() {
+        let sizes = [(40u16, 10u16), (80, 24), (120, 40)];
+        type Setup = (&'static str, fn(&mut App));
+        let modes: &[Setup] = &[
+            ("normal", |app| {
+                app.finish(sample_outcome());
+            }),
+            ("scanning", |app| app.scanning = true),
+            ("paused", |app| {
+                app.scanning = true;
+                app.paused = true;
+            }),
+            ("help", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::Help;
+            }),
+            ("confirm_quit", |app| {
+                app.scanning = true;
+                app.mode = Mode::ConfirmQuit;
+            }),
+            ("confirm_delete", |app| {
+                app.finish(sample_outcome());
+                app.delete_target = Some(DeleteTarget {
+                    node: 1,
+                    path: std::path::PathBuf::from("/tmp/a.bin"),
+                    kind: crate::scan::node::NodeKind::File,
+                    expected: crate::scan::node::FileId::UNKNOWN,
+                    expected_link_like: false,
+                    bytes: 100,
+                    files: 0,
+                    dirs: 0,
+                    truncated: false,
+                    blocked_reason: None,
+                    input: String::new(),
+                    error: None,
+                });
+                app.mode = Mode::ConfirmDelete;
+            }),
+            ("confirm_delete_blocked", |app| {
+                app.delete_target = Some(DeleteTarget {
+                    node: 1,
+                    path: std::path::PathBuf::from("/tmp/a.bin"),
+                    kind: crate::scan::node::NodeKind::File,
+                    expected: crate::scan::node::FileId::UNKNOWN,
+                    expected_link_like: false,
+                    bytes: 100,
+                    files: 0,
+                    dirs: 0,
+                    truncated: false,
+                    blocked_reason: Some(crate::delete::DeleteBlockReason::NetworkProfile),
+                    input: String::new(),
+                    error: None,
+                });
+                app.mode = Mode::ConfirmDelete;
+            }),
+            ("export_form", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::ExportForm;
+            }),
+            ("errors", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::Errors;
+            }),
+        ];
+
+        for (name, setup) in modes {
+            for (w, h) in sizes {
+                let mut app = en_app();
+                setup(&mut app);
+                let text = render(&mut app, w, h);
+                assert!(
+                    !has_cjk(&text),
+                    "en の {name} に CJK が混ざりました ({w}x{h}): {text}"
+                );
+            }
+        }
+    }
+
+    /// ja は既定文言と一致する (ヘッダ・フッタ・削除確認の代表例)。
+    #[test]
+    fn tui_ja_keeps_canonical_texts() {
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        let text = render(&mut app, 100, 30);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("合計"), "{text}");
+        assert!(compact.contains("フォルダ"), "{text}");
+        assert!(compact.contains("並び順"), "{text}");
+        assert!(compact.contains("ディスク使用量"), "{text}");
+
+        app.delete_target = Some(DeleteTarget {
+            node: 1,
+            path: std::path::PathBuf::from("/tmp/a.bin"),
+            kind: crate::scan::node::NodeKind::File,
+            expected: crate::scan::node::FileId::UNKNOWN,
+            expected_link_like: false,
+            bytes: 100,
+            files: 0,
+            dirs: 0,
+            truncated: false,
+            blocked_reason: None,
+            input: String::new(),
+            error: None,
+        });
+        app.mode = Mode::ConfirmDelete;
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("取り消せません"), "{text}");
+        assert!(compact.contains("ファイル"), "{text}");
+    }
+
     #[test]
     fn columns_adapt_to_width() {
         let wide = Columns::new(120);
@@ -997,7 +1235,9 @@ mod tests {
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
             assert!(compact.contains("キー操作"));
         }
-        assert!(help_lines().iter().any(|l| l.contains("削除")));
+        assert!(crate::l10n::tui::help_lines(crate::locale::Locale::Ja)
+            .iter()
+            .any(|l| l.contains("削除")));
     }
 
     #[test]
@@ -1048,9 +1288,7 @@ mod tests {
             files: 0,
             dirs: 0,
             truncated: false,
-            blocked_reason: Some(
-                "ネットワークプロファイルではファイル ID を収集しないため削除できません".into(),
-            ),
+            blocked_reason: Some(crate::delete::DeleteBlockReason::NetworkProfile),
             input: String::new(),
             error: None,
         });

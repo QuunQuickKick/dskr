@@ -168,7 +168,53 @@ pub enum DeleteReason {
     LinkCloseFailed { source: OsError },
 }
 
-/// `DeleteStatusUnknown` の詳細。
+/// 削除機能がブロックされている理由。
+///
+/// 安全性の判定自体は変更しない。reason code とパラメータだけを持ち、
+/// 正本 (日本語) の文言は `message()` が生成する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteBlockReason {
+    /// ネットワークプロファイルではファイル ID を収集しない。
+    NetworkProfile,
+    /// ネットワーク上のパスではファイル ID を収集しない。
+    NetworkRoot,
+    /// 走査ルートに `..` を含むため、リンク判定を単純化できない。
+    RootContainsParentDir,
+    /// 走査ルートがシンボリックリンク / ジャンクション。
+    RootIsLink,
+}
+
+impl DeleteBlockReason {
+    /// 安定した reason code (英語のスネークケース)。
+    pub fn code(&self) -> &'static str {
+        match self {
+            DeleteBlockReason::NetworkProfile => "delete_blocked_network_profile",
+            DeleteBlockReason::NetworkRoot => "delete_blocked_network_root",
+            DeleteBlockReason::RootContainsParentDir => "delete_blocked_root_parent_dir",
+            DeleteBlockReason::RootIsLink => "delete_blocked_root_link",
+        }
+    }
+
+    /// 正本 (日本語) の文言。Locale に依存しない固定文言。
+    pub fn message(&self) -> &'static str {
+        match self {
+            DeleteBlockReason::NetworkProfile => {
+                "ネットワークプロファイルではファイル ID を収集しないため削除できません"
+            }
+            DeleteBlockReason::NetworkRoot => {
+                "ネットワーク上のパスではファイル ID を収集しないため削除できません"
+            }
+            DeleteBlockReason::RootContainsParentDir => {
+                "走査ルートに `..` を含むため削除できません。正規化したパスを指定してください"
+            }
+            DeleteBlockReason::RootIsLink => {
+                "走査ルートがシンボリックリンク / ジャンクションのため削除できません。実体のパスを指定してください"
+            }
+        }
+    }
+}
+
+/// 削除指示後の最終状態を best-effort で確認するための詳細。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteStatusDetail {
     /// 対象の種類が変わっている。
