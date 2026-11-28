@@ -8,7 +8,14 @@ use crate::scan::node::{NodeKind, Tree};
 use crate::timefmt::civil_from_days;
 
 /// JSON / CSV の公開スキーマバージョン。
-pub const SCHEMA_VERSION: u32 = 1;
+/// JSON / CSV の機械可読契約の版。
+///
+/// - 2: `errors[]` を `path` + `code` に変更 (B-02 B案)。`message` は廃止。
+///   CSV の列は不変だが、機械可読契約全体の版として同じ番号を共有する
+///   (B-07-share)。旧 JSON をパースできることと、旧 schema として識別できる
+///   ことは別問題であり、消費者は `schema_version` を読むこと。
+/// - 1: 0.5.x まで。`errors[]` は `path` + `message`。
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone)]
 pub struct ReportMeta {
@@ -118,11 +125,12 @@ pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -
         if i > 0 {
             w.write_all(b",")?;
         }
+        // B-02 B案: `path` + `code` のみ。OS の生文字列は出さない。
         write!(
             w,
-            "{{\"path\":{},\"message\":{}}}",
+            "{{\"path\":{},\"code\":{}}}",
             jstr(&e.path),
-            jstr(&e.message())
+            jstr(e.code())
         )?;
     }
     w.write_all(b"],\"tree\":")?;

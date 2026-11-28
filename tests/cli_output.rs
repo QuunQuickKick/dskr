@@ -664,7 +664,7 @@ fn json_and_csv_stay_locale_independent() {
         let out = run(&[&root, "--lang", lang, "--json", json.to_str().unwrap()]);
         assert!(out.status.success(), "{}", dump(&out));
         let data = fs::read_to_string(&json).unwrap();
-        assert!(data.contains("\"schema_version\":1"), "{data}");
+        assert!(data.contains("\"schema_version\":2"), "{data}");
         assert!(data.contains("\"tree\""), "{data}");
 
         let csv = dir.path().join(format!("out-{lang}.csv"));

@@ -518,6 +518,13 @@ mod tests {
         }
     }
 
+    fn scan_error_kind_helper(path: &str, kind: ScanErrorKind) -> ScanError {
+        ScanError {
+            path: path.into(),
+            kind,
+        }
+    }
+
     fn fixture() -> (ScanOutcome, ReportMeta) {
         let mut tree = Tree::with_root("/root".into(), 0);
         let large = tree
@@ -684,7 +691,7 @@ mod tests {
     #[derive(serde::Deserialize)]
     struct JsonError {
         path: String,
-        message: String,
+        code: String,
     }
 
     #[derive(serde::Deserialize)]
@@ -1054,7 +1061,7 @@ mod tests {
             "{s}"
         );
         let root = lines.next().unwrap();
-        assert!(root.ends_with(",false,true,true,2,true,0,1"), "{root}");
+        assert!(root.ends_with(",false,true,true,2,true,0,2"), "{root}");
     }
 
     #[test]
@@ -1173,6 +1180,33 @@ mod tests {
         assert!(s.contains("\\u0001"), "制御文字をエスケープする: {s}");
     }
 
+    /// JSON (schema 2) の `errors[].code` の値域を固定する。
+    /// code は dskr の reason code (スネークケース) で、OS のエラーコードとは別物。
+    #[test]
+    fn json_error_codes_are_stable_reason_codes() {
+        let (mut outcome, mut meta) = fixture();
+        outcome.errors = vec![
+            scan_error("/root/a", "read_dir failed"),
+            scan_error_kind_helper(
+                "/root/b",
+                ScanErrorKind::ReaddirIterFailed {
+                    source: OsError::new(Some(13), "permission denied"),
+                },
+            ),
+            scan_error_kind_helper("/root/c", ScanErrorKind::AllocatedUnavailable),
+        ];
+        meta.errors = 3;
+
+        let mut json = Vec::new();
+        crate::report::write_json(&mut json, &outcome, &meta).unwrap();
+        let s = String::from_utf8(json).unwrap();
+        // OS の生文字列が JSON に混ざらないこと (B-06)。
+        assert!(!s.contains("permission denied"), "{s}");
+        assert!(s.contains("\"code\":\"read_dir_failed\""), "{s}");
+        assert!(s.contains("\"code\":\"readdir_iter_failed\""), "{s}");
+        assert!(s.contains("\"code\":\"allocated_unavailable\""), "{s}");
+    }
+
     #[test]
     fn json_round_trip_reports_incomplete_and_truncated_errors() {
         let (mut outcome, mut meta) = fixture();
@@ -1197,7 +1231,7 @@ mod tests {
         assert_eq!(report.stats.errors, 1005);
         assert_eq!(report.errors.len(), 2);
         assert_eq!(report.errors[0].path, "/root/a\nb");
-        assert_eq!(report.errors[0].message, "quote\"\\");
+        assert_eq!(report.errors[0].code, "read_dir_failed");
         assert_eq!(report.errors[1].path, "/root/denied");
     }
 

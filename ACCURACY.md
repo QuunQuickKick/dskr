@@ -164,6 +164,7 @@ JSON:
 - `blocked_folders`
 - `allocated_collected`
 - `mtime` (`null` 可)
+- `errors[].code` (dskr の reason code。schema 2)
 
 CSV の各行:
 
@@ -174,6 +175,10 @@ CSV の各行:
 - `allocated_collected` (スキャン全体)
 - `scan_blocked` (スキャン全体)
 - `schema_version`
+
+`schema_version` は JSON と CSV で同じ番号を共有します (B-07-share)。schema 2
+では `errors[]` が `path` + `code` に変わりました (1 は `path` + `message`)。
+`code` の値域は README を参照してください。
 
 ## 12. 精度に関する既知の制約
 

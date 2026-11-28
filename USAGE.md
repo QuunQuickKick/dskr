@@ -261,6 +261,8 @@ dskr /var --no-tui --json out.json --csv out.csv
 
 JSON はツリー全体を、CSV はフラットな行を出力します。JSON / CSV は制御文字や表計算の数式を無害化します。JSON の `incomplete` は取得できなかった項目があること、`errors_truncated` はエラー一覧が上限 (1000件) を超えて省略されていることを示します。`allocated_collected` が false のとき、`allocated` は実際の割当サイズではありません。`mtime` は取得できない場合 `null` です。`schema_version` は公開スキーマのバージョン、`blocked_folders` は対象外フォルダ数です。CSV の各行には、スキャン全体の状態として `cancelled` / `scan_truncated` / `scan_errors` / `allocated_collected` / `scan_blocked` / `schema_version` も入ります。
 
+JSON の `errors[]` の各要素は `path` と `code` を持ちます。`code` は dskr の固定 reason code (英語のスネークケース) で、OS のエラーコードやメッセージとは別物です。値域は README の「機械処理用」の節を参照してください。表示向けの説明が必要な場合は、テキスト / Markdown / HTML レポートを利用してください。
+
 JSON / CSV は preorder (親 → 子) で出力します。深い階層でも再帰せず、明示的なスタックで処理します。CSV の `path` はルートからのフルパスです。
 
 `-x` や `--local-only` で走査しないと決めたフォルダは、一覧では `(対象外)` と表示され、JSON の `"type"` は `"blocked"` になります (中身は集計されません)。
