@@ -3,6 +3,7 @@ pub mod cli;
 pub mod delete;
 pub mod format;
 pub mod locale;
+pub mod oserror;
 pub mod output;
 pub mod path;
 mod protected;

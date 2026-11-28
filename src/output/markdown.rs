@@ -144,7 +144,7 @@ pub(crate) fn write_markdown(
         writeln!(w, "| パス | 内容 |")?;
         writeln!(w, "|---|---|")?;
         for e in &outcome.errors {
-            writeln!(w, "| {} | {} |", md_code(&e.path), md_text(&e.message))?;
+            writeln!(w, "| {} | {} |", md_code(&e.path), md_text(&e.message()))?;
         }
         writeln!(w)?;
     }

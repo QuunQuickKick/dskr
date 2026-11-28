@@ -38,48 +38,9 @@ const ERROR_DIR_NOT_EMPTY: i32 = 145;
 #[cfg(windows)]
 const ERROR_BUSY: i32 = 170;
 
-/// OS のエラー情報。
-///
-/// OS 固有の数値コードと、人間向け表示のための生メッセージだけを保持する。
-/// 生メッセージは OS の言語に依存するため、JSON には出力しない
-/// (人間向け表示でのみ補足として使う)。分類は L1.5-B で追加する。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OsError {
-    code: Option<i64>,
-    message: String,
-}
-
-impl OsError {
-    /// エラー情報を構築する (crate 内)。
-    pub(crate) fn new(code: Option<i64>, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-
-    fn from_io(source: &std::io::Error) -> Self {
-        Self::new(source.raw_os_error().map(i64::from), source.to_string())
-    }
-
-    #[cfg(windows)]
-    fn from_raw(code: u32) -> Self {
-        Self {
-            code: Some(i64::from(code)),
-            message: std::io::Error::from_raw_os_error(code as i32).to_string(),
-        }
-    }
-
-    /// OS 固有の数値エラーコード。取得できない場合は `None`。
-    pub fn code(&self) -> Option<i64> {
-        self.code
-    }
-
-    /// OS の生メッセージ。OS の言語に依存するため、翻訳単位として扱わない。
-    pub fn message(&self) -> &str {
-        &self.message
-    }
-}
+/// OS のエラー情報 (`crate::oserror::OsError`)。削除の拒否・失敗理由のパラメータ
+/// として使う。生メッセージは JSON に出力しない。
+pub use crate::oserror::OsError;
 
 /// 削除の状態。
 ///

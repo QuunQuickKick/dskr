@@ -509,11 +509,23 @@ pub(crate) fn sort_children_for(tree: &Tree, parent: u32, opts: &OutputOptions) 
 mod tests {
     use super::text::{write_flat, write_report};
     use super::*;
-    use crate::scan::engine::ScanOutcome;
+    use crate::oserror::OsError;
+    use crate::scan::engine::{ScanError, ScanErrorKind, ScanOutcome};
     use crate::scan::node::{Node, Tree};
     use std::io::Write;
     use std::path::PathBuf;
     use std::time::Duration;
+
+    /// 指定した文言を持つ走査エラー。JSON (schema 1) は `message()` の内容を
+    /// そのまま出力するため、エスケープ等の検証に使う。
+    fn scan_error(path: &str, message: &str) -> ScanError {
+        ScanError {
+            path: path.into(),
+            kind: ScanErrorKind::ReadDirFailed {
+                source: OsError::new(None, message),
+            },
+        }
+    }
 
     fn fixture() -> (ScanOutcome, ReportMeta) {
         let mut tree = Tree::with_root("/root".into(), 0);
@@ -986,10 +998,9 @@ mod tests {
     fn incomplete_scan_is_announced_in_all_formats() {
         let (mut outcome, mut meta) = fixture();
         outcome.error_count = 1;
-        outcome.errors.push(crate::scan::engine::ScanError {
-            path: "/root/denied".into(),
-            message: "permission denied".into(),
-        });
+        outcome
+            .errors
+            .push(scan_error("/root/denied", "permission denied"));
         meta.errors = 1;
 
         for format in [
@@ -1013,10 +1024,9 @@ mod tests {
     fn truncated_error_list_is_announced() {
         let (mut outcome, mut meta) = fixture();
         for i in 0..2 {
-            outcome.errors.push(crate::scan::engine::ScanError {
-                path: format!("/root/denied{i}"),
-                message: "permission denied".into(),
-            });
+            outcome
+                .errors
+                .push(scan_error(&format!("/root/denied{i}"), "permission denied"));
         }
         outcome.error_count = 1005;
         meta.errors = 1005;
@@ -1175,14 +1185,10 @@ mod tests {
     fn json_round_trip_reports_incomplete_and_truncated_errors() {
         let (mut outcome, mut meta) = fixture();
         outcome.error_count = 1005;
-        outcome.errors.push(crate::scan::engine::ScanError {
-            path: "/root/a\nb".into(),
-            message: "quote\"\\".into(),
-        });
-        outcome.errors.push(crate::scan::engine::ScanError {
-            path: "/root/denied".into(),
-            message: "permission denied".into(),
-        });
+        outcome.errors.push(scan_error("/root/a\nb", "quote\"\\"));
+        outcome
+            .errors
+            .push(scan_error("/root/denied", "permission denied"));
         meta.errors = 1005;
         meta.truncated = true;
         meta.cancelled = true;

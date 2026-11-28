@@ -16,6 +16,7 @@ use crossbeam_channel::{unbounded, Sender};
 
 use super::node::{FileId, Node, Tree};
 use super::platform;
+use crate::oserror::OsError;
 use crate::path;
 
 pub const MAX_RECORDED_ERRORS: usize = 1000;
@@ -217,10 +218,99 @@ impl EngineConfig {
     }
 }
 
+/// 走査エラーの種別。reason code とパラメータを持ち、自然言語の文言は持たない。
+///
+/// 正本 (日本語) の文言は `ScanError::message()` が生成する。Locale 別の表示は
+/// L1.5-D / L2-A で l10n に置き換える。JSON は B-02 B案で `path` + `code` のみを
+/// 出力し、OS の生文字列を含めない。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScanErrorKind {
+    /// ディレクトリの列挙を開始できなかった。
+    ReadDirFailed { source: OsError },
+    /// ディレクトリ列挙中にエラーが発生した。
+    ReaddirIterFailed { source: OsError },
+    /// エントリの種別を取得できなかった。
+    FileTypeFailed { source: OsError },
+    /// エントリのメタデータを取得できなかった。
+    MetadataFailed { source: OsError },
+    /// リンク先のメタデータを取得できなかった。
+    LinkTargetFailed { source: OsError },
+    /// 割当サイズを取得できず、見かけのサイズで代替した。
+    AllocatedUnavailable,
+    /// ルートのボリュームを取得できず、-x / --local-only の境界判定を適用できない。
+    RootVolumeUnavailable,
+    /// ワーカースレッドを作成できなかった。
+    WorkerSpawnFailed,
+    /// 走査ワーカーが異常終了した。
+    WorkerPanicked,
+}
+
+impl ScanErrorKind {
+    /// 安定した reason code (英語のスネークケース)。
+    ///
+    /// dskr 独自の識別子であり、`OsError::code()` / `OsErrorKind` とは別物。
+    pub fn code(&self) -> &'static str {
+        match self {
+            ScanErrorKind::ReadDirFailed { .. } => "read_dir_failed",
+            ScanErrorKind::ReaddirIterFailed { .. } => "readdir_iter_failed",
+            ScanErrorKind::FileTypeFailed { .. } => "file_type_failed",
+            ScanErrorKind::MetadataFailed { .. } => "metadata_failed",
+            ScanErrorKind::LinkTargetFailed { .. } => "link_target_failed",
+            ScanErrorKind::AllocatedUnavailable => "allocated_unavailable",
+            ScanErrorKind::RootVolumeUnavailable => "root_volume_unavailable",
+            ScanErrorKind::WorkerSpawnFailed => "worker_spawn_failed",
+            ScanErrorKind::WorkerPanicked => "worker_panicked",
+        }
+    }
+
+    /// 正本 (日本語) の文言。Locale に依存しない固定文言。
+    ///
+    /// OS の生メッセージ (`OsError::message()`) は翻訳単位として扱わず、
+    /// 補足情報としてそのまま添える。
+    fn message(&self) -> String {
+        match self {
+            ScanErrorKind::ReadDirFailed { source }
+            | ScanErrorKind::FileTypeFailed { source }
+            | ScanErrorKind::MetadataFailed { source }
+            | ScanErrorKind::LinkTargetFailed { source } => source.message().to_string(),
+            ScanErrorKind::ReaddirIterFailed { source } => {
+                format!("ディレクトリ列挙中にエラー: {}", source.message())
+            }
+            ScanErrorKind::AllocatedUnavailable => {
+                "割当サイズを取得できないため、見かけのサイズで代替しました".into()
+            }
+            ScanErrorKind::RootVolumeUnavailable => {
+                "ルートのボリュームを取得できないため、-x / --local-only の境界判定を適用できません (走査はルートのみ)"
+                    .into()
+            }
+            ScanErrorKind::WorkerSpawnFailed => "ワーカースレッドを作成できませんでした".into(),
+            ScanErrorKind::WorkerPanicked => "内部エラー: 走査ワーカーが異常終了しました".into(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ScanError {
     pub path: String,
-    pub message: String,
+    pub kind: ScanErrorKind,
+}
+
+impl ScanError {
+    /// 安定した reason code (英語のスネークケース)。
+    ///
+    /// dskr 独自の識別子であり、OS のエラーコードとは別物。
+    pub fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
+    /// 正本 (日本語) の文言。
+    ///
+    /// Locale に依存しない固定文言。Locale 別の表示は L1.5-D / L2-A で l10n に
+    /// 置き換える。JSON には B-02 B案により出力しない (0.5.x の schema 1 では
+    /// 互換性のため出力し続ける)。
+    pub fn message(&self) -> String {
+        self.kind.message()
+    }
 }
 
 pub struct ScanOutcome {
@@ -430,7 +520,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     if shared.root_volume.is_none() && (shared.cfg.one_file_system || shared.cfg.local_only) {
         shared.record_error(
             Path::new("<volume>"),
-            "ルートのボリュームを取得できないため、-x / --local-only の境界判定を適用できません (走査はルートのみ)".into(),
+            ScanErrorKind::RootVolumeUnavailable,
             None,
         );
     }
@@ -454,7 +544,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     if handles.is_empty() {
         shared.record_error(
             Path::new("<internal>"),
-            "ワーカースレッドを作成できませんでした".into(),
+            ScanErrorKind::WorkerSpawnFailed,
             None,
         );
     } else {
@@ -597,11 +687,7 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>) {
                 }));
                 drop(guard);
                 if result.is_err() {
-                    sh.record_error(
-                        Path::new("<internal>"),
-                        "内部エラー: 走査ワーカーが異常終了しました".into(),
-                        None,
-                    );
+                    sh.record_error(Path::new("<internal>"), ScanErrorKind::WorkerPanicked, None);
                 }
             }
         }
@@ -646,7 +732,13 @@ fn process_dir(
     let rd = match fs::read_dir(&path) {
         Ok(rd) => rd,
         Err(e) => {
-            sh.record_error(&path, e.to_string(), Some(node));
+            sh.record_error(
+                &path,
+                ScanErrorKind::ReadDirFailed {
+                    source: OsError::from_io(&e),
+                },
+                Some(node),
+            );
             return;
         }
     };
@@ -676,7 +768,9 @@ fn process_dir(
                 // このエラーを無視すると、取得できなかった項目が無通知で欠落する。
                 sh.record_error(
                     &path,
-                    format!("ディレクトリ列挙中にエラー: {e}"),
+                    ScanErrorKind::ReaddirIterFailed {
+                        source: OsError::from_io(&e),
+                    },
                     Some(node),
                 );
                 continue;
@@ -696,7 +790,13 @@ fn process_dir(
         let ft = match entry.file_type() {
             Ok(t) => t,
             Err(e) => {
-                sh.record_error(&child_path, e.to_string(), Some(node));
+                sh.record_error(
+                    &child_path,
+                    ScanErrorKind::FileTypeFailed {
+                        source: OsError::from_io(&e),
+                    },
+                    Some(node),
+                );
                 continue;
             }
         };
@@ -710,7 +810,13 @@ fn process_dir(
         let md = match entry.metadata() {
             Ok(m) => m,
             Err(e) => {
-                sh.record_error(&child_path, e.to_string(), Some(node));
+                sh.record_error(
+                    &child_path,
+                    ScanErrorKind::MetadataFailed {
+                        source: OsError::from_io(&e),
+                    },
+                    Some(node),
+                );
                 continue;
             }
         };
@@ -876,7 +982,13 @@ fn process_dir(
                     );
                 }
                 Err(e) => {
-                    sh.record_error(&child_path, e.to_string(), Some(node));
+                    sh.record_error(
+                        &child_path,
+                        ScanErrorKind::LinkTargetFailed {
+                            source: OsError::from_io(&e),
+                        },
+                        Some(node),
+                    );
                 }
             }
         } else {
@@ -1147,11 +1259,7 @@ impl Shared {
             collect_own_identity,
         );
         if collect_alloc && !info.alloc_exact {
-            self.record_error(
-                path,
-                "割当サイズを取得できないため、見かけのサイズで代替しました".into(),
-                Some(parent),
-            );
+            self.record_error(path, ScanErrorKind::AllocatedUnavailable, Some(parent));
         }
         let own_alloc = match info.hardlink {
             Some(key) => {
@@ -1264,14 +1372,14 @@ impl Shared {
         t.nodes[node as usize].truncated = true;
     }
 
-    fn record_error(&self, path: &Path, message: String, node: Option<u32>) {
+    fn record_error(&self, path: &Path, kind: ScanErrorKind, node: Option<u32>) {
         self.progress.errors.fetch_add(1, Ordering::Relaxed);
         {
             let mut v = lock(&self.errors);
             if v.len() < MAX_RECORDED_ERRORS {
                 v.push(ScanError {
                     path: path.to_string_lossy().into_owned(),
-                    message,
+                    kind,
                 });
             }
         }

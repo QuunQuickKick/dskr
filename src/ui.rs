@@ -534,7 +534,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         let text = format!(
             "{}: {}",
             short_path_display(&sanitize_display(&e.path), inner_w / 2),
-            sanitize_display(&e.message)
+            sanitize_display(&e.message())
         );
         lines.push(Line::from(vec![
             Span::styled(format!("{:>5} ", start + i + 1), style.fg(Color::DarkGray)),

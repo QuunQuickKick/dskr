@@ -177,7 +177,7 @@ pub(crate) fn write_report(
                 w,
                 "  {}: {}",
                 ansi(&sanitize(&e.path), "33", color),
-                sanitize(&e.message)
+                sanitize(&e.message())
             )?;
         }
     }

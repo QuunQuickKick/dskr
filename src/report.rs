@@ -122,7 +122,7 @@ pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -
             w,
             "{{\"path\":{},\"message\":{}}}",
             jstr(&e.path),
-            jstr(&e.message)
+            jstr(&e.message())
         )?;
     }
     w.write_all(b"],\"tree\":")?;
