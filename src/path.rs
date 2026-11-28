@@ -1,5 +1,67 @@
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::path::Path;
+
+use crate::oserror::OsError;
+
+/// ルートパスの分類・検証で発生するエラー。
+///
+/// reason code とパラメータだけを持ち、正本 (日本語) の文言は `message()` が
+/// 生成する。Locale 別の表示は L1.5-D / L2-A で l10n に置き換える。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathError {
+    /// UNC パスに共有名がない。
+    UncShareRequired,
+    /// パスの形式を解釈できない。
+    Unparsable,
+    /// UNC パスはこのプラットフォームでは扱えない。
+    UncNotSupported,
+    /// パスの状態を確認できない。
+    StatFailed { path: String, source: OsError },
+    /// ディレクトリではない。
+    NotADirectory { path: String },
+}
+
+impl PathError {
+    /// 安定した reason code (英語のスネークケース)。
+    pub fn code(&self) -> &'static str {
+        match self {
+            PathError::UncShareRequired => "unc_share_required",
+            PathError::Unparsable => "path_unparsable",
+            PathError::UncNotSupported => "unc_not_supported",
+            PathError::StatFailed { .. } => "stat_failed",
+            PathError::NotADirectory { .. } => "not_a_directory",
+        }
+    }
+
+    /// 正本 (日本語) の文言。Locale に依存しない固定文言。
+    pub fn message(&self) -> String {
+        match self {
+            PathError::UncShareRequired => {
+                "UNC パスには共有名が必要です (例: \\\\server\\share)".into()
+            }
+            PathError::Unparsable => "パスの形式を解釈できません".into(),
+            PathError::UncNotSupported => "UNC パスは Windows でのみサポートされています".into(),
+            PathError::StatFailed { path, source } => {
+                format!(
+                    "パスを参照できません: {path} ({source})",
+                    source = source.message()
+                )
+            }
+            PathError::NotADirectory { path } => {
+                format!("ディレクトリを指定してください: {path}")
+            }
+        }
+    }
+}
+
+impl fmt::Display for PathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for PathError {}
 
 /// 走査対象ルートの種別。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +97,7 @@ impl RootKind {
 }
 
 /// ルートパスを分類する。Windows 以外で UNC 風の入力は明示的に拒否する。
-pub fn classify_root(p: &Path) -> Result<RootKind, String> {
+pub fn classify_root(p: &Path) -> Result<RootKind, PathError> {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
@@ -46,7 +108,7 @@ pub fn classify_root(p: &Path) -> Result<RootKind, String> {
                 return match pre {
                     Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share) => {
                         if share.is_empty() {
-                            Err("UNC パスには共有名が必要です (例: \\\\server\\share)".into())
+                            Err(PathError::UncShareRequired)
                         } else {
                             Ok(RootKind::Unc)
                         }
@@ -58,7 +120,7 @@ pub fn classify_root(p: &Path) -> Result<RootKind, String> {
                             RootKind::Local
                         })
                     }
-                    _ => Err("パスの形式を解釈できません".into()),
+                    _ => Err(PathError::Unparsable),
                 };
             }
         }
@@ -68,10 +130,10 @@ pub fn classify_root(p: &Path) -> Result<RootKind, String> {
     {
         let bytes = p.as_os_str().as_encoded_bytes();
         if bytes.starts_with(b"\\\\") {
-            return Err("UNC パスは Windows でのみサポートされています".into());
+            return Err(PathError::UncNotSupported);
         }
         if bytes.starts_with(b"//") && bytes.contains(&b'\\') {
-            return Err("UNC パスは Windows でのみサポートされています".into());
+            return Err(PathError::UncNotSupported);
         }
         Ok(RootKind::Local)
     }

@@ -28,6 +28,8 @@ use dskr::report::{self, ReportMeta};
 use dskr::scan::engine::{Control, ControlState, EngineConfig, Progress};
 use dskr::scan::run;
 use dskr::sort::{SortDir, SortField, SortSpec};
+use dskr::startup;
+use dskr::startup::{RootError, StartupError, StartupWarning};
 use dskr::ui;
 
 enum ScanMsg {
@@ -83,25 +85,28 @@ fn main() -> ExitCode {
     }
 }
 
-fn try_main(cli: Cli) -> Result<u32, String> {
+fn try_main(cli: Cli) -> Result<u32, StartupError> {
     let root = cli.path.clone().unwrap_or_else(|| PathBuf::from("."));
     let kind = classify_root(&root)?;
-    let md = fs::metadata(&root)
-        .map_err(|e| format!("パスを参照できません: {} ({e})", root.display()))?;
+    let md = fs::metadata(&root).map_err(|e| {
+        StartupError::Path(dskr::path::PathError::StatFailed {
+            path: root.display().to_string(),
+            source: dskr::oserror::OsError::from_io(&e),
+        })
+    })?;
     if !md.is_dir() {
-        return Err(format!(
-            "ディレクトリを指定してください: {}",
-            root.display()
-        ));
+        return Err(StartupError::Path(dskr::path::PathError::NotADirectory {
+            path: root.display().to_string(),
+        }));
     }
 
     #[cfg(windows)]
     if cli.nice.is_some() {
-        eprintln!("警告: --nice は Windows では使用できません");
+        startup::warn(&StartupWarning::NiceUnsupportedOnWindows);
     }
     #[cfg(not(windows))]
     if cli.skip_cloud_placeholders {
-        eprintln!("警告: --skip-cloud-placeholders は Windows のみ対応です");
+        startup::warn(&StartupWarning::SkipCloudPlaceholdersUnsupported);
     }
 
     let network_profile = match cli.profile {
@@ -113,18 +118,13 @@ fn try_main(cli: Cli) -> Result<u32, String> {
     // --local-only: ネットワークFSへのアクセスを一切行わない
     if cli.local_only {
         if cli.follow_links {
-            eprintln!("警告: --local-only 指定のためシンボリックリンクは辿りません");
+            startup::warn(&StartupWarning::FollowLinksDisabledByLocalOnly);
         }
         if kind.is_network() {
-            return Err(
-                "--local-only 指定のためネットワークパス (UNC/ネットワークドライブ) は走査しません"
-                    .into(),
-            );
+            return Err(StartupError::Root(RootError::LocalOnlyNetworkPath));
         }
         if dskr::scan::platform::is_network_fs(&root) {
-            return Err(
-                "--local-only 指定のためネットワークファイルシステム上のパスは走査しません".into(),
-            );
+            return Err(StartupError::Root(RootError::LocalOnlyNetworkFs));
         }
     }
 
@@ -135,12 +135,12 @@ fn try_main(cli: Cli) -> Result<u32, String> {
     let (mut threads, mut nice, mut io, mut rate) =
         (preset.threads, preset.nice, preset.io, preset.rate);
     if cli.one_file_system && cli.follow_links {
-        eprintln!("警告: -x 指定のためシンボリックリンクは辿りません");
+        startup::warn(&StartupWarning::FollowLinksDisabledByOneFileSystem);
     }
     if let Some(t) = cli.threads {
         // スレッド爆発によるリソース枯渇を防ぐ
         if t > 256 {
-            eprintln!("警告: --threads は最大 256 に制限します");
+            startup::warn(&StartupWarning::ThreadsClamped { max: 256 });
         }
         threads = t.clamp(1, 256);
     }
@@ -155,7 +155,7 @@ fn try_main(cli: Cli) -> Result<u32, String> {
     }
 
     for w in dskr::scan::platform::apply_priority(nice, io) {
-        eprintln!("警告: {w}");
+        eprintln!("警告: {}", w.message());
     }
 
     let want_allocated = match cli.metric {
@@ -164,12 +164,14 @@ fn try_main(cli: Cli) -> Result<u32, String> {
         MetricOpt::Auto => !network_profile,
     };
     let min_size = match &cli.min_size {
-        Some(s) => parse_size(s).ok_or_else(|| format!("--min-size の形式が不正です: {s}"))?,
+        Some(s) => {
+            parse_size(s).ok_or_else(|| StartupError::MinSizeInvalid { input: s.clone() })?
+        }
         None => 0,
     };
     // ノード番号は u32 のため、上限を u32::MAX にクランプする
     let max_nodes = if cli.max_nodes > u32::MAX as u64 {
-        eprintln!("警告: --max-nodes は {} に制限します", u32::MAX);
+        startup::warn(&StartupWarning::MaxNodesClamped { max: u32::MAX });
         u32::MAX as u64
     } else {
         cli.max_nodes
@@ -214,16 +216,13 @@ fn try_main(cli: Cli) -> Result<u32, String> {
     let size_format = to_size_format(cli.units, cli.unit);
 
     if matches!(cli.format, Some(OutputFormatArg::Json)) && cli.json.is_some() {
-        return Err("--format json と --json は同時に指定できません".into());
+        return Err(StartupError::FormatAliasConflict { alias: "json" });
     }
     if matches!(cli.format, Some(OutputFormatArg::Csv)) && cli.csv.is_some() {
-        return Err("--format csv と --csv は同時に指定できません".into());
+        return Err(StartupError::FormatAliasConflict { alias: "csv" });
     }
     if cli.allow_delete && headless_requested(&cli) {
-        return Err(
-            "--allow-delete は TUI でのみ使用できます (--no-tui / --format などとは併用できません)"
-                .into(),
-        );
+        return Err(StartupError::AllowDeleteHeadless);
     }
 
     let delete_blocked_reason = if cli.allow_delete {
@@ -234,7 +233,9 @@ fn try_main(cli: Cli) -> Result<u32, String> {
         None
     };
     if let Some(reason) = &delete_blocked_reason {
-        eprintln!("警告: {reason}");
+        startup::warn(&StartupWarning::DeleteBlocked {
+            detail: reason.clone(),
+        });
     }
 
     if headless_requested(&cli) {
@@ -250,6 +251,7 @@ fn try_main(cli: Cli) -> Result<u32, String> {
             sort_spec,
             size_format,
         )
+        .map_err(|e| StartupError::Runtime { detail: e })
     } else {
         tui(TuiParams {
             cfg,
@@ -266,6 +268,7 @@ fn try_main(cli: Cli) -> Result<u32, String> {
             sort_spec,
             size_format,
         })
+        .map_err(|e| StartupError::Runtime { detail: e })
     }
 }
 

@@ -103,7 +103,7 @@ impl OsError {
     }
 
     /// `std::io::Error` から構築する。
-    pub(crate) fn from_io(source: &std::io::Error) -> Self {
+    pub fn from_io(source: &std::io::Error) -> Self {
         match source.raw_os_error() {
             Some(code) => Self::new(Some(i64::from(code)), source.to_string()),
             None => Self {

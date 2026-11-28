@@ -10,5 +10,6 @@ mod protected;
 pub mod report;
 pub mod scan;
 pub mod sort;
+pub mod startup;
 pub mod timefmt;
 pub mod ui;
