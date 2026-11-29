@@ -7,7 +7,7 @@ dskr のビルド、テスト、パッケージ作成、リリース手順をま
 
 > English: [DEVELOPMENT.md](DEVELOPMENT.md)
 
-- 対象バージョン: 0.5.3
+- 対象バージョン: 0.6.0
 - ビルド環境: Windows 10/11 (64bit)、macOS、Linux
 - MSRV: 1.85
 
@@ -181,8 +181,8 @@ dskr-<version>-linux-x86_64/
 `/usr/share/doc/dskr/`、`/usr/share/licenses/dskr/` に配置します。
 
 ```sh
-sudo apt install ./dskr_0.5.3-1_amd64.deb
-sudo dnf install ./dskr-0.5.3-1.x86_64.rpm
+sudo apt install ./dskr_0.6.0-1_amd64.deb
+sudo dnf install ./dskr-0.6.0-1.x86_64.rpm
 ```
 
 静的 musl のため glibc のバージョンに依存しません。musl libc と Rust 標準

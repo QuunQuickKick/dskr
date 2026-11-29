@@ -4,7 +4,7 @@
 
 > English: [USAGE.md](USAGE.md)
 
-- 対象バージョン: 0.5.3
+- 対象バージョン: 0.6.0
 - 対象 OS: Windows / macOS / Linux
 - `dskr --help` は、実行する OS に合わせた説明と例を表示します
 
@@ -527,17 +527,17 @@ dskr /data --allow-delete
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./dskr_0.5.3-1_amd64.deb
+sudo apt install ./dskr_0.6.0-1_amd64.deb
 
 # RHEL / Fedora / openSUSE
-sudo dnf install ./dskr-0.5.3-1.x86_64.rpm
+sudo dnf install ./dskr-0.6.0-1.x86_64.rpm
 ```
 
 tar.gz を使う場合:
 
 ```sh
-tar -xzf dskr-0.5.3-linux-x86_64.tar.gz
-cd dskr-0.5.3-linux-x86_64
+tar -xzf dskr-0.6.0-linux-x86_64.tar.gz
+cd dskr-0.6.0-linux-x86_64
 ./dskr --version
 ```
 
@@ -554,8 +554,8 @@ cd dskr-0.5.3-linux-x86_64
 macOS は Apple Silicon と Intel の両方を含む universal2 の tar.gz です。
 
 ```sh
-tar -xzf dskr-0.5.3-macos-universal2.tar.gz
-cd dskr-0.5.3-macos-universal2
+tar -xzf dskr-0.6.0-macos-universal2.tar.gz
+cd dskr-0.6.0-macos-universal2
 xattr -d com.apple.quarantine ./dskr   # ブラウザで取得した場合
 ./dskr --version
 ```
