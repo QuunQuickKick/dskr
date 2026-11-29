@@ -34,7 +34,14 @@ EOF
 }
 
 fail() {
-    echo "エラー: $*" >&2
+    local message=$*
+    if [ -n "${ROOT_DIR:-}" ]; then
+        message=${message//"$ROOT_DIR"/<repo>}
+    fi
+    if [ -n "${HOME:-}" ]; then
+        message=${message//"$HOME"/\~}
+    fi
+    echo "エラー: $message" >&2
     exit 1
 }
 

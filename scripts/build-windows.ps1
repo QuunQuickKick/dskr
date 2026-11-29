@@ -83,8 +83,12 @@ function Write-Warn {
 
 function Fail {
     param([string]$Message)
+    $safe = $Message
+    if ($RepoRoot) { $safe = $safe.Replace($RepoRoot, '<repo>') }
+    if ($env:USERPROFILE) { $safe = $safe.Replace($env:USERPROFILE, '<profile>') }
+    if ($env:TEMP) { $safe = $safe.Replace($env:TEMP, '<temp>') }
     Write-Host ''
-    Write-Host "エラー: $Message" -ForegroundColor Red
+    Write-Host "エラー: $safe" -ForegroundColor Red
     exit 1
 }
 
@@ -218,7 +222,7 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
                 Write-Warn 'Visual Studio の C++ ビルドツールが見つかりませんでした。'
                 Write-Warn 'リンク時に失敗する場合は Build Tools の「C++ によるデスクトップ開発」を導入してください。'
             } else {
-                Write-Info ("Visual Studio: " + $vsPath)
+                Write-Info 'Visual Studio: found'
             }
         } else {
             Write-Warn 'vswhere.exe が見つかりません。Visual Studio Build Tools (C++) が必要です。'
