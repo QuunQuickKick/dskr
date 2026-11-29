@@ -6,6 +6,36 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [未リリース]
+
+### 破壊的変更
+
+- 隠しファイルとシステムファイルを既定で表示・集計するようにしました。
+  Unix のドット項目、Windows の HIDDEN / SYSTEM 属性、macOS の
+  `UF_HIDDEN` が対象です。合計・TUI・JSON / CSV・各レポートは `du` と同様に
+  これらを含みます。
+- `--hidden` / `-H` を削除しました。隠し項目を除外する場合は
+  `--exclude-hidden` を指定してください。
+- JSON / CSV の `options.hidden` を `options.exclude_hidden` に変更しました。
+
+### 改善
+
+- 削除確認画面で、対象が隠し項目であることを表示するようにしました。
+
+### 互換性
+
+- 合計値と出力に隠し項目が含まれるため、0.5.3 までと同じ対象でも数値が
+  大きくなります。
+- 再帰削除は引き続き行いません。0.6.0 に予定していたハンドル相対削除は
+  0.7.0 以降に移します。
+
+### 検証
+
+- ローカルで `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、
+  `cargo test` (266 件) を確認しました。
+- Windows 実機 / macOS 実機は未実施です。Windows ハーネスは新しい既定に
+  合わせて更新しましたが、実機では実行していません。
+
 ## [v0.5.3](https://github.com/QuunQuickKick/dskr/releases/tag/v0.5.3) (2026-11-29)
 
 ### 改善

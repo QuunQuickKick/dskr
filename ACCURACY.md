@@ -114,7 +114,7 @@ allocated total may be larger than the actual physical usage.
 
 The following are intentional exclusions / limits, not errors.
 
-- Hidden and system files (default)
+- Hidden and system files (`--exclude-hidden`)
 - Items matching `--exclude`
 - Files smaller than `--min-size`
 - Items deeper than `--max-depth`
@@ -430,10 +430,10 @@ Special files not recorded as Windows links keep the existing path-based path.
 directories can be deleted. dskr uses `fs::remove_dir` (Unix `rmdir` / Windows
 `RemoveDirectoryW`) and does not use `remove_dir_all`.
 
-- Non-empty directories, and directories containing hidden items, excluded
-  items, or items outside the scan limit, are not deleted. Even if they are not
-  displayed, if an item exists on the filesystem, deletion fails and nothing is
-  deleted.
+- Non-empty directories, and directories containing excluded items (for example
+  with `--exclude-hidden`) or items outside the scan limit, are not deleted.
+  Even if they are not displayed, if an item exists on the filesystem, deletion
+  fails and nothing is deleted.
 - Mount points fail to delete with `EBUSY` and similar. Directories containing
   mount points are non-empty and are not deleted. This prevents the deletion
   scope from expanding into mounts or other volumes that were not visible
@@ -470,7 +470,7 @@ the ancestor check and `unlink` / `rmdir`. Directory deletion is empty-only, so
 recursive crossing does not occur, but file deletion may fail to detect a path
 swap to the same inode. Intermediate links contained in the scan root path are
 treated as the path specified by the user. Complete countermeasures will be
-provided by handle-relative deletion in 0.6.0.
+provided by handle-relative deletion in 0.7.0.
 
 Because 0.5.x has no recursive deletion, partial deletion of multiple targets
 does not occur. Unknown final states can occur due to Windows `CloseHandle`
