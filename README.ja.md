@@ -179,7 +179,7 @@ JSON / CSV は `schema_version` 2 で、`errors[]` は `path` + `code` を持ち
 | 環境 | 結果 |
 |---|---|
 | WSL2 (ext4, 12 スレッド) | 30,538 ファイル / 1.6 秒 (`du -s`: 6.2 秒) |
-| 1,000,000 空ファイル (warm cache, Linux) | 約 0.51 秒 / 最大 RSS 約 148 MiB / キャンセル約 6 ms |
+| 1,000,000 空ファイル (warm cache, Linux) | 約 0.49 秒 / 最大 RSS 約 148 MiB / キャンセル約 6 ms |
 | 負荷プリセット `low` | スレッドを CPU/4（最大8）に削減。ネットワークのみ 2,000 項目/秒 |
 
 これらは参考値です。比較測定の条件と `scripts/bench.sh` の使い方は

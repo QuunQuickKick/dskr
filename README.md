@@ -178,7 +178,7 @@ See [USAGE.md](USAGE.md) §10 for details.
 | Environment | Result |
 |---|---|
 | WSL2 (ext4, 12 threads) | 30,538 files / 1.6 s (`du -s`: 6.2 s) |
-| 1,000,000 empty files (warm cache, Linux) | about 0.51 s / max RSS about 148 MiB / cancel about 6 ms |
+| 1,000,000 empty files (warm cache, Linux) | about 0.49 s / max RSS about 148 MiB / cancel about 6 ms |
 | Load preset `low` | Threads reduced to CPU/4 (max 8); 2,000 entries/s on networks only |
 
 These are reference values. See

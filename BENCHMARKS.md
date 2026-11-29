@@ -15,36 +15,37 @@ declaration of a winner.
 | Environment | Result |
 |---|---|
 | WSL2 (ext4, 12 threads) | 30,538 files / 1.6 s (`du -s` in the same environment: 6.2 s) |
-| 1,000,000 empty files (warm cache, Linux) | dskr about 0.51 s / max RSS about 148 MiB / cancel response about 6 ms (`du -s` about 1.18 s) |
+| 1,000,000 empty files (warm cache, Linux) | dskr about 0.49 s / max RSS about 148 MiB / cancel response about 6 ms (`du -s` about 1.16 s) |
 | Load preset `low` | Threads reduced to CPU/4 (max 8). Rate limit is 2,000 entries/s on networks only |
 
-## Comparison run on 2026-11-27
+## Comparison run on 2026-11-29
 
 Conditions: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
 median of 3 runs / 100 or 1,000 files per directory / depth 2 / no hard links.
-The dskr version at measurement was `0.4.0` (`c6a2853`), gdu `5.25.0`, dua
+The dskr version at measurement was `0.5.3` (`ca58e6a`), gdu `5.25.0`, dua
 `3.0.3`, ncdu `1.22`, du (GNU coreutils) `9.7`.
 
 | Data | Tool | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
-| 10,000 × 1 KiB | dskr | 61 | 5.4 | 0.02 |
+| 10,000 × 1 KiB | dskr | 61 | 5.5 | 0.02 |
 | | du | 21 | 2.1 | 0.00 |
-| | gdu | 42 | 8.8 | 0.02 |
-| | dua | 53 | 3.7 | 0.07 |
-| | ncdu | 22 | 2.5 | 0.00 |
-| 100,000 × 1 KiB | dskr | 92 | 18.4 | 0.28 |
-| | du | 125 | 2.3 | 0.09 |
-| | gdu | 79 | 49.8 | 0.28 |
-| | dua | 447 | 4.3 | 1.12 |
-| | ncdu | 137 | 2.5 | 0.10 |
-| 1,000,000 × 0 B | dskr | 510 | 148.1 | 2.82 |
-| | du | 1,176 | 2.5 | 1.15 |
-| | gdu | 392 | 621.6 | 3.47 |
-| | dua | 4,354 | 4.2 | 10.90 |
-| | ncdu | 1,216 | 2.6 | 1.17 |
+| | gdu | 42 | 8.7 | 0.01 |
+| | dua | 42 | 3.7 | 0.08 |
+| | ncdu | 21 | 2.5 | 0.00 |
+| 100,000 × 1 KiB | dskr | 88 | 18.8 | 0.28 |
+| | du | 120 | 2.4 | 0.09 |
+| | gdu | 75 | 63.7 | 0.35 |
+| | dua | 368 | 4.3 | 1.01 |
+| | ncdu | 135 | 2.6 | 0.09 |
+| 1,000,000 × 0 B | dskr | 491 | 148.2 | 2.73 |
+| | du | 1,162 | 2.6 | 1.12 |
+| | gdu | 435 | 582.7 | 3.57 |
+| | dua | 4,322 | 4.2 | 10.89 |
+| | ncdu | 1,168 | 2.5 | 1.14 |
 
-dskr cancel response (from SIGINT to exit): 10k 1 ms / 100k 1 ms / 1M 6 ms.
-JSON output for 1M took 502 ms and CSV 597 ms (median).
+dskr cancel response (from SIGINT to exit): 10k 4 ms / 100k 3 ms / 1M 6 ms
+(SIGINT sent after 20 ms / 30 ms / 100 ms). JSON output for 1M took 478 ms and
+CSV 563 ms (median of 5 runs).
 
 ## CSV path-building change
 
