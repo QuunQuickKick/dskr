@@ -366,6 +366,12 @@ sparse / hard links, locked files, read-only attributes and ACLs, and terminal
 restoration after Ctrl+C / `q` in Windows Terminal. Code signing (to reduce
 SmartScreen warnings) is also worth considering for distribution.
 
+### TUI screenshot
+
+`docs/tui.png` is captured from a real TUI in a headless X session (Xvfb +
+xterm + ImageMagick). Use a generic fixture path such as `/tmp/demo`; do not
+capture personal paths or machine names.
+
 ## 10. No-network verification
 
 You can verify that no network code exists as follows:

@@ -12,39 +12,41 @@
 > ビルド・パッケージ・リリース: [DEVELOPMENT.ja.md](https://github.com/QuunQuickKick/dskr/blob/main/DEVELOPMENT.ja.md)。
 > ベンチマーク: [BENCHMARKS.ja.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.ja.md)。
 
+![dskr の TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui.png)
+
+画面を使わない概要レポートの例:
+
 ```text
 dskr レポート
 対象       : /usr
-種類       : ローカル
 走査       : 30,538 項目 / 3,478 フォルダ / 1.60 秒 / 12 スレッド
 合計       : 7.3 GiB (ディスク使用量) / 7.3 GiB (見かけのサイズ)
-ファイル   : 30,538   フォルダ: 3,478   エラー: 0
-
-容量の大きいフォルダ (10):
-       6.8 GiB   93.6%       8134  /usr/lib
-     230.2 MiB    3.1%       2210  /usr/share
-     101.6 MiB    1.4%        412  /usr/bin
-     ...
+容量の大きいフォルダ: 6.8 GiB /usr/lib (93.6%)、230.2 MiB /usr/share (3.1%)
 ```
 
-## 特徴
+## dskr の違い
 
-- **高速**: 複数スレッドで並列に調べ、ファイルの中身は読みません (Windows の
-  ローカル ハードリンク検出時のみ属性を読みます)
-- **正確**: ディスク使用量と見かけのサイズを集計し、ハードリンクは実体を1回
-  だけ計上します (Windows のネットワークを除く)。割当サイズを取得できない
-  場合は見かけのサイズで代替し、エラー一覧に記録します
-- **既定は読み取り専用**: `--allow-delete` を指定しない限り、削除・移動・
-  属性変更は行いません
-- **隠し項目も既定で含む**: ドットファイルや Windows / macOS の隠し /
-  システムファイルも、`du` と同様に集計に含みます。除外するには
-  `--exclude-hidden` を指定します
-- **外部送信なし**: ネットワーク通信コードやテレメトリはありません (UNC /
-  ネットワークドライブ指定時の OS の SMB アクセスのみ)
-- **負荷を抑えられる**: スレッド数・nice・I/O 優先度・1秒あたりの処理数上限を
-  指定できます
-- **単一バイナリ**: ランタイム不要。SSH 先でも動作します
-- **見やすい出力**: レポート / フォルダ構成 / `du` 風一覧 / Markdown / HTML / JSON / CSV
+- **正確**: ディスク使用量と見かけのサイズを 1 回の走査で計測します。
+  ハードリンクは実体ごとに 1 回だけ計上し (Windows のネットワークを除く)、
+  割当サイズを取得できない場合はエラー一覧に記録します。
+- **既定は安全側**: `--allow-delete` を指定しない限り読み取り専用です。
+  削除は fail-closed で、空のフォルダだけを対象にし、リンクは辿りません。
+- **スクリプト向け出力と単一バイナリ**: TUI、JSON / CSV / Markdown / HTML を
+  1 つのバイナリで扱い、ネットワーク通信コードやテレメトリを持ちません。
+- **負荷を調整できる**: スレッド数・nice・I/O 優先度・1 秒あたりの処理数を
+  指定できます。
+
+| 概要 | dskr |
+|---|---|
+| サイズ | ディスク使用量 + 見かけのサイズ |
+| 削除 | 空フォルダのみ、fail-closed |
+| 出力 | TUI、JSON、CSV、Markdown、HTML |
+| 実行環境 | 単一バイナリ、通信コードなし |
+
+ncdu / gdu / dua は成熟した対話型ツールです。dskr は、計測値・保守的な削除・
+機械可読な出力を 1 つのバイナリで扱うことを重視しています。性能は
+[BENCHMARKS.ja.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.ja.md)
+の参考値であり、優劣を断定するものではありません。
 
 ## 使い方
 
@@ -62,7 +64,14 @@ dskr /path --format tree --depth 2
 dskr --help
 ```
 
+既定の表示言語は英語です。日本語で表示するには `--lang ja` または
+`DSKR_LANG=ja` を指定してください。環境変数で決まらない場合は macOS / Windows
+の OS 設定も参照します。詳細は [USAGE.ja.md](USAGE.ja.md) §2.3 を参照して
+ください。
+
 ### 画面で操作する (TUI)
+
+上のスクリーンショットが TUI の表示例です。
 
 | キー | 動作 |
 |---|---|
@@ -94,7 +103,9 @@ dskr /var --no-tui --json out.json --csv out.csv
 ```
 
 `--format` / `--json` / `--csv` を指定すると自動的に画面なしで出力します。
-形式・既定値・オプションは [USAGE.ja.md](USAGE.ja.md) §5 を参照してください。
+形式は `report` (既定) / `tree` / `flat` / `markdown` / `html` / `json` /
+`csv` です。詳細は [USAGE.ja.md](USAGE.ja.md) §5 と
+[ACCURACY.ja.md](ACCURACY.ja.md) §11 を参照してください。
 
 ### 削除の安全性 (`--allow-delete`)
 
@@ -124,7 +135,7 @@ dskr /var --no-tui --json out.json --csv out.csv
 | `-e, --exclude GLOB` | 除外パターン (ファイル名に対する `*` / `?`) |
 | `--local-only` | ネットワーク上の場所を一切走査しない |
 | `-n, --no-tui` | 画面なしで出力 (既定: 概要レポート) |
-| `-f, --format <format>` | `report` / `tree` / `flat` / `markdown` / `html` / `json` / `csv` |
+| `-f, --format <format>` | 出力形式 (上記) |
 | `-o, --output FILE\|-` | 出力先 (省略時は標準出力) |
 | `-t, --top N` | 表示する件数 (0 で無制限) |
 | `-s, --sort <field>[:asc\|desc]` | 並び順 (既定 `size:desc`) |
@@ -132,29 +143,6 @@ dskr /var --no-tui --json out.json --csv out.csv
 | `--lang en\|ja` | 表示言語 |
 
 OS ごとの対応状況を含む全オプションは [USAGE.ja.md](USAGE.ja.md) §2 を参照して
-ください。
-
-## レポート形式
-
-| 形式 | 内容 |
-|---|---|
-| `report` | 合計・容量の大きいフォルダ/ファイル・エラー (画面なしの既定) |
-| `tree` | フォルダ構成 (ルート比%) |
-| `flat` | `サイズ  割合  パス` の一覧 |
-| `markdown` | 表と折りたたみのフォルダ構成を含む共有用 Markdown |
-| `html` | クリックで並べ替えできる表を含む単一 HTML (外部参照なし) |
-| `json` | ツリー全体の JSON |
-| `csv` | フラットな行の CSV |
-
-JSON / CSV は `schema_version` 2 で、`errors[]` は `path` + `code` を持ちます。
-スキーマ、reason code、各フィールドの意味は [ACCURACY.ja.md](ACCURACY.ja.md)
-§11 を参照してください。
-
-## 表示言語
-
-既定の表示言語は英語です。日本語で表示するには `--lang ja` または
-`DSKR_LANG=ja` を指定してください。環境変数で決まらない場合は macOS / Windows
-の OS 設定も参照します。詳細は [USAGE.ja.md](USAGE.ja.md) §2.3 を参照して
 ください。
 
 ## プライバシーとセキュリティ
@@ -217,4 +205,5 @@ cargo build --release
 
 ## ライセンス
 
-MIT License。詳細は [LICENSE](LICENSE)。Copyright (c) 2026 QQK (<https://github.com/QuunQuickKick>)。
+MIT License。詳細は [LICENSE](LICENSE) を参照してください。
+Copyright (c) 2026 QQK (<https://github.com/QuunQuickKick>).

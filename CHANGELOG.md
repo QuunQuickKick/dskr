@@ -8,6 +8,11 @@
 
 ## [未リリース]
 
+### ドキュメント
+
+- README / README.ja に TUI のスクリーンショット (`docs/tui.png`) と
+  「dskr の違い」を追加しました。
+
 ### ベンチマーク
 
 - `scripts/bench.sh` に `BENCH_HIDDEN_RATIO` と `BENCH_DSKR_ARGS` を追加し、

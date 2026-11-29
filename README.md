@@ -11,42 +11,42 @@ result in a terminal. It ships as a single binary for Windows / macOS / Linux.
 > Build, packaging, and release: [DEVELOPMENT.md](https://github.com/QuunQuickKick/dskr/blob/main/DEVELOPMENT.md).
 > Benchmarks: [BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md).
 
+![dskr TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui.png)
+
+A headless summary looks like this:
+
 ```text
 dskr Report
 Target     : /usr
-Kind       : Local
 Scan       : 30,538 entries / 3,478 folders / 1.60 s / 12 threads
 Total      : 7.3 GiB (disk usage) / 7.3 GiB (apparent size)
-Files      : 30,538   Folders: 3,478   Errors: 0
-
-Largest folders (10):
-       6.8 GiB   93.6%       8134  /usr/lib
-     230.2 MiB    3.1%       2210  /usr/share
-     101.6 MiB    1.4%        412  /usr/bin
-     ...
+Largest    : 6.8 GiB /usr/lib (93.6%), 230.2 MiB /usr/share (3.1%)
 ```
 
-## Features
+## Why dskr
 
-- **Fast**: examines entries in parallel across multiple threads. File contents
-  are not read (on Windows only, local hard-link detection reads attributes
-  once; this is skipped on networks).
-- **Accurate**: counts both disk usage and apparent size. Hard links are
-  counted once per underlying file (except in the Windows network profile).
-  If the allocated size cannot be obtained, the apparent size is used and the
-  item is recorded in the error list.
-- **Read-only by default**: unless `--allow-delete` is specified, dskr does not
-  delete, move, or change attributes.
-- **Hidden items are included**: dotfiles and Windows / macOS hidden or system
-  files are counted by default, as `du` does; use `--exclude-hidden` to skip
-  them.
-- **No external transmission**: no network code and no telemetry (OS-level SMB
-  access occurs only when you specify a UNC path / network drive).
-- **Adjustable load**: limit threads, nice value, I/O priority, and entries per
+- **Accurate**: disk usage and apparent size are measured in one scan. Hard
+  links are counted once per underlying file (except the Windows network
+  profile), and unavailable allocated sizes are reported in the error list.
+- **Safe by default**: read-only unless `--allow-delete` is specified.
+  Deletion is fail-closed, empty directories only, and links are never
+  followed.
+- **Scriptable and self-contained**: TUI, JSON / CSV / Markdown / HTML, a
+  single binary, and no network code or telemetry.
+- **Adjustable load**: threads, nice value, I/O priority, and entries per
   second.
-- **Single binary**: no runtime required; works over SSH.
-- **Readable output**: terminal reports / folder structure / `du`-style list /
-  Markdown / single-file HTML / JSON / CSV.
+
+| At a glance | dskr |
+|---|---|
+| Size models | disk usage + apparent size |
+| Deletion | empty directories only, fail-closed |
+| Output | TUI, JSON, CSV, Markdown, HTML |
+| Runtime | single binary, no network code |
+
+ncdu / gdu / dua are mature interactive analyzers. dskr focuses on keeping the
+measured numbers, a conservative deletion path, and machine-readable output in
+one binary. See [BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md)
+for reference values, not a winner declaration.
 
 ## Usage
 
@@ -63,7 +63,13 @@ dskr /path --format tree --depth 2
 dskr --help
 ```
 
+The default display language is English. Use `--lang ja` or `DSKR_LANG=ja` for
+Japanese; macOS and Windows also consult the OS locale when no variable is set.
+See [USAGE.md](USAGE.md) §2.3.
+
 ### Interactive use (TUI)
+
+The screenshot above shows the TUI.
 
 | Key | Action |
 |---|---|
@@ -94,8 +100,9 @@ dskr /var --format html --output report.html
 dskr /var --no-tui --json out.json --csv out.csv
 ```
 
-Specifying `--format` / `--json` / `--csv` automatically enables headless
-output. See [USAGE.md](USAGE.md) §5 for formats, defaults, and options.
+`--format` / `--json` / `--csv` automatically enable headless output. Formats
+are `report` (default), `tree`, `flat`, `markdown`, `html`, `json`, and `csv`.
+See [USAGE.md](USAGE.md) §5 and [ACCURACY.md](ACCURACY.md) §11.
 
 ### Deletion safety (`--allow-delete`)
 
@@ -127,7 +134,7 @@ See [USAGE.md](USAGE.md) §8 for the full rules.
 | `-e, --exclude GLOB` | Exclude pattern (`*` / `?` against file names) |
 | `--local-only` | Never scan network locations |
 | `-n, --no-tui` | Headless output (default: summary report) |
-| `-f, --format <format>` | `report` / `tree` / `flat` / `markdown` / `html` / `json` / `csv` |
+| `-f, --format <format>` | Output format (see above) |
 | `-o, --output FILE\|-` | Output destination (standard output when omitted) |
 | `-t, --top N` | Number of items to show (0 = unlimited) |
 | `-s, --sort <field>[:asc\|desc]` | Sort order (default `size:desc`) |
@@ -135,27 +142,6 @@ See [USAGE.md](USAGE.md) §8 for the full rules.
 | `--lang en\|ja` | Display language |
 
 See [USAGE.md](USAGE.md) §2 for the full option matrix and per-OS support.
-
-## Report formats
-
-| Format | Content |
-|---|---|
-| `report` | Totals, largest folders / files, errors (default headless output) |
-| `tree` | Folder structure with share of root % |
-| `flat` | `size  share  path` list |
-| `markdown` | Shareable Markdown with tables and collapsible folders |
-| `html` | Single-file HTML with sortable tables and no external references |
-| `json` | Whole tree as JSON |
-| `csv` | Flat rows as CSV |
-
-JSON / CSV use `schema_version` 2 and `errors[]` with `path` + `code`. See
-[ACCURACY.md](ACCURACY.md) §11 for the schema, reason codes, and field meanings.
-
-## Language
-
-The default display language is English. Use `--lang ja` or `DSKR_LANG=ja` for
-Japanese. When no environment variable determines it, macOS and Windows also
-consult the OS locale. See [USAGE.md](USAGE.md) §2.3.
 
 ## Privacy and security
 
