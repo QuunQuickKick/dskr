@@ -38,8 +38,8 @@ Largest folders (10):
 - **Read-only by default**: unless `--allow-delete` is specified, dskr does not
   delete, move, or change attributes.
 - **Hidden items are included**: dotfiles and Windows / macOS hidden or system
-  files are counted by default (the same entries `du` includes); use
-  `--exclude-hidden` to skip them.
+  files are counted by default, as `du` does; use `--exclude-hidden` to skip
+  them.
 - **No external transmission**: no network code and no telemetry (OS-level SMB
   access occurs only when you specify a UNC path / network drive).
 - **Adjustable load**: limit threads, nice value, I/O priority, and entries per
@@ -165,7 +165,7 @@ consult the OS locale. See [USAGE.md](USAGE.md) §2.3.
 - Read-only by default. Without `--allow-delete`, dskr does not delete, move,
   or change attributes, and does not open file contents.
 - Hidden files and Windows / macOS system files are included in lists, totals,
-  and output by default (the same entries `du` includes). Use `--exclude-hidden`.
+  and output by default, as `du` does. Use `--exclude-hidden`.
 - `--local-only` prevents scanning network locations and does not follow links.
 - Control characters in names and messages are sanitized before display (to
   prevent terminal control and clipboard operations). Markdown / HTML escape
