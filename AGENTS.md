@@ -56,6 +56,11 @@ aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
 - **既定の表示言語は英語。** `DEFAULT_LOCALE = En`。`--lang ja`、`DSKR_LANG`、
   `LC_ALL` / `LC_MESSAGES` / `LANG`、macOS / Windows の OS Locale の順で
   日本語を選択できる。既定を変える場合は `src/locale.rs` とテストを更新する。
+- **実機ログと個人情報をコミットしない。** 実機テストのログ・トランスクリプトには
+  ユーザー名・PC 名・絶対パスが含まれる。Windows ハーネスの既定ログは
+  `%TEMP%\dskr-harness` に置く。追跡ファイルは `tests/privacy.rs` で絶対ユーザー
+  パスを検査し、違反時も内容は CI ログに出さない。CI の artifact は
+  `dist/dskr*` に限定する。共有時はパスをプレースホルダに置き換える。
 - **リリースノート:** `.github/RELEASE_NOTES_TEMPLATE.md` の構成に従う。
   先頭に「対象環境」を置き、Windows のハンドルベース削除は
   Windows 11 / ローカル NTFS に限定されることを明記する。Windows 全般で

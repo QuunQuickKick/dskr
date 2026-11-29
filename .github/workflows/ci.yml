@@ -115,7 +115,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: dskr-linux
-          path: dist/*
+          path: |
+            dist/dskr-*
+            dist/dskr_*
 
   macos-packages:
     runs-on: macos-latest
@@ -130,7 +132,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: dskr-macos
-          path: dist/*
+          path: |
+            dist/dskr-*
+            dist/dskr_*
 
   windows-unc-error-handling:
     runs-on: windows-latest
@@ -214,4 +218,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: dskr-windows
-          path: dist/*
+          path: |
+            dist/dskr-*
+            dist/dskr_*
