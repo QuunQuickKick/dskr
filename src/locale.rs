@@ -20,10 +20,9 @@ pub enum Locale {
 
 /// Locale が決められない場合の既定値。
 ///
-/// L1〜L4 は既存の日本語を維持し、L5 の既定英語化で `En` に切り替える。
-/// 複数箇所に `Locale::Ja` / `Locale::En` を直書きせず、この定数を使うこと。
-// TODO(L5): 既定英語化 (B-15 / A-Q8) の際に `En` へ変更する。
-pub const DEFAULT_LOCALE: Locale = Locale::Ja;
+/// L5 の既定英語化で `En`。複数箇所に `Locale::Ja` / `Locale::En` を直書きせず、
+/// この定数を使うこと。
+pub const DEFAULT_LOCALE: Locale = Locale::En;
 
 impl Locale {
     /// 言語コード (`en` / `ja`)。
@@ -187,11 +186,54 @@ pub fn resolve_from_env(os: Option<Locale>) -> Resolved {
 
 /// OS 固有の Locale 情報を取得する。
 ///
-/// L1〜L4 は未実装で `None` を返し、既定 Locale にフォールバックする。
-/// L5 で macOS (B-09-final) と Windows (B-21) の provider を追加する。
-/// 取得に失敗しても panic せず `None` を返す。
+/// - macOS: `defaults read -g AppleLocale`（例: `ja_JP`）の主言語を使う。
+/// - Windows: `GetUserDefaultLocaleName`（例: `ja-JP`）の主言語を使う。
+/// - それ以外の OS: 取得しない。
+///
+/// env で決まらない場合だけ呼ぶ。取得に失敗しても panic せず `None` を返す。
 pub fn os_locale() -> Option<Locale> {
-    None
+    os_locale_name().as_deref().and_then(normalize_lang_tag)
+}
+
+/// OS が返す Locale 名 (正規化前) を取得する。
+fn os_locale_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        // GUI 起動では LANG が設定されないことがあるため、AppleLocale を使う。
+        let output = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleLocale"])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        String::from_utf8(output.stdout).ok()
+    }
+    #[cfg(windows)]
+    {
+        windows_locale_name()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        None
+    }
+}
+
+/// Windows のユーザー既定ロケール名を取得する。
+#[cfg(windows)]
+fn windows_locale_name() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+
+    // LOCALE_NAME_MAX_LENGTH は 85 (84 文字 + 終端 NUL)。
+    let mut buf = [0u16; 85];
+    // SAFETY: `buf` is valid for `buf.len()` UTF-16 code units, and the API
+    // writes at most `cchLocaleName` units including the terminating NUL.
+    let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 0 {
+        return None;
+    }
+    let end = (len as usize).saturating_sub(1).min(buf.len());
+    Some(String::from_utf16_lossy(&buf[..end]))
 }
 
 /// `--lang` だけを走査し、Locale として利用できる検出値を返す。
@@ -374,9 +416,50 @@ mod tests {
         };
         assert_eq!(resolve(inputs).locale, Locale::Ja);
 
-        // OS provider もない場合は既定 Locale (L1〜L4 は Ja)。
+        // OS provider もない場合は既定 Locale (L5 以降は En)。
         let inputs = LocaleInputs::default();
         assert_eq!(resolve(inputs).locale, DEFAULT_LOCALE);
+    }
+
+    /// L5 の既定英語化。env も OS 情報もない場合は英語。
+    #[test]
+    fn default_locale_is_english_from_l5() {
+        assert_eq!(DEFAULT_LOCALE, Locale::En);
+        let resolved = resolve(LocaleInputs::default());
+        assert_eq!(resolved.locale, Locale::En);
+        assert_eq!(resolved.invalid_dskr_lang, None);
+    }
+
+    /// macOS の AppleLocale / Windows のロケール名として現れる形式を、
+    /// プラットフォームに依存せず正規化できること。
+    #[test]
+    fn os_locale_texts_are_parsed_without_platform_dependency() {
+        assert_eq!(normalize_lang_tag("ja_JP\n"), Some(Locale::Ja));
+        assert_eq!(normalize_lang_tag("en-US"), Some(Locale::En));
+        assert_eq!(
+            normalize_lang_tag("ja-JP@calendar=gregorian"),
+            Some(Locale::Ja)
+        );
+        assert_eq!(normalize_lang_tag("fr-FR"), None);
+        assert_eq!(normalize_lang_tag(""), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_os_locale_name_is_available() {
+        // CI / 通常の Windows ではユーザー既定ロケール名が取得できる。
+        let name = windows_locale_name().expect("GetUserDefaultLocaleName failed");
+        assert!(!name.is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_os_locale_name_does_not_panic() {
+        // CLI 環境では AppleLocale が未設定の場合もあるため、
+        // 取得できた場合だけ内容を確認する。
+        if let Some(name) = os_locale_name() {
+            assert!(!name.trim().is_empty());
+        }
     }
 
     #[test]

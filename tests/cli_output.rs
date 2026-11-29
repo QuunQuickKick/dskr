@@ -450,17 +450,35 @@ fn dskr_lang_env_priority() {
     assert!(stdout(&out).contains("表示言語"), "{}", dump(&out));
 }
 
+/// env も OS 情報もない場合は既定 Locale (L5 以降は英語)。
+///
+/// macOS / Windows は OS の Locale を取得するため、env_clear で既定値を
+/// 検証できるのは OS provider を持たない Unix だけにする。
+#[cfg(not(any(target_os = "macos", windows)))]
 #[test]
-fn default_locale_is_japanese_until_l5() {
-    // env も OS 情報もない場合は既定 Locale。L1〜L4 は日本語を維持する。
-    // TODO(L5): 既定英語化の際に「英語で表示される」へ変更する (C-03)。
+fn default_locale_is_english_from_l5() {
     let out = run_locale(&[], &["--help"]);
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout(&out).contains("表示言語"), "{}", dump(&out));
+    assert!(stdout(&out).contains("Display language"), "{}", dump(&out));
+}
+
+/// 既定の画面なし出力も英語になること (OS provider を持たない Unix)。
+#[cfg(not(any(target_os = "macos", windows)))]
+#[test]
+fn default_headless_output_is_english() {
+    let dir = tempdir().unwrap();
+    make_tree(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+    let out = run_locale(&[], &[&root, "--no-tui", "--color", "never"]);
+    assert!(out.status.success(), "{}", dump(&out));
+    let text = stdout(&out);
+    assert!(text.contains("Target"), "{text}");
+    assert!(text.contains("Total"), "{text}");
+    assert!(!text.contains("合計"), "{text}");
 }
 
 #[test]
@@ -479,19 +497,21 @@ fn invalid_dskr_lang_warns_on_stderr_and_falls_back() {
     assert!(stderr.contains("DSKR_LANG"), "{stderr}");
     assert!(stderr.contains("fr"), "{stderr}");
 
-    // 環境変数がなければ既定 Locale (L1〜L4 は ja) に落ちる。
-    let out = run_locale(&[("DSKR_LANG", "fr")], &["--help"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(stdout(&out).contains("表示言語"), "{}", dump(&out));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("DSKR_LANG"),
-        "{}",
-        dump(&out)
-    );
+    // 他の設定がなければ既定 Locale (L5 以降は英語) に落ちる。
+    // macOS / Windows は OS の Locale を取得するため、既定値の確認は
+    // OS provider を持たない Unix だけで行う。
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let out = run_locale(&[("DSKR_LANG", "fr")], &["--help"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(stdout(&out).contains("Display language"), "{}", dump(&out));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("cannot interpret"), "{stderr}");
+    }
 }
 
 #[test]

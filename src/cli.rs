@@ -788,7 +788,7 @@ mod tests {
     fn lang_arg_converts_to_locale() {
         assert_eq!(Locale::from(LangArg::Ja), Locale::Ja);
         assert_eq!(Locale::from(LangArg::En), Locale::En);
-        assert_eq!(locale::DEFAULT_LOCALE, Locale::Ja);
+        assert_eq!(locale::DEFAULT_LOCALE, Locale::En);
     }
 
     #[test]
