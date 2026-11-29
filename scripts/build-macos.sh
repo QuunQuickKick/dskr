@@ -121,8 +121,11 @@ STAGE="$STAGE_ROOT/$PKG_NAME"
 
 DOCS=(
     README.md
+    README.ja.md
     USAGE.md
+    USAGE.ja.md
     ACCURACY.md
+    ACCURACY.ja.md
     LICENSE
     LICENSE-RUST-MIT
     LICENSE-RUST-APACHE

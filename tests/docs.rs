@@ -18,5 +18,5 @@ fn assert_usage_documents_all_options(path: &str, doc: &str) {
 #[test]
 fn usage_documents_all_options() {
     assert_usage_documents_all_options("USAGE.md", include_str!("../USAGE.md"));
-    assert_usage_documents_all_options("USAGE.en.md", include_str!("../USAGE.en.md"));
+    assert_usage_documents_all_options("USAGE.ja.md", include_str!("../USAGE.ja.md"));
 }

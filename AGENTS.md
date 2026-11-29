@@ -44,16 +44,22 @@ aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
   を `connect|socket|getaddrinfo|...` で検査する。非同期ランタイムや HTTP
   クライアントを追加しないこと。
 - **CLI オプションはテストで文書化が強制される。** `Cli` の long オプションが
-  `USAGE.md` にないと `tests/docs.rs` が失敗する。`src/cli.rs` のテストと
-  `tests/cli_output.rs::help_is_os_specific` は OS 別ヘルプの内容も検証する。
-  オプションを追加・変更したら `USAGE.md` と該当する `cfg_attr` のヘルプを
-  更新する。
-- **利用者向け文字列・エラー・コメント・文書は日本語。** この方針を維持し、
-  英語に翻訳しない。
+  `USAGE.md` / `USAGE.ja.md` にないと `tests/docs.rs` が失敗する。
+  `src/cli.rs` のテストと `tests/cli_output.rs::help_is_os_specific` は
+  OS 別ヘルプの内容も検証する。オプションを追加・変更したら両方の USAGE と
+  該当する `cfg_attr` のヘルプを更新する。
+- **利用者向け文字列は日本語を正本とし、英語版を併設する。** 実行時文言は
+  `src/l10n.rs` で en/ja を切り替える。コメントは日本語。README / USAGE /
+  ACCURACY は英語を既定名 (`README.md` 等)、日本語を `README.ja.md` 等として
+  両方を維持し、相互リンクを更新する。
+- **既定の表示言語は英語。** `DEFAULT_LOCALE = En`。`--lang ja`、`DSKR_LANG`、
+  `LC_ALL` / `LC_MESSAGES` / `LANG`、macOS / Windows の OS Locale の順で
+  日本語を選択できる。既定を変える場合は `src/locale.rs` とテストを更新する。
 - **リリースノート:** `.github/RELEASE_NOTES_TEMPLATE.md` の構成に従う。
   先頭に「対象環境」を置き、Windows のハンドルベース削除は
   Windows 11 / ローカル NTFS に限定されることを明記する。Windows 全般で
   安全に削除できると誤解されないよう、対象外の環境・操作も書く。
+  本文は日本語とし、末尾に英語サマリ (安全情報を含む) を置く。
   `CHANGELOG.md` とコミット履歴から作成し、タグ push 後に Release ワークフローが
   作成したリリースへ `gh release edit --notes-file` で反映する。
 - **0.5.x の削除安全制約:** 通常ディレクトリの再帰削除を行わない。

@@ -1,99 +1,113 @@
 # dskr — a fast file-size & disk-usage finder
 
-高速なファイルサイズ・ディスク使用量ファインダー。指定ディレクトリ配下の
-ファイル・フォルダがどれだけディスクを使っているかを高速に調べ、
-ターミナルで確認できるツールです。Windows / macOS / Linux で動作する
-単一バイナリとして配布できます。
+A fast file-size and disk-usage finder. It quickly measures how much disk
+space files and folders under a given directory use, and lets you inspect the
+result in a terminal. It ships as a single binary for Windows / macOS / Linux.
 
-> 詳細な使い方、OS ごとの対応表、トラブルシューティングは [USAGE.md](USAGE.md) を参照してください。サイズの数え方や `du` との違いは [ACCURACY.md](ACCURACY.md) にまとめています。変更履歴は [CHANGELOG.md](CHANGELOG.md) にあります。`dskr --help` は実行する OS に合わせた内容を表示します。
+> Japanese: [README.ja.md](README.ja.md)
 
-> English: [README.en.md](README.en.md)
+> Detailed usage, the OS support matrix, and troubleshooting are in
+> [USAGE.md](USAGE.md). How sizes are counted and how dskr differs from
+> `du` are described in [ACCURACY.md](ACCURACY.md). The changelog is in
+> [CHANGELOG.md](CHANGELOG.md) (Japanese). `dskr --help` shows OS-specific help.
 
 ```text
-dskr レポート
-対象       : /usr
-種類       : ローカル
-走査       : 30,538 項目 / 3,478 フォルダ / 1.60 秒 / 12 スレッド
-合計       : 7.3 GiB (ディスク使用量) / 7.3 GiB (見かけのサイズ)
-ファイル   : 30,538   フォルダ: 3,478   エラー: 0
+dskr Report
+Target     : /usr
+Kind       : Local
+Scan       : 30,538 entries / 3,478 folders / 1.60 s / 12 threads
+Total      : 7.3 GiB (disk usage) / 7.3 GiB (apparent size)
+Files      : 30,538   Folders: 3,478   Errors: 0
 
-容量の大きいフォルダ (10):
+Largest folders (10):
        6.8 GiB   93.6%       8134  /usr/lib
      230.2 MiB    3.1%       2210  /usr/share
      101.6 MiB    1.4%        412  /usr/bin
      ...
 ```
 
-## 特徴
+## Features
 
-- **高速**: 複数のスレッドで並列に調べます。ファイルの中身は読みません (Windows のみ、ローカルのハードリンク判定に属性を 1 回読みます。ネットワークでは省略)
-- **正確**: ディスク上の使用量と見かけのサイズの両方を集計
-  - Unix: `st_blocks × 512` (スパースファイル対応)
-  - Windows: `GetCompressedFileSizeW` (NTFS 圧縮対応)
-  - 割当サイズを取得できない場合は見かけのサイズで代替し、エラー一覧に記録
-  - ハードリンクは実体を1回だけ計上 (Windows のネットワークプロファイルを除く)
-- **安全**: 既定は読み取り専用。`--allow-delete` を指定したときだけ、TUI で確認付きの削除ができます
-- **隠し項目は既定で非表示**: ドットファイル (`.git`、`.env` など) や Windows のシステムファイルは、`--hidden` を指定したときだけ表示・集計します
-- **外部送信なし**: ネットワーク通信コードを持たず、テレメトリも送信しません (UNC/ネットワークドライブを指定した場合のみ、OS の SMB アクセスが発生します)
-- **負荷を抑えられる**: スレッド数・nice・I/O 優先度・1秒あたりの処理数上限を指定できます
-- **単一バイナリ**: ランタイム不要。SSH 先でも動作
-- **見やすい出力**: ターミナル用レポート / フォルダ構成 / `du` 風一覧 / Markdown / 単一 HTML
+- **Fast**: examines entries in parallel across multiple threads. File contents
+  are not read (on Windows only, local hard-link detection reads attributes
+  once; this is skipped on networks).
+- **Accurate**: counts both disk usage and apparent size
+  - Unix: `st_blocks × 512` (sparse-file aware)
+  - Windows: `GetCompressedFileSizeW` (NTFS compression aware)
+  - If the allocated size cannot be obtained, the apparent size is used instead
+    and the item is recorded in the error list
+  - Hard links are counted once per underlying file (except in the Windows
+    network profile)
+- **Read-only by default**: read-only unless `--allow-delete` is specified.
+  Only then can you delete items in the TUI, with confirmation.
+- **Hidden items are hidden by default**: dotfiles (`.git`, `.env`, etc.) and
+  Windows system files are shown and counted only with `--hidden`.
+- **No external transmission**: no network code and no telemetry (OS-level SMB
+  access occurs only when you specify a UNC path / network drive).
+- **Adjustable load**: limit threads, nice value, I/O priority, and entries per
+  second.
+- **Single binary**: no runtime required; works over SSH.
+- **Readable output**: terminal reports / folder structure / `du`-style list /
+  Markdown / single-file HTML.
 
-## ビルド
+## Build
 
 ```sh
 cargo build --release
 # ./target/release/dskr
 ```
 
-配布用のバイナリを作るときは、ビルド環境のローカルパスが混入しないよう
-`--remap-path-prefix` を付けます。Windows / Linux / macOS のパッケージ
-ビルドスクリプトは自動で設定します。
+When building distribution binaries, pass `--remap-path-prefix` so that local
+paths from the build environment do not leak into the binary. The packaging
+scripts for Windows / Linux / macOS set this automatically.
 
 ```sh
 RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/src" cargo build --release
 ```
 
-### Windows 実機でのビルド
+### Building on a Windows machine
 
-Windows 10/11 (64bit) にプロジェクトフォルダをコピーし、次を用意します。
+Copy the project folder to Windows 10/11 (64-bit) and prepare:
 
-1. **Rust (MSVC ツールチェーン)** — <https://rustup.rs> または `winget install Rustlang.Rustup`
-2. **Visual Studio Build Tools 2022** の「C++ によるデスクトップ開発」
+1. **Rust (MSVC toolchain)** — <https://rustup.rs> or `winget install Rustlang.Rustup`
+2. The **"Desktop development with C++"** workload of **Visual Studio Build Tools 2022**
 
-そのうえで、フォルダ直下の `build-windows.cmd` をダブルクリックするか、PowerShell から実行します。
+Then double-click `build-windows.cmd` in the project root, or run it from PowerShell:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Test -Zip
 ```
 
-| オプション | 意味 |
+| Option | Meaning |
 |---|---|
-| `-Test` | ビルド前に `cargo test --release` を実行 |
-| `-Zip` | `dskr.exe` + README + USAGE + ACCURACY + LICENSE + Rust ライセンス + ハッシュを同梱した zip を `dist\` に作成 |
-| `-Clean` | 事前に `cargo clean` |
-| `-NoSmoke` | 生成した exe の起動確認を省略 |
-| `-Offline` | `vendor/` を使ったオフラインビルド |
-| `-OutDir <path>` | 出力先 (既定: `dist`) |
-| `-Configuration Debug` | デバッグビルド |
+| `-Test` | Run `cargo test --release` before building |
+| `-Zip` | Create a zip in `dist\` containing `dskr.exe` + README + USAGE + ACCURACY + LICENSE + Rust licenses + hashes |
+| `-Clean` | Run `cargo clean` first |
+| `-NoSmoke` | Skip the startup check of the generated exe |
+| `-Offline` | Offline build using `vendor/` |
+| `-OutDir <path>` | Output directory (default: `dist`) |
+| `-Configuration Debug` | Debug build |
 
-出力:
+Output:
 
 ```
 dist\dskr.exe
 dist\dskr-<version>-windows-x86_64.exe
-dist\dskr-<version>-windows-x86_64.zip          (-Zip 指定時)
-dist\dskr-<version>-windows-x86_64.zip.sha256   (-Zip 指定時)
+dist\dskr-<version>-windows-x86_64.zip          (with -Zip)
+dist\dskr-<version>-windows-x86_64.zip.sha256   (with -Zip)
 ```
 
-zip の中身 (バージョン付きフォルダに同梱):
+Contents of the zip (bundled in a versioned folder):
 
 ```text
 dskr-<version>-windows-x86_64\
 ├── dskr.exe
 ├── README.md
+├── README.ja.md
 ├── USAGE.md
+├── USAGE.ja.md
 ├── ACCURACY.md
+├── ACCURACY.ja.md
 ├── LICENSE
 ├── LICENSE-RUST-MIT
 ├── LICENSE-RUST-APACHE
@@ -101,19 +115,26 @@ dskr-<version>-windows-x86_64\
 └── SHA256SUMS.txt
 ```
 
-`THIRD-PARTY-LICENSES.md` には依存クレートのライセンスと著作権表示を記載しています
-(`scripts/gen-licenses.sh` で生成。依存を更新したら再実行してコミットしてください)。
-Linux の静的 musl パッケージには musl libc と Rust 標準ライブラリのライセンス通知
-(`LICENSE-MUSL`、`LICENSE-RUST-MIT`、`LICENSE-RUST-APACHE`) を同梱します。
-macOS と Windows のパッケージには Rust 標準ライブラリのライセンス通知を同梱します。
+`THIRD-PARTY-LICENSES.md` lists dependency licenses and copyright notices
+(generated by `scripts/gen-licenses.sh`; rerun it and commit when dependencies
+change). Linux static musl packages also include the musl libc and Rust standard
+library license notices (`LICENSE-MUSL`, `LICENSE-RUST-MIT`,
+`LICENSE-RUST-APACHE`). macOS and Windows packages include the Rust standard
+library license notices.
 
-`SHA256SUMS.txt` は `dskr.exe` のハッシュを `sha256sum` 互換の形式で記録します。
-`-Configuration Debug` では zip 名に `-debug` が付き、中の実行ファイルは `dskr-debug.exe` になります。
+`SHA256SUMS.txt` records the hash of `dskr.exe` in `sha256sum`-compatible form.
+With `-Configuration Debug`, the zip name gets a `-debug` suffix and the
+executable inside is named `dskr-debug.exe`.
 
-### Linux でのパッケージビルド
+> The packages bundle both the English documents (`README.md`,
+> `USAGE.md`, `ACCURACY.md`) and the Japanese documents (`README.ja.md`,
+> `USAGE.ja.md`, `ACCURACY.ja.md`).
 
-Linux 向けは静的 musl バイナリを 1 回ビルドし、tar.gz / .deb / .rpm を作成します。
-ダウンロード配布用で、ディストリビューションの公式リポジトリ向けではありません。
+### Building Linux packages
+
+For Linux, a static musl binary is built once and packaged as tar.gz / .deb /
+.rpm. These are for download distribution, not for official distribution
+repositories.
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
@@ -121,19 +142,19 @@ sudo apt-get install -y musl-tools rpm cpio
 bash scripts/build-linux.sh --all
 ```
 
-| オプション | 意味 |
+| Option | Meaning |
 |---|---|
-| `--tar` | tar.gz と `.sha256` を作成（指定なしの既定） |
-| `--deb` | `.deb` と `.sha256` を作成 |
-| `--rpm` | `.rpm` と `.sha256` を作成 |
-| `--all` | tar.gz / .deb / .rpm をすべて作成 |
-| `--test` | ビルド前にホストで `cargo test --release` |
-| `--clean` | 事前に `cargo clean` |
-| `--no-smoke` | 起動確認を省略 |
-| `--out-dir <path>` | 出力先（既定: `dist`） |
-| `--target <triple>` | ターゲット（既定: `x86_64-unknown-linux-musl`） |
+| `--tar` | Create tar.gz and `.sha256` (default when none is specified) |
+| `--deb` | Create `.deb` and `.sha256` |
+| `--rpm` | Create `.rpm` and `.sha256` |
+| `--all` | Create tar.gz / .deb / .rpm |
+| `--test` | Run `cargo test --release` on the host before building |
+| `--clean` | Run `cargo clean` first |
+| `--no-smoke` | Skip the startup check |
+| `--out-dir <path>` | Output directory (default: `dist`) |
+| `--target <triple>` | Target (default: `x86_64-unknown-linux-musl`) |
 
-出力:
+Output:
 
 ```text
 dist/dskr-<version>-linux-x86_64.tar.gz
@@ -144,14 +165,17 @@ dist/dskr-<version>-1.x86_64.rpm
 dist/dskr-<version>-1.x86_64.rpm.sha256
 ```
 
-tar.gz の中身:
+Contents of the tar.gz:
 
 ```text
 dskr-<version>-linux-x86_64/
 ├── dskr
 ├── README.md
+├── README.ja.md
 ├── USAGE.md
+├── USAGE.ja.md
 ├── ACCURACY.md
+├── ACCURACY.ja.md
 ├── LICENSE
 ├── LICENSE-MUSL
 ├── LICENSE-RUST-MIT
@@ -160,59 +184,63 @@ dskr-<version>-linux-x86_64/
 └── SHA256SUMS.txt
 ```
 
-.deb は `/usr/bin/dskr` と `/usr/share/doc/dskr/`、.rpm は `/usr/bin/dskr`、
-`/usr/share/doc/dskr/`、`/usr/share/licenses/dskr/` に配置します。
+The .deb installs to `/usr/bin/dskr` and `/usr/share/doc/dskr/`; the .rpm
+installs to `/usr/bin/dskr`, `/usr/share/doc/dskr/`, and
+`/usr/share/licenses/dskr/`.
 
 ```sh
-sudo apt install ./dskr_0.5.2-1_amd64.deb
-sudo dnf install ./dskr-0.5.2-1.x86_64.rpm
+sudo apt install ./dskr_0.5.3-1_amd64.deb
+sudo dnf install ./dskr-0.5.3-1.x86_64.rpm
 ```
 
-静的 musl のため glibc のバージョンに依存しません。musl libc と Rust 標準
-ライブラリのライセンス通知を同梱しています。パッケージは未署名なので、
-添付の SHA-256 を確認してから導入してください。
+Because the binary is static musl, it does not depend on the glibc version. The
+musl libc and Rust standard library license notices are bundled. Packages are
+unsigned; verify the attached SHA-256 before installing.
 
-Linux パッケージの検証:
+Verifying Linux packages:
 
 ```sh
 bash scripts/verify-linux-packages.sh dist
 ```
 
-### macOS でのパッケージビルド
+### Building macOS packages
 
-macOS では Apple Silicon と Intel を 1 つにまとめた universal2 の tar.gz を
-作成します。Xcode Command Line Tools が必要です。ダウンロード配布用で、
-App Store / 公証 (notarization) は行いません。
+On macOS, a universal2 tar.gz containing both Apple Silicon and Intel binaries
+is created. Xcode Command Line Tools are required. This is for download
+distribution; the App Store and notarization are not used.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 bash scripts/build-macos.sh --universal
 ```
 
-| オプション | 意味 |
+| Option | Meaning |
 |---|---|
-| `--universal` | aarch64 + x86_64 の universal2（既定） |
-| `--arch aarch64\|x86_64` | 単一アーキテクチャ |
-| `--test` | ビルド前に macOS 上で `cargo test --release` |
-| `--clean` | 事前に `cargo clean` |
-| `--no-smoke` | 起動確認を省略 |
-| `--out-dir <path>` | 出力先（既定: `dist`） |
+| `--universal` | universal2 (aarch64 + x86_64; default) |
+| `--arch aarch64\|x86_64` | Single architecture |
+| `--test` | Run `cargo test --release` on macOS before building |
+| `--clean` | Run `cargo clean` first |
+| `--no-smoke` | Skip the startup check |
+| `--out-dir <path>` | Output directory (default: `dist`) |
 
-出力:
+Output:
 
 ```text
 dist/dskr-<version>-macos-universal2.tar.gz
 dist/dskr-<version>-macos-universal2.tar.gz.sha256
 ```
 
-tar.gz の中身:
+Contents of the tar.gz:
 
 ```text
 dskr-<version>-macos-universal2/
 ├── dskr
 ├── README.md
+├── README.ja.md
 ├── USAGE.md
+├── USAGE.ja.md
 ├── ACCURACY.md
+├── ACCURACY.ja.md
 ├── LICENSE
 ├── LICENSE-RUST-MIT
 ├── LICENSE-RUST-APACHE
@@ -220,36 +248,37 @@ dskr-<version>-macos-universal2/
 └── SHA256SUMS.txt
 ```
 
-`MACOSX_DEPLOYMENT_TARGET` の既定は `11.0` です。`lipo` で universal2 を作成し、
-ad-hoc 署名を付け直します。これは Apple Silicon で実行するためのもので、
-Gatekeeper の公証ではありません。
+`MACOSX_DEPLOYMENT_TARGET` defaults to `11.0`. `lipo` creates the universal2
+binary and an ad-hoc signature is applied. This is for running on Apple Silicon,
+not for Gatekeeper notarization.
 
-ブラウザからダウンロードした場合、quarantine 属性で起動を止められることがあります。
+Files downloaded through a browser may be blocked by the quarantine attribute.
 
 ```sh
 xattr -d com.apple.quarantine ./dskr
 ./dskr --version
 ```
 
-macOS パッケージの検証:
+Verifying macOS packages:
 
 ```sh
 bash scripts/verify-macos-packages.sh dist
 ```
 
-### GitHub Releases での配布
+### Distribution via GitHub Releases
 
-`vX.Y.Z` のようなタグを push すると、GitHub Actions が Linux の tar.gz / .deb / .rpm、
-macOS の universal2 tar.gz、Windows の zip を作成し、**すべて成功した場合だけ**
-GitHub Releases に公開します (ワークフロー: `.github/workflows/release.yml`)。
+Pushing a tag such as `vX.Y.Z` makes GitHub Actions build Linux tar.gz / .deb /
+.rpm, the macOS universal2 tar.gz, and the Windows zip, and publish a GitHub
+Release **only if all builds succeed** (workflow:
+`.github/workflows/release.yml`).
 
 ```sh
 git push origin main
-git tag vX.Y.Z        # Cargo.toml の version と一致させること
+git tag vX.Y.Z        # must match the version in Cargo.toml
 git push origin vX.Y.Z
 ```
 
-出力される成果物:
+Artifacts:
 
 ```text
 dskr-<version>-linux-x86_64.tar.gz
@@ -264,21 +293,24 @@ dskr-<version>-windows-x86_64.zip
 dskr-<version>-windows-x86_64.zip.sha256
 ```
 
-タグ名と `Cargo.toml` の `version` が一致しない場合は失敗します。
-再実行時は既存 Release に成果物を追加し直します。
+The workflow fails if the tag name and the `version` in `Cargo.toml` do not
+match. On re-runs, artifacts are re-attached to the existing Release.
 
-#### リリースノート
+#### Release notes
 
-`.github/RELEASE_NOTES_TEMPLATE.md` の構成に従います。見出しは
-「対象環境 → 改善 → 安全性・対応範囲 → 検証」の順とし、先頭の「対象環境」は
-省略しません。
+Follow the structure of `.github/RELEASE_NOTES_TEMPLATE.md`. Headings are
+"Supported environment → Improvements → Safety and supported scope →
+Verification", and the leading "Supported environment" section must not be
+omitted.
 
-- `CHANGELOG.md` とコミット履歴から内容を作る
-- 本文は日本語とし、末尾に英語サマリ (安全情報を含む) を置く
-- Windows のハンドルベース削除に触れる場合は、Windows 11 / ローカル NTFS 限定で
-  あること、Windows 全般ではないこと、対象外の環境を明記する
-- 未検証事項は「未検証」と書き、PASS 扱いにしない
-- タグ push 後に Release ワークフローが作成したリリースへ反映する
+- Build the content from `CHANGELOG.md` and the commit history.
+- Release notes are written in Japanese, with an English summary at the end
+  (including the safety-critical points).
+- If Windows handle-based deletion is mentioned, state that it is limited to
+  Windows 11 / local NTFS, that it does not apply to Windows in general, and
+  which environments are out of scope.
+- Write unverified items as "not verified"; do not treat them as PASS.
+- After pushing the tag, update the Release created by the workflow.
 
 ```sh
 gh release edit vX.Y.Z \
@@ -286,12 +318,14 @@ gh release edit vX.Y.Z \
   --notes-file release-notes.md
 ```
 
-Linux のビルドスクリプトはビルド後に `dskr --version` と
-`dskr . --no-tui --max-depth 1 --top 5` で起動確認を行います。
-macOS のビルドスクリプトは universal2 の `lipo -archs` と起動確認を行います。
-Windows のスクリプトは `dskr . --no-tui --max-depth 1 --top 5` で起動確認を行い、
-SHA-256 とサイズを表示します。
-オフライン環境では、ネットワークのある環境で先に `cargo vendor vendor` を実行し、`.cargo\config.toml` に以下を追加してからフォルダごとコピーしてください。
+The Linux build script runs `dskr --version` and
+`dskr . --no-tui --max-depth 1 --top 5` as a startup check after building. The
+macOS script checks `lipo -archs` for universal2 and runs a startup check. The
+Windows script runs `dskr . --no-tui --max-depth 1 --top 5`, then shows the
+SHA-256 and size.
+
+For offline environments, first run `cargo vendor vendor` on a networked
+machine, add the following to `.cargo\config.toml`, and then copy the folder.
 
 ```toml
 [source.crates-io]
@@ -301,237 +335,352 @@ replace-with = "vendored-sources"
 directory = "vendor"
 ```
 
-> 実機での手動確認項目: UNC (`\\server\share`) の走査、長いパス (>260 文字)、ジャンクション、
-> OneDrive プレースホルダ、NTFS 圧縮 / スパース / ハードリンク、ファイルロック中、
-> 読み取り専用属性・ACL、Windows Terminal での Ctrl+C / `q` 後の端末復元。
-> 配布時はコード署名 (SmartScreen 警告の低減) も検討してください。
+> Manual checks on real hardware: scanning UNC (`\\server\share`), long paths
+> (>260 characters), junctions, OneDrive placeholders, NTFS compression /
+> sparse / hard links, locked files, read-only attributes and ACLs, and
+> terminal restoration after Ctrl+C / `q` in Windows Terminal. Code signing
+> (to reduce SmartScreen warnings) is also worth considering for distribution.
 
-## 使い方
+## Usage
 
-### 画面で操作する (TUI)
+### Interactive use (TUI)
 
 ```sh
-dskr /var                 # TUI で探索 (既定)
-dskr                      # カレントディレクトリ
+dskr /var                 # explore in the TUI (default)
+dskr                      # current directory
 ```
 
-| キー | 動作 |
+| Key | Action |
 |---|---|
-| `↑↓ / j k` | 移動 |
-| `Enter / l` | フォルダを開く |
-| `h / BS` | 一つ上へ (左キーも可) |
-| `g / G` | 先頭 / 末尾 |
-| `s` | 並び順の切替 (サイズ → 名前 → ファイル数 → 更新日時) |
-| `S` | 昇順 / 降順の反転 |
-| `a` | 合計の種類 (ディスク使用量 ⇔ 見かけのサイズ) |
-| `u` | 表示単位の切替 (自動→B→KiB→MiB→…) |
-| `U` | 単位の基準 (IEC = 1024基準 ⇔ SI = 1000基準) |
-| `/` | 名前で絞り込み (Enter 適用 / Esc 解除) |
-| `E` | エラー一覧 (権限拒否など) |
-| `e` | 結果を保存 (形式・件数・深さを指定) |
-| `d` | 選択項目を削除 (`--allow-delete` 指定時のみ) |
-| `?` | 全画面ヘルプ (`j/k`, `PgUp/PgDn` でスクロール) |
-| `q` | 終了 |
+| `↑↓ / j k` | Move |
+| `Enter / l` | Open folder |
+| `h / BS` | Go up one level (left arrow also works) |
+| `g / G` | Top / bottom |
+| `s` | Change sort order (size → name → file count → mtime) |
+| `S` | Reverse ascending / descending |
+| `a` | Total kind (disk usage ⇔ apparent size) |
+| `u` | Change display unit (Auto→B→KiB→MiB→…) |
+| `U` | Unit base (IEC = 1024 ⇔ SI = 1000) |
+| `/` | Filter by name (Enter apply / Esc clear) |
+| `E` | Error list (permission denied, etc.) |
+| `e` | Export results (choose format, count, depth) |
+| `d` | Delete the selected item (only with `--allow-delete`) |
+| `?` | Full-screen help (`j/k`, `PgUp/PgDn` to scroll) |
+| `q` | Quit |
 
-既定は **サイズの大きい順** です。`S` を押すと昇順になります。
-隠しファイル・システムファイルは既定では一覧にも合計にも含まれません。表示する場合は起動時に `--hidden` を指定してください。
-画面が十分に広いときは更新日時 (`YYYY-MM-DD HH:MM`) も表示されます。
-走査中は `Space` で一時停止/再開、`Esc` で中止 (途中までの結果をそのまま確認できます)。
-応答しないネットワーク先などで中止が完了しない場合は `q` → `y` で強制終了できます。
+The default order is **largest first**. Press `S` to reverse it.
+Hidden and system files are not listed or counted by default. Use `--hidden`
+at startup to show them.
+On sufficiently wide screens the modification time (`YYYY-MM-DD HH:MM`) is
+also shown.
+While scanning, `Space` pauses/resumes and `Esc` cancels (partial results
+remain visible).
+If a cancel does not complete (for example on an unresponsive network host),
+press `q` → `y` to force quit.
 
-`e` を押すと保存設定が開きます。`Tab` / `Shift+Tab` で「形式 → 件数 → 深さ → 保存」を移動し、`←/→` で形式、数字と `↑/↓` で件数・深さを指定します。形式ごとに使わない項目は自動で無効になります。保存先はカレントディレクトリで、既存ファイルは上書きしません。
+Pressing `e` opens export settings. Use `Tab` / `Shift+Tab` to move through
+"format → count → depth → save", `←/→` to change the format, and digits or
+`↑/↓` to set the count and depth. Options that do not apply to the selected
+format are disabled automatically. Files are saved in the current directory and
+existing files are not overwritten.
 
-保存できる形式は、概要レポート / フォルダ構成 / 一覧 / Markdown / HTML / JSON / CSV です。
+Available formats: Summary report / Folder structure / Flat list / Markdown /
+HTML / JSON / CSV.
 
-#### 削除機能 (`--allow-delete`)
+#### Deletion (`--allow-delete`)
 
-既定では削除できません。起動時に `--allow-delete` を指定したときだけ、TUI で `d` による削除が使えます。
+Deletion is disabled by default. Only when `--allow-delete` is specified at
+startup can you delete items with `d` in the TUI.
+
+`--allow-delete` only expresses the intent to delete; it does not guarantee
+deletion. Targets that fail safety verification are not deleted (fail-closed).
+`--allow-delete` is TUI-only; headless output (`--json`, `--format`, reports)
+never deletes.
 
 ```sh
 dskr /data --allow-delete
 ```
 
-- 選択項目で `d` を押すと確認ダイアログが開きます
-- ファイル / リンクは `y`、空のフォルダは `yes` と入力して `Enter` で確定します
-- 確認ダイアログが画面に収まらない場合は `↑` / `↓` / `PageUp` / `PageDown` / `Home` / `End` でスクロールできます。対象パスと確定 / キャンセルの案内は常に表示されます（実用最小は 40×10 程度）
-- 削除は**ゴミ箱ではなく完全削除**です。取り消せません
-- フォルダは**空のときだけ**削除できます。中身があるフォルダは削除しません。表示されていない隠し項目・除外項目がある場合も削除しません
-- シンボリックリンク / ジャンクションはリンク先を辿らず、リンク自体だけを削除します
-- 削除直前に、走査時に記録したファイル ID (Unix: device / inode、Windows: volume serial / file index) とリンク種別を再取得して照合します。ID や種別が一致しない場合は削除しません
-- Windows 11 のローカル NTFS 上の通常ファイルは、削除用ハンドルを開き、同じハンドルで FileId・種別・属性・ハードリンク数・ファイルシステムを再検証してから削除指示を出します
-- Windows 11 のローカル NTFS 上のファイルシンボリックリンク / ディレクトリシンボリックリンク / ジャンクションは、リンク自身のハンドルを開き、同じハンドルで FileId・ボリューム・再解析タグ・DIRECTORY 属性・READONLY・ハードリンク数・ファイルシステムを再検証してから削除指示を出します。リンク先は開きません
-- Windows のリンク削除で許可する再解析タグは `IO_REPARSE_TAG_SYMLINK` (ファイル / ディレクトリ) と `IO_REPARSE_TAG_MOUNT_POINT` (DIRECTORY 属性ありのジャンクション) だけです。OneDrive プレースホルダ等の未知の再解析タグ、属性の組み合わせが一致しないリンク、ハードリンク数が 1 でないリンク、READONLY のリンク、NTFS 以外のリンクは拒否します
-- Windows 11 のハンドルベース削除では、通常ファイルのハードリンク数が 1 でない場合、読み取り専用ファイル、ディレクトリ、NTFS 以外のファイルシステムを拒否します
-- Windows 10 のハンドルベース削除は未検証です。Windows 10 での動作は保証しません
-- Windows の通常ディレクトリも空のときだけ削除します。Windows 以外のリンクは従来の削除経路を維持します。Windows のリンクでハンドル取得・検証・削除指示に失敗した場合は、`DeleteFileW` / `RemoveDirectoryW` などの path-based 削除へフォールバックしません
-- ファイル ID を取得できない場合や、走査時と削除時のどちらかで取得できなかった場合も削除しません
-- ネットワークプロファイル (`--profile network`、Windows の UNC / ネットワークドライブ) では、走査時にファイル ID を収集しないため削除できません。Windows のネットワークパスは `--profile local` を明示しても同様です
-- ローカルFSをルートにした場合も、配下の NFS / SMB などのネットワークマウントを検出し、その配下の ID を収集しません
-- FUSE / 9p / autofs など、種別だけではローカルと断定できないファイルシステムは `Unknown` として削除を拒否します
-- ID を取得できない特殊なファイルシステムでも削除できません
-- フォルダ削除は非再帰です。空のフォルダだけを削除し、中身・マウントポイント・マウント境界を含むフォルダは削除しません。`remove_dir_all` は使いません
-- `--follow-links` で辿ったリンクノードも、Windows 11 ではリンク自身だけを削除します。リンク先のファイル・ディレクトリ・内容は削除しません。Windows 以外では従来どおり、集計ずれを避けるため削除を拒否します
-- `--follow-links` でリンク経由で到達した子孫は削除しません。リンク先の項目を削除する場合は、リンク先を直接ルートに指定して走査してください
-- OS のルート、システムディレクトリ、ホームディレクトリ本体などの保護パスは削除しません。ホーム配下の通常のファイルやプロジェクトは削除できます
-- 走査ルートがシンボリックリンク / ジャンクションの場合、`--allow-delete` は無効になります。実体のパスを指定してください。走査ルートに `..` を含む場合も削除モードは無効になります
-- 走査ルートの途中に含まれるリンクは、指定したパスとして扱います。実体を確認したい場合は実パスを指定してください
-- マウントポイントやマウント境界を含むフォルダは、非再帰削除のため削除されません
-- 削除に成功すると、画面の一覧と合計を即時更新します
-- Unix でハードリンクの一方を削除した場合、割当サイズは残存リンクへ引き継ぎます
-- Windows 11 のハンドルベース削除は、ハードリンク数が 1 の通常ファイルとリンクだけを対象にします。ハードリンクを持つファイル / リンクは削除しません
-- `--no-tui` / `--format` / `--json` などの画面なし出力とは併用できません
+- Pressing `d` on the selected item opens a confirmation dialog.
+- For files / links, press `y`. For empty folders, type `yes` and press `Enter`.
+- If the confirmation dialog does not fit on the screen, scroll it with
+  `↑` / `↓` / `PageUp` / `PageDown` / `Home` / `End`. The target path and the
+  confirm / cancel instructions are always visible. The practical minimum
+  terminal size is about 40×10.
+- Deletion is **permanent, not a move to the trash**. It cannot be undone.
+- Folders can be deleted **only when empty**. Folders with contents are not
+  deleted. Hidden or excluded items that are not shown also prevent deletion.
+- Symbolic links / junctions are not followed; only the link itself is deleted.
+- Immediately before deletion, dskr re-reads the file identity recorded during
+  the scan (Unix: device / inode, Windows: volume serial / file index) and the
+  link kind, and compares them. If they do not match, deletion is refused.
+- On Windows 11 / local NTFS, regular files are opened with a deletion handle
+  and re-verified on the same handle (FileId, kind, attributes, hard-link
+  count, filesystem) before the delete request is issued.
+- File symbolic links, directory symbolic links, and junctions on Windows 11 /
+  local NTFS are opened with a handle to the link itself and re-verified on the
+  same handle (FileId, volume, reparse tag, DIRECTORY attribute, READONLY,
+  hard-link count, filesystem) before the delete request is issued. The link
+  target is not opened.
+- Windows link deletion accepts only the reparse tags
+  `IO_REPARSE_TAG_SYMLINK` (file / directory) and
+  `IO_REPARSE_TAG_MOUNT_POINT` (junction with the DIRECTORY attribute). Unknown
+  reparse tags such as OneDrive placeholders, links whose attribute combination
+  does not match, links with a hard-link count other than 1, READONLY links, and
+  links on non-NTFS filesystems are refused.
+- Windows 11 handle-based deletion refuses regular files whose hard-link count
+  is not 1, read-only files, directories, and non-NTFS filesystems.
+- Windows 10 handle-based deletion is not verified. It is not guaranteed to work
+  on Windows 10.
+- Normal Windows directories are also deleted only when empty. Non-Windows
+  links keep the existing deletion path. If handle acquisition, verification,
+  or the delete request fails on a Windows link, dskr does not fall back to
+  path-based deletion such as `DeleteFileW` / `RemoveDirectoryW`.
+- If the file identity cannot be obtained, or cannot be obtained during either
+  the scan or the delete attempt, deletion is refused.
+- In the network profile (`--profile network`, or Windows UNC / network
+  drives), file identities are not collected during the scan, so deletion is
+  unavailable. The same applies to Windows network paths even when
+  `--profile local` is specified.
+- When the root is a local filesystem, network mounts such as NFS / SMB under
+  it are detected and identities are not collected below them.
+- Filesystems such as FUSE / 9p / autofs whose type alone cannot prove they are
+  local are treated as `Unknown` and deletion is refused.
+- Deletion is also unavailable on special filesystems that do not provide
+  identities.
+- Folder deletion is non-recursive. In v0.5.x only empty folders are deleted;
+  folders containing contents, mount points, or mount boundaries are not
+  deleted. `remove_dir_all` is not used.
+- Link nodes reached with `--follow-links` are deleted as the link itself only
+  on Windows 11. The link target's files, directories, and contents are not
+  deleted. On non-Windows platforms, deletion is still refused to avoid
+  inconsistent counts.
+- Descendants reached through a link with `--follow-links` are not deleted. To
+  delete items under the link target, scan the link target directly as the root.
+- Protected paths such as the OS root, system directories, and the home
+  directory itself are not deleted. Regular files and projects under the home
+  directory can be deleted.
+- If the scan root is a symbolic link / junction, `--allow-delete` is disabled.
+  Specify the real path. Deletion mode is also disabled when the scan root
+  contains `..`.
+- Links in the middle of the scan root are treated as the specified path. To
+  inspect the real path, specify the real path.
+- Folders containing mount points or mount boundaries are not deleted because
+  deletion is non-recursive.
+- After a successful deletion, the list and totals on screen are updated
+  immediately.
+- On Unix, when one side of a hard link is deleted, the allocated size is
+  transferred to the remaining link.
+- Windows 11 handle-based deletion targets only regular files with a hard-link
+  count of 1 and links. Files / links with hard links are not deleted.
+- It cannot be combined with headless output such as `--no-tui` / `--format` /
+  `--json`.
 
-> **注意**: 削除は元に戻せません。重要なデータは事前にバックアップしてください。
+> **Note**: Deletion cannot be undone. Back up important data beforehand.
 
-削除の制限と失敗時の挙動:
+Deletion limits and failure behavior:
 
-- 削除できるのは、いま開いているフォルダの子項目だけです。走査ルート自体は削除できません
-- 走査中は削除できません。走査完了後に `d` を押してください
-- `--exclude` / `--min-size` / `--max-depth` / `--max-nodes` / 隠し項目 / クラウドプレースホルダなどで一覧に出ていない項目は、フォルダ削除では削除されません。フォルダが空でないため拒否されます
-- 削除できなかった場合は「削除しませんでした」と表示します。削除の最終状態を確定できない場合は「再走査してください」と表示し、自動再試行はしません。画面のツリーは自動で再走査しないため、必要なら dskr を起動し直してください
-- Windows で他のプロセスが `FILE_SHARE_DELETE` を許可してファイル / リンクを開いている場合、削除指示後に pending delete となり、最終状態を確認できないことがあります。この場合は成功扱いせず「再走査してください」と表示します
-- Windows の読み取り専用属性が付いたファイル / リンクは削除しません。ハンドルベース経路でも属性は変更しません
-- Windows のリンク削除は Windows 11 / ローカル NTFS で検証済みです。Windows 10、ReFS / FAT / exFAT、UNC / ネットワークドライブは対象外です
-- `IO_REPARSE_TAG_MOUNT_POINT` は DIRECTORY 属性ありのジャンクションとして扱います。ボリューム マウント ポイントは個別に検証していません。削除するのは再解析ポイント自身で、リンク先のボリュームや内容は削除しません
-- Windows のリンクでハンドル取得・検証・削除指示に失敗した場合、path-based 削除へのフォールバックは行いません
-- ネットワークプロファイルまたはネットワークFS上では削除自体を拒否します。ローカルFS上の項目の削除は従来どおりです
+- Only children of the currently open folder can be deleted. The scan root
+  itself cannot be deleted.
+- Items cannot be deleted while scanning. Press `d` after the scan completes.
+- Items not shown in the list (`--exclude` / `--min-size` / `--max-depth` /
+  `--max-nodes` / hidden items / cloud placeholders, etc.) are not deleted by
+  folder deletion; the folder is not empty, so deletion is refused.
+- If deletion fails, dskr shows "not deleted". If the final state cannot be
+  confirmed, it shows "rescan" and does not retry automatically. The on-screen
+  tree is not rescanned automatically; restart dskr if needed.
+- Deletion results are reported separately as success / refused / failed / partially
+  deleted / unknown final state. An unknown final state is not shown as success.
+- On Windows, if another process holds the file / link open with
+  `FILE_SHARE_DELETE`, the delete request may become a pending delete and the
+  final state may not be confirmable. In that case dskr does not treat it as
+  success and shows "rescan".
+- Files / links with the Windows read-only attribute are not deleted. The
+  attribute is not changed even on the handle-based path.
+- Windows link deletion is verified on Windows 11 / local NTFS. Windows 10,
+  ReFS / FAT / exFAT, and UNC / network drives are out of scope.
+- `IO_REPARSE_TAG_MOUNT_POINT` is treated as a junction with the DIRECTORY
+  attribute. Volume mount points are not individually verified. Only the
+  reparse point itself is deleted; the target volume and contents are not.
+- If handle acquisition, verification, or the delete request fails on a Windows
+  link, dskr does not fall back to path-based deletion.
+- Deletion itself is refused on the network profile or on network filesystems.
+  Deleting items on local filesystems works as before.
 
-### 画面を使わない出力
+### Headless output
 
-`--no-tui` を指定すると、既定で**概要レポート**を標準出力へ出します。
+With `--no-tui`, dskr writes a **summary report** to standard output by default.
 
 ```sh
-dskr /var --no-tui                          # 概要レポート
-dskr /var --format tree --depth 2           # フォルダ構成
-dskr /var --format flat --top 50            # du 風フラット一覧
+dskr /var --no-tui                          # summary report
+dskr /var --format tree --depth 2           # folder structure
+dskr /var --format flat --top 50            # du-style flat list
 dskr /var --format markdown --output report.md
 dskr /var --format html --output report.html
-dskr /var --no-tui --json out.json --csv out.csv   # 追加で JSON/CSV も保存
+dskr /var --no-tui --json out.json --csv out.csv   # also write JSON/CSV
 ```
 
-| 形式 | 内容 | 既定の深さ/件数 |
+| Format | Content | Default depth / count |
 |---|---|---|
-| `report` | 合計・容量の大きいフォルダ/ファイル・エラー | 上位10件 |
-| `tree` | フォルダ構成 (ルート比%) | 深さ2 / 各階層20件 |
-| `flat` | `サイズ  割合  パス` の一覧 | 上位50件 |
-| `markdown` | 共有用 Markdown レポート | 深さ2 / 上位10件 |
-| `html` | 単一ファイルの HTML (外部参照なし) | 深さ2 / 上位10件 |
-| `json` / `csv` | 機械処理用 (従来形式) | 全件 |
+| `report` | Totals, largest folders/files, errors | Top 10 |
+| `tree` | Folder structure (share of root %) | Depth 2 / 20 per level |
+| `flat` | List of `size  share  path` | Top 50 |
+| `markdown` | Shareable Markdown report | Depth 2 / top 10 |
+| `html` | Single-file HTML (no external references) | Depth 2 / top 10 |
+| `json` / `csv` | Machine-readable (existing format) | All items |
 
-- `--output -` または省略時は標準出力。`--json` / `--csv` はファイル出力
-- `--format` / `--json` / `--csv` を指定すると**自動的に画面なしで出力**(`--no-tui` 不要)
-- 出力の並びは既定で**サイズの大きい順**。`--sort name:asc` などで変更可能
-- `--top 0` は無制限 (巨大な出力になる点に注意)
-- `--depth` はルートを 0 とした深さ
-- `--units iec|si` / `--unit auto|b|kib|mib|…` で表示単位を変更
-- `--ascii` でフォルダ構成の罫線を ASCII に、`--color auto|always|never` で色付けを制御
-- レポート/Markdown/HTML の一覧は「大きい順」で、`--sort` は tree/flat の並びに適用
+- `--output -` or omitting it writes to standard output. `--json` / `--csv`
+  write to files.
+- Specifying `--format` / `--json` / `--csv` automatically enables headless
+  output (no `--no-tui` needed).
+- Output is sorted largest first by default. Change it with
+  `--sort name:asc`, etc.
+- `--top 0` means unlimited (be careful with huge output).
+- `--depth` is measured from the root as 0.
+- Change units with `--units iec|si` / `--unit auto|b|kib|mib|…`.
+- Use `--ascii` for ASCII tree borders and `--color auto|always|never` for
+  coloring.
+- Report/Markdown/HTML lists are largest first; `--sort` applies to the order
+  of tree/flat.
 
-> 補足: `dskr PATH --no-tui` の既定出力は概要レポートです。
-> `--json` は `--no-tui` なしでも書き出されます。
+> Note: the default output of `dskr PATH --no-tui` is the summary report.
+> `--json` writes a file even without `--no-tui`.
 
-## 主なオプション
+## Main options
 
-OS ごとの対応状況や詳しい制限は [USAGE.md](USAGE.md) のマトリクスを参照してください。
+See the matrix in [USAGE.md](USAGE.md) for per-OS support and detailed
+restrictions.
 
-| オプション | 説明 |
+| Option | Description |
 |---|---|
-| `-l, --load low\|normal\|max` | 負荷の目安 (既定 normal) |
-| `-p, --profile auto\|local\|network` | ローカル/ネットワークの判定 (既定 auto) |
-| `-j, --threads N` | 同時に調べるスレッド数 |
-| `--nice N` | nice 値 (Unix, 0-19) |
-| `--io-priority idle\|low\|normal` | I/O 優先度 (Linux: ioprio, Windows: BELOW_NORMAL + EcoQoS。macOS は nice のみ) |
-| `--max-entries-per-sec N` | 1秒あたりに調べる項目数の上限 (全ワーカー合計、最小50) |
-| `-m, --min-size 10M` | 指定サイズ未満のファイルを集計しない |
-| `-D, --max-depth N` | 指定より深い階層の項目を作らない |
-| `--max-nodes N` | 保持する項目数の上限 (既定 5,000,000) |
-| `-L, --follow-links` | シンボリックリンクを辿る (ループ検出あり。-x / local-only では辿らない) |
-| `--local-only` | ネットワーク上の場所を一切走査しない (リンクも辿らない) |
-| `-x, --one-file-system` | ファイルシステムの境界を越えない (リンクも辿らない) |
-| `-e, --exclude GLOB` | 除外パターン (ファイル名に対する `*` / `?`) |
-| `-H, --hidden` | 隠しファイル・システムファイルも表示 (既定: 非表示) |
-| `--skip-cloud-placeholders` | OneDrive 等のプレースホルダを除外 (Windows) |
-| `--metric auto\|allocated\|logical` | 合計に使うサイズ (allocated=ディスク上の使用量 / logical=見かけのサイズ) |
-| `-f, --format report\|tree\|flat\|markdown\|html\|json\|csv` | 出力形式 |
-| `-o, --output FILE\|-` | 出力先 (省略時は標準出力) |
-| `-d, --depth N` | tree / markdown / html の深さ |
-| `-t, --top N` | 表示する件数 (report/tree/flat/markdown/html。0 で無制限) |
-| `-n, --no-tui` | 画面なしで出力 (既定: 概要レポート) |
-| `-s, --sort size\|name\|count\|mtime[:asc\|desc]` | 並び順 (既定 size:desc) |
-| `-u, --units iec\|si` | 1024 基準 / 1000 基準 |
-| `-U, --unit auto\|b\|kib\|mib\|gib\|tib\|pib\|eib` | 表示単位 |
-| `-a, --ascii` | フォルダ構成の罫線を ASCII に |
-| `-C, --color auto\|always\|never` | 色付け |
-| `-J, --json FILE` / `-c, --csv FILE` | JSON / CSV の追加出力 |
-| `--pause-on-start` | 一時停止状態で開始 |
-| `--allow-delete` | TUI で選択項目の削除を許可 (確認付きの完全削除。既定は無効) |
-| `--lang en\|ja` | 表示言語 |
+| `-l, --load low\|normal\|max` | Load preset (default normal) |
+| `-p, --profile auto\|local\|network` | Local / network determination (default auto) |
+| `-j, --threads N` | Number of concurrent worker threads |
+| `--nice N` | nice value (Unix, 0-19) |
+| `--io-priority idle\|low\|normal` | I/O priority (Linux: ioprio, Windows: BELOW_NORMAL + EcoQoS; macOS: nice only) |
+| `--max-entries-per-sec N` | Maximum entries per second (all workers combined, minimum 50) |
+| `-m, --min-size 10M` | Do not count files smaller than this |
+| `-D, --max-depth N` | Do not create items deeper than this |
+| `--max-nodes N` | Maximum number of nodes kept (default 5,000,000) |
+| `-L, --follow-links` | Follow symbolic links (loop detection; not followed with -x / --local-only) |
+| `--local-only` | Never scan network locations (links are not followed either) |
+| `-x, --one-file-system` | Do not cross filesystem boundaries (links are not followed either) |
+| `-e, --exclude GLOB` | Exclude pattern (`*` / `?` against file names) |
+| `-H, --hidden` | Show hidden and system files (default: hidden) |
+| `--skip-cloud-placeholders` | Exclude OneDrive and similar placeholders (Windows) |
+| `--metric auto\|allocated\|logical` | Size used for totals (allocated = disk usage / logical = apparent size) |
+| `-f, --format report\|tree\|flat\|markdown\|html\|json\|csv` | Output format |
+| `-o, --output FILE\|-` | Output destination (standard output when omitted) |
+| `-d, --depth N` | Depth for tree / markdown / html |
+| `-t, --top N` | Number of items to show (report/tree/flat/markdown/html; 0 = unlimited) |
+| `-n, --no-tui` | Headless output (default: summary report) |
+| `-s, --sort size\|name\|count\|mtime[:asc\|desc]` | Sort order (default size:desc) |
+| `-u, --units iec\|si` | 1024-base / 1000-base |
+| `-U, --unit auto\|b\|kib\|mib\|gib\|tib\|pib\|eib` | Display unit |
+| `-a, --ascii` | ASCII tree borders |
+| `-C, --color auto\|always\|never` | Coloring |
+| `-J, --json FILE` / `-c, --csv FILE` | Additional JSON / CSV output |
+| `--pause-on-start` | Start paused |
+| `--allow-delete` | Allow deleting selected items in the TUI only (confirmed, permanent deletion; disabled by default) |
+| `--lang en\|ja` | Display language |
 
-主要なオプションには短縮形があります。例: `dskr /var -n -f tree -d 2`、`dskr /data -l low -p network`。
+Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
+`dskr /data -l low -p network`.
 
-## 負荷を抑えて使う
+The default display language is English. Use `--lang ja` (or `DSKR_LANG=ja`)
+for Japanese. When no environment variable determines it, macOS / Windows also
+consult the OS locale. See [USAGE.md](USAGE.md).
 
-裏で走らせて PC を重くしたくない場合は:
+## Reducing load
+
+To avoid slowing down the machine while dskr runs in the background:
 
 ```sh
-dskr /data --load low              # スレッド CPU/4 (最大8) + nice +10 + I/O idle
+dskr /data --load low              # threads = CPU/4 (max 8) + nice +10 + I/O idle
 dskr /data --max-entries-per-sec 500 --threads 1
 ```
 
-`--load low` のレート上限はローカルでは無制限、ネットワークのみ 2,000 項目/秒です。
-スレッド数・nice・I/O 優先度・レート上限は個別オプションで上書きできます。
-`--pause-on-start` で TUI で確認してから開始することも可能です。
+The `--load low` rate limit is unlimited for local filesystems and 2,000
+entries/s for networks. Threads, nice, I/O priority, and the rate limit can be
+overridden individually. `--pause-on-start` lets you confirm in the TUI before
+starting.
 
-## UNC / ネットワーク共有 (Windows)
+## UNC / network shares (Windows)
 
 ```sh
-dskr \\fileserver\share\projects          # 標準 UNC
-dskr \\?\UNC\fileserver\share\data        # 拡張長パス (長パス対応)
-dskr Z:\data                              # ネットワークドライブも自動判定
+dskr \\fileserver\share\projects          # standard UNC
+dskr \\?\UNC\fileserver\share\data        # extended-length path
+dskr Z:\data                              # network drives are detected automatically
 dskr \\fileserver\share --load low --max-entries-per-sec 500
 ```
 
-- `--profile auto` (既定) では UNC / ネットワークドライブを検出し、ネットワーク向けの設定で動作します
-- ネットワーク越しはサーバの対応状況が異なるため、既定で「見かけのサイズ」を表示します (`a` キーで切替)。Windows のネットワークプロファイルでは割当サイズを取得しないため、`--metric allocated` を指定しない限り `a` で切り替えられません
-- ジャンクション・シンボリックリンクは既定で辿りません (`--follow-links` 指定時も、同じボリューム内のみ)
-- 認証は OS の既存セッションのみ使用します。パスワードの入力・保存は行いません
-- OneDrive 等のクラウド プレースホルダはダウンロードされません。`--skip-cloud-placeholders` で集計から除外できます
-- 応答しないサーバーでは、中止に時間がかかることがあります。`Esc` で止まらない場合は `q` → `y` で強制終了してください (画面は元に戻ります)
-- ネットワーク上の場所を一切走査したくない場合は `--local-only` を指定してください
-- **信頼できる共有のみ指定してください**。接続自体は OS の認証に従います
+- `--profile auto` (default) detects UNC / network drives and uses
+  network-oriented settings.
+- Behavior over the network differs by server. The default metric is apparent
+  size (toggle with `a`). In the Windows network profile the allocated size is
+  not collected, so `a` cannot switch to it unless `--metric allocated` is
+  specified.
+- Junctions and symbolic links are not followed by default (with
+  `--follow-links`, only within the same volume).
+- Authentication uses only the existing OS session. dskr never prompts for or
+  stores passwords.
+- OneDrive and similar cloud placeholders are not downloaded. Use
+  `--skip-cloud-placeholders` to exclude them from the totals.
+- On an unresponsive server, canceling may take time. If `Esc` does not stop it,
+  press `q` → `y` to force quit (the terminal is restored).
+- Use `--local-only` if you do not want to scan any network location.
+- **Only specify shares you trust.** The connection itself follows OS
+  authentication.
 
-## プライバシーとセキュリティ
+## Privacy and security
 
-- 本ツールはインターネットへ通信しません。外部への送信やテレメトリはありません
-- 隠しファイル (`.ssh`、`.env` など) と Windows のシステムファイルは既定で一覧・合計・出力から除外されます。表示するには `--hidden` を指定してください
-- 外部通信が起こり得るのは、UNC パス/ネットワークドライブを指定した場合の OS の SMB アクセスのみです
-- `--local-only` を指定すると、ネットワーク上の場所 (NFS, SMB, sshfs 等) を走査せず、リンクも辿りません
-- Unix / macOS では、ローカルFSをルートにして `--allow-delete` を使った場合も、配下のネットワークマウントを検出してその配下の ID を収集しません。FUSE / 9p / autofs など判定不能な FS は安全側で削除不可になります
-- `--follow-links` 指定時も `-x` / `--local-only` ではリンクを辿りません。Windows では同じボリューム内のリンク先のみ辿ります
-- ルートのボリュームIDを取得できない場合、`-x` / `--local-only` の境界判定は安全側で走査を制限し、エラー一覧に記録します
-- 既定は読み取り専用です。`--allow-delete` を指定しない限り、削除・移動・属性変更は行わず、ファイルの中身も開きません
-- `--allow-delete` 指定時の削除は確認ダイアログを経た完全削除です。フォルダは空のときだけ削除され、リンクはリンク先を辿りません
-- ファイル名やエラーメッセージの制御文字は表示前に無害化します (端末制御やクリップボード操作を防ぐため)
-- Markdown/HTML はファイル名をエスケープし、HTML は外部 CSS/JS/画像を参照しない単一ファイルです
-- JSON/CSV は制御文字や表計算の数式を無害化します。Unix では 0600 で作成し、シンボリックリンクは辿りません
-- TUI の `e` キーは保存設定で形式・件数・深さを確認してから保存し、既存ファイルを上書きしません
+- dskr does not communicate with the Internet. There is no external
+  transmission and no telemetry.
+- Hidden files (`.ssh`, `.env`, etc.) and Windows system files are excluded from
+  lists, totals, and output by default. Use `--hidden` to show them.
+- External communication can occur only through OS-level SMB access when a UNC
+  path / network drive is specified.
+- `--local-only` prevents scanning network locations (NFS, SMB, sshfs, etc.)
+  and does not follow links.
+- On Unix / macOS, when `--allow-delete` is used with a local filesystem root,
+  network mounts under it are detected and identities are not collected below
+  them. Filesystems that cannot be determined (FUSE / 9p / autofs, etc.) are
+  treated conservatively as not deletable.
+- Even with `--follow-links`, links are not followed with `-x` /
+  `--local-only`. On Windows, only link targets within the same volume are
+  followed.
+- If the root volume ID cannot be obtained, the `-x` / `--local-only` boundary
+  check conservatively restricts the scan and records an error.
+- Read-only by default. Unless `--allow-delete` is specified, dskr does not
+  delete, move, or change attributes, and does not open file contents.
+- With `--allow-delete`, deletion goes through a confirmation dialog and is
+  permanent. Folders are deleted only when empty, and links do not follow their
+  targets.
+- Control characters in file names and error messages are sanitized before
+  display (to prevent terminal control and clipboard operations).
+- Markdown/HTML escape file names; HTML is a single file with no external
+  CSS/JS/images.
+- JSON/CSV sanitize control characters and spreadsheet formulas. On Unix, files
+  are created with mode 0600 and symbolic links are not followed.
+- The TUI `e` key lets you confirm format, count, and depth before saving, and
+  does not overwrite existing files.
 
-## レポート形式
+## Report formats
 
-### 人間向け
-- `report`: 合計と容量の大きいフォルダ/ファイル、エラーのサマリー
-- `tree`: フォルダ構成 (サイズ・ルート比%)
-- `flat`: `サイズ 割合 パス` の一覧
-- `markdown`: 表と折りたたみのフォルダ構成を含む共有用レポート
-- `html`: 単一ファイル。外部参照なし。表はクリックで並べ替え可能
+### Human-readable
+- `report`: totals, largest folders/files, error summary
+- `tree`: folder structure (size, share of root %)
+- `flat`: list of `size share path`
+- `markdown`: shareable report with tables and collapsible folder structure
+- `html`: single file, no external references; tables sortable by click
 
-### 機械処理用
-JSON (ツリー全体) と CSV (フラットな行) を出力します。
+### Machine-readable
+dskr writes JSON (the whole tree) and CSV (flat rows).
 
 ```json
 {
   "schema_version": 2,
-  "dskr_version": "0.5.2",
+  "dskr_version": "0.5.3",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
   "root_kind": "unc",
@@ -550,46 +699,61 @@ JSON (ツリー全体) と CSV (フラットな行) を出力します。
 }
 ```
 
-`tree` の `type` は `dir` / `file` / `other` (リンク・特殊ファイル) / `blocked` (`-x` や `--local-only` で走査しないフォルダ。中身は集計されない) のいずれかです。
+`type` in `tree` is one of `dir` / `file` / `other` (links and special files) /
+`blocked` (a folder not scanned because of `-x` or `--local-only`; its contents
+are not counted).
 
-`incomplete` は、権限不足や列挙中エラーなどで取得できなかった項目があることを示します。`errors_truncated` は、エラー一覧が上限 (1000件) を超えて省略されていることを示します。`allocated_collected` が false のとき、`allocated` は実際の割当サイズではありません (Windows のネットワークプロファイルなど)。`mtime` は取得できない場合 `null` になります。`schema_version` は JSON / CSV の公開スキーマのバージョン、`blocked_folders` は `-x` / `--local-only` で対象外にしたフォルダ数です。
+`incomplete` means some items could not be obtained because of permission
+errors or enumeration errors. `errors_truncated` means the error list exceeded
+the limit (1,000) and was truncated. When `allocated_collected` is false,
+`allocated` is not the actual allocated size (for example, in the Windows
+network profile). `mtime` is `null` when it cannot be obtained.
+`schema_version` is the public JSON / CSV schema version, and
+`blocked_folders` is the number of folders excluded by `-x` / `--local-only`.
 
-`errors[]` の各要素は `path` と `code` を持ちます。`code` は dskr が割り当てた固定の reason code (英語のスネークケース) で、OS のエラーコードやエラーメッセージとは別物です。スキーマ 2 の `code` の値域は次のとおりです。
+Each element of `errors[]` has `path` and `code`. `code` is a fixed reason code
+assigned by dskr (English snake_case) and is different from OS error codes and
+error messages. The schema 2 `code` values are:
 
-| code | 意味 |
+| code | Meaning |
 |---|---|
-| `read_dir_failed` | ディレクトリの列挙を開始できなかった |
-| `readdir_iter_failed` | ディレクトリ列挙中にエラーが発生した |
-| `file_type_failed` | エントリの種別を取得できなかった |
-| `metadata_failed` | エントリのメタデータを取得できなかった |
-| `link_target_failed` | リンク先のメタデータを取得できなかった |
-| `allocated_unavailable` | 割当サイズを取得できず、見かけのサイズで代替した |
-| `root_volume_unavailable` | ルートのボリュームを取得できず、`-x` / `--local-only` の境界判定を適用できない |
-| `worker_spawn_failed` | ワーカースレッドを作成できなかった |
-| `worker_panicked` | 走査ワーカーが異常終了した |
+| `read_dir_failed` | Could not start enumerating the directory |
+| `readdir_iter_failed` | An error occurred during directory enumeration |
+| `file_type_failed` | Could not obtain the entry type |
+| `metadata_failed` | Could not obtain entry metadata |
+| `link_target_failed` | Could not obtain the link target metadata |
+| `allocated_unavailable` | Could not obtain the allocated size; apparent size was used instead |
+| `root_volume_unavailable` | Could not obtain the root volume; the `-x` / `--local-only` boundary check could not be applied |
+| `worker_spawn_failed` | Could not create a worker thread |
+| `worker_panicked` | A scan worker terminated abnormally |
 
-スキーマ履歴: 1 (0.5.x まで) は `errors[]` が `path` + `message`、2 からは `path` + `code` です。消費者は `schema_version` を読んで未知の値を未知の schema として扱ってください。
+Schema history: 1 (up to 0.5.x) used `path` + `message` in `errors[]`; 2 uses
+`path` + `code`. Consumers should read `schema_version` and treat unknown values
+as an unknown schema.
 
-CSV: `path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version`
-- `scan_blocked` はスキャン全体の対象外フォルダ数、`schema_version` は公開スキーマのバージョンです。JSON と CSV で同じ番号を共有します。
-- パス区切りは実行 OS のネイティブ表記です。
+CSV header:
+`path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version`
+- `scan_blocked` is the number of folders excluded from the whole scan, and
+  `schema_version` is the public schema version. JSON and CSV share the same
+  number.
+- Path separators use the native notation of the running OS.
 
-## パフォーマンス
+## Performance
 
-| 環境 | 結果 |
+| Environment | Result |
 |---|---|
-| WSL2 (ext4, 12 スレッド) | 30,538 ファイル / 1.6 秒 (同一環境の `du -s` は 6.2 秒) |
-| 1,000,000 空ファイル (warm cache, Linux) | dskr 約 0.51 秒 / 最大 RSS 約 148 MiB / キャンセル応答 約 6 ms (`du -s` は約 1.18 秒) |
-| 負荷プリセット `low` | スレッドを CPU/4（最大8）に削減。レート上限はネットワークのみ 2,000 項目/秒 |
+| WSL2 (ext4, 12 threads) | 30,538 files / 1.6 s (`du -s` in the same environment: 6.2 s) |
+| 1,000,000 empty files (warm cache, Linux) | dskr about 0.51 s / max RSS about 148 MiB / cancel response about 6 ms (`du -s` about 1.18 s) |
+| Load preset `low` | Threads reduced to CPU/4 (max 8). Rate limit is 2,000 entries/s on networks only |
 
-### 2026-11-27 の比較測定
+### Comparison run on 2026-11-27
 
-条件: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
-3 回の中央値 / 1 ディレクトリあたり 100 または 1,000 ファイル /
-深さ 2 / ハードリンクなし。測定時点の dskr は `0.4.0` (`c6a2853`)、
-gdu `5.25.0`、dua `3.0.3`、ncdu `1.22`、du (GNU coreutils) `9.7`。
+Conditions: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
+median of 3 runs / 100 or 1,000 files per directory / depth 2 / no hard links.
+The dskr version at measurement was `0.4.0` (`c6a2853`), gdu `5.25.0`, dua
+`3.0.3`, ncdu `1.22`, du (GNU coreutils) `9.7`.
 
-| データ | ツール | wall (ms) | 最大 RSS (MiB) | CPU (s) |
+| Data | Tool | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
 | 10,000 × 1 KiB | dskr | 61 | 5.4 | 0.02 |
 | | du | 21 | 2.1 | 0.00 |
@@ -607,149 +771,170 @@ gdu `5.25.0`、dua `3.0.3`、ncdu `1.22`、du (GNU coreutils) `9.7`。
 | | dua | 4,354 | 4.2 | 10.90 |
 | | ncdu | 1,216 | 2.6 | 1.17 |
 
-dskr の中止応答 (SIGINT 送信から終了まで): 10k 1 ms / 100k 1 ms /
-1M 6 ms。1M の JSON 出力は 502 ms、CSV 出力は 597 ms (中央値) でした。
+dskr cancel response (from SIGINT to exit): 10k 1 ms / 100k 1 ms / 1M 6 ms.
+JSON output for 1M took 502 ms and CSV 597 ms (median).
 
-CSV のパス構築を再利用バッファに変更した効果。変更前は `814e04f` の
-`src/report.rs` を使い、それ以外は変更後と同じコードでビルドしています。
-変更後は `6afd5b9` です。
-WSL2 / Intel Core i5-11400H / ext4 (`/dev/sdd`) / warm cache /
-`--format csv --output /dev/null` / 5 回の中央値。Rust 1.100.0、
+The CSV path-building change reused a buffer. Before the change, `src/report.rs`
+at `814e04f` was used; everything else was the same as the after code. The
+after code is `6afd5b9`. WSL2 / Intel Core i5-11400H / ext4 (`/dev/sdd`) / warm
+cache / `--format csv --output /dev/null` / median of 5 runs. Rust 1.100.0,
 `cargo build --release --locked` (`lto = "thin"`, `codegen-units = 1`,
-`strip = "debuginfo"`)。
+`strip = "debuginfo"`).
 
-| データ | ディレクトリ | ファイル | CSV 行数 | 変更前 wall / 最大 RSS | 変更後 wall / 最大 RSS | 差 |
+| Data | Directories | Files | CSV rows | Before wall / max RSS | After wall / max RSS | Diff |
 |---|---:|---:|---:|---:|---:|---:|
-| 深さ 1,000 | 1,000 (root を除く) | 10,000 | 11,002 | 135.8 ms / 5.95 MiB | 124.0 ms / 5.90 MiB | -8.7% |
-| フラット | 1,000 | 100,000 | 101,002 | 92.2 ms / 17.75 MiB | 90.1 ms / 17.70 MiB | -2.2% |
-| フラット | 1,000 | 1,000,000 | 1,001,002 | 625.5 ms / 147.42 MiB | 589.2 ms / 147.34 MiB | -5.8% |
+| Depth 1,000 | 1,000 (excluding root) | 10,000 | 11,002 | 135.8 ms / 5.95 MiB | 124.0 ms / 5.90 MiB | -8.7% |
+| Flat | 1,000 | 100,000 | 101,002 | 92.2 ms / 17.75 MiB | 90.1 ms / 17.70 MiB | -2.2% |
+| Flat | 1,000 | 1,000,000 | 1,001,002 | 625.5 ms / 147.42 MiB | 589.2 ms / 147.34 MiB | -5.8% |
 
-CSV の内容は、100,000 ファイルのフィクスチャを `--threads 1` で出力した
-場合に変更前後でバイト単位で一致することを確認しています。
+The CSV content was confirmed to be byte-identical before and after when a
+100,000-file fixture was output with `--threads 1`.
 
-`--allow-delete` 相当の ID 収集を含むスキャン性能も、Phase 1 の変更を
-適用した作業ツリーで比較しました。`scan::run` を `want_identity = true`、
-12 スレッド、5 回の中央値で直接呼び、最大 RSS は `wait4` の `ru_maxrss` から
-取得しています。ローカルFS上の全ノードで ID が取得できています。
+Scan performance including the `--allow-delete` identity collection was also
+compared in a working tree with the Phase 1 changes. `scan::run` was called
+directly with `want_identity = true`, 12 threads, median of 5 runs; max RSS was
+taken from `ru_maxrss` of `wait4`. Identities were obtained for all nodes on the
+local filesystem.
 
-| データ | 変更前 wall / 最大 RSS | 変更後 wall / 最大 RSS | 差 |
+| Data | Before wall / max RSS | After wall / max RSS | Diff |
 |---|---:|---:|---:|
-| 100,000 ファイル | 57.8 ms / 18.51 MiB | 57.5 ms / 18.43 MiB | -0.4% |
-| 1,000,000 ファイル | 305.9 ms / 162.88 MiB | 306.8 ms / 162.66 MiB | +0.3% |
+| 100,000 files | 57.8 ms / 18.51 MiB | 57.5 ms / 18.43 MiB | -0.4% |
+| 1,000,000 files | 305.9 ms / 162.88 MiB | 306.8 ms / 162.66 MiB | +0.3% |
 
-1,000,000 ファイルの変更後は 305.8〜363.6 ms とばらつきがあり、中央値を
-採用しています。追加の `statfs` はルートと新しい `st_dev` のときだけなので、
-通常のローカルツリーでは測定誤差の範囲です。
+The after result for 1,000,000 files varied between 305.8 and 363.6 ms; the
+median was used. The additional `statfs` happens only for the root and for new
+`st_dev` values, so it is within measurement noise on ordinary local trees.
 
-注意:
+Notes:
 
-- cold cache は root 権限が必要なため未実施です。`sudo env BENCH_DROP_CACHES=1 scripts/bench.sh` で実行できます。
-- ツールごとに既定のサイズ計測方式が異なります。dskr は allocated と logical の両方を持ち、du / gdu / dua / ncdu の既定は割当サイズです。dua は `-A`、ncdu は `--apparent-size` で見かけのサイズになります。
-- ncdu はスキャンと export 生成、gdu / dua は一覧出力を含む時間です。dskr は JSON / CSV の出力を含みます。ツール間の優劣を断定せず、同一条件の参考値として扱ってください。
+- Cold cache requires root privileges and was not tested. Run
+  `sudo env BENCH_DROP_CACHES=1 scripts/bench.sh` to do it.
+- Each tool's default size metric differs. dskr has both allocated and logical;
+  du / gdu / dua / ncdu default to allocated size. dua uses `-A` and ncdu uses
+  `--apparent-size` for apparent size.
+- ncdu includes scan and export generation; gdu / dua include list output. dskr
+  includes JSON / CSV output. Do not declare a winner; use these as reference
+  values measured under the same conditions.
 
-ネイティブ SSD 環境では並列 `stat` によりさらに高速に動作します。ボトルネックはディスクのメタデータ I/O であり、CPU ではありません。
+On native SSD environments dskr is even faster thanks to parallel `stat`. The
+bottleneck is disk metadata I/O, not CPU.
 
-### ベンチマーク
+### Benchmarks
 
-再現可能なフィクスチャで wall time / 最大 RSS / CPU / I/O を測るスクリプトを同梱しています。
+A script for measuring wall time / max RSS / CPU / I/O with reproducible
+fixtures is included.
 
 ```sh
 cargo build --release
 scripts/bench.sh
 ```
 
-既定では 10,000 / 100,000 ファイルを生成し、各ケースを3回測ります。`du -s` も比較対象として実行します。
+By default it creates 10,000 / 100,000 files and measures each case 3 times.
+`du -s` is also run for comparison.
 
 ```sh
-# 大規模データを測る (ディスク容量に注意)
+# Measure large data (watch disk usage)
 BENCH_SIZES="1000000" BENCH_FILES_PER_DIR=1000 scripts/bench.sh
 
-# 100ms 後に SIGINT を送り、中止までの応答時間も測る
+# Send SIGINT after 100 ms and measure cancel response
 BENCH_SIZES="1000000" BENCH_CANCEL_AFTER_MS=100 scripts/bench.sh
 
-# gdu / dua / ncdu も比較する (事前に各自インストールしたものだけを使う)
+# Compare gdu / dua / ncdu (only those installed)
 BENCH_TOOLS="gdu dua ncdu" scripts/bench.sh
 
-# フィクスチャを消す / コールドキャッシュで測る
+# Remove fixtures / measure with cold cache
 BENCH_KEEP=0 scripts/bench.sh
 sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 ```
 
-主な環境変数:
+Main environment variables:
 
-| 変数 | 既定値 | 意味 |
+| Variable | Default | Meaning |
 |---|---|---|
-| `BENCH_SIZES` | `10000 100000` | ファイル数の一覧 |
-| `BENCH_FILES_PER_DIR` | `100` | 1フォルダあたりのファイル数 |
-| `BENCH_FILE_SIZE` | `1024` | 各ファイルのサイズ (バイト) |
-| `BENCH_REPEATS` | `3` | 計測回数 |
-| `BENCH_WARMUP` | `1` | ウォームアップ回数 |
-| `BENCH_BASE` | `$TMPDIR/dskr-bench` | フィクスチャ置き場 |
-| `BENCH_KEEP` | `1` | フィクスチャを残す |
-| `BENCH_DROP_CACHES` | `0` | Linux でページキャッシュを落とす (root) |
-| `BENCH_DU` | `1` | `du -s` も計測する |
-| `BENCH_CANCEL_AFTER_MS` | `0` | 指定ミリ秒後に SIGINT を送り、中止応答を測る |
-| `BENCH_TOOLS` | 空 | 比較する外部ツール (`gdu dua ncdu`) |
-| `BENCH_GDU_CMD` | `gdu -n` | gdu のコマンド |
-| `BENCH_DUA_CMD` | `dua aggregate` | dua のコマンド |
-| `BENCH_NCDU_CMD` | `ncdu -o` | ncdu の非対話コマンド |
+| `BENCH_SIZES` | `10000 100000` | List of file counts |
+| `BENCH_FILES_PER_DIR` | `100` | Files per folder |
+| `BENCH_FILE_SIZE` | `1024` | Size of each file (bytes) |
+| `BENCH_REPEATS` | `3` | Number of measurements |
+| `BENCH_WARMUP` | `1` | Warm-up runs |
+| `BENCH_BASE` | `$TMPDIR/dskr-bench` | Fixture location |
+| `BENCH_KEEP` | `1` | Keep fixtures |
+| `BENCH_DROP_CACHES` | `0` | Drop the Linux page cache (root) |
+| `BENCH_DU` | `1` | Also measure `du -s` |
+| `BENCH_CANCEL_AFTER_MS` | `0` | Send SIGINT after the given milliseconds and measure cancel response |
+| `BENCH_TOOLS` | empty | External tools to compare (`gdu dua ncdu`) |
+| `BENCH_GDU_CMD` | `gdu -n` | gdu command |
+| `BENCH_DUA_CMD` | `dua aggregate` | dua command |
+| `BENCH_NCDU_CMD` | `ncdu -o` | ncdu non-interactive command |
 
-出力は TSV です。先頭に `#` コメントで OS・CPU・スレッド数・メモリ・ストレージ・ファイルシステム・キャッシュ状態・フィクスチャの形 (深さ、空ファイル比率、ハードリンク有無)・dskr のバージョンとコミットを記録します。Linux では `/proc` から RSS と I/O を取得し、macOS では `ps` から RSS/CPU を取得します (I/O は未対応)。Windows は WSL など bash が動く環境で実行してください。`-cancel` 行の `wall_ms` は、SIGINT を送ってから終了するまでの時間です。
+Output is TSV. Leading `#` comments record OS, CPU, threads, memory, storage,
+filesystem, cache state, fixture shape (depth, empty-file ratio, hard links),
+and the dskr version and commit. On Linux, RSS and I/O are read from `/proc`;
+on macOS, RSS/CPU come from `ps` (I/O is not supported). On Windows, run it in
+an environment with bash such as WSL. The `wall_ms` of `-cancel` rows is the
+time from sending SIGINT to exit.
 
-gdu / dua / ncdu は同梱せず、自動インストールもしません。利用者が導入した実行ファイルだけを任意で呼び出し、未導入ならスキップします。結果は同一条件での参考値として扱い、ツール間の優劣を断定しないでください。
+gdu / dua / ncdu are not bundled and are never installed automatically. Only
+user-installed executables are called optionally; missing tools are skipped.
+Treat the results as reference values under the same conditions and do not
+declare a winner.
 
-結果は環境依存です。比較するときは、同じハードウェア・同じファイル構成・同じキャッシュ状態で測ってください。
+Results depend on the environment. When comparing, use the same hardware, the
+same file layout, and the same cache state.
 
-## 開発
+## Development
 
 ```sh
-cargo test            # 単体 + 統合テスト
+cargo test            # unit + integration tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
-cargo check --target x86_64-pc-windows-gnu   # Windows クロスコンパイル確認
-cargo check --target aarch64-apple-darwin    # macOS クロスコンパイル確認
+cargo check --target x86_64-pc-windows-gnu   # Windows cross-compile check
+cargo check --target aarch64-apple-darwin    # macOS cross-compile check
 ```
 
-通信コードが存在しないことは次のように検証できます。
+You can verify that no network code exists as follows:
 
 ```sh
-# ネットワーク関連システムコールの実測 (AF_INET の socket/connect が 0 件であること)
+# Measure network-related system calls (AF_INET socket/connect must be 0)
 strace -f -e trace=%network ./target/release/dskr /path --no-tui
-# 動的インポートシンボルに通信 API がないこと
-# (socketpair/sendmsg/recvmsg は crossterm の自己パイプ用)
+# Check dynamic import symbols for network APIs
+# (socketpair/sendmsg/recvmsg are internal pipes used by crossterm)
 objdump -T target/release/dskr | grep -E '(^|[[:space:]])(connect|getaddrinfo|sendto|bind|listen|accept|socket)$'
 ```
 
-CI (GitHub Actions) は Linux / macOS / Windows のマトリクスでテストし、MSRV 1.85 のジョブも実行します。Linux の tar.gz / .deb / .rpm、macOS の universal2、Windows の zip も CI で作成・検証します。Windows ランナーでは `\\localhost\C$` を使った UNC スモークテストを任意ジョブとして実行し、存在しない共有のエラーハンドリングは必須ジョブとして検証します。
+CI (GitHub Actions) tests on Linux / macOS / Windows and also runs an MSRV 1.85
+job. Linux tar.gz / .deb / .rpm, macOS universal2, and Windows zip are built and
+verified in CI. On the Windows runner, an optional job runs a UNC smoke test
+using `\\localhost\C$`, and a required job verifies error handling for a
+nonexistent share.
 
-構成:
+Layout:
 
 ```
 src/
-├── main.rs          # エントリ、CLI と TUI/ヘッドレスの振り分け
-├── lib.rs           # 統合テスト用の公開モジュール
-├── cli.rs           # clap による引数定義
-├── delete.rs        # 削除前の ID 検証 (Windows 11 は通常ファイル/リンクを同一ハンドルで検証)
-├── path.rs          # パス種別判定 (UNC)、glob、表示短縮
-├── format.rs        # サイズ単位 (IEC/SI・自動/固定)・件数の表記
-├── sort.rs          # ソート種類/方向の共通ロジック
-├── timefmt.rs       # 更新日時のローカル時刻表示
+├── main.rs          # entry point, CLI and TUI/headless dispatch
+├── lib.rs           # public modules for integration tests
+├── cli.rs           # clap argument definitions
+├── delete.rs        # pre-deletion identity verification (Windows 11 verifies regular files/links on the same handle)
+├── path.rs          # path-kind detection (UNC), glob, display shortening
+├── format.rs        # size units (IEC/SI, auto/fixed) and count formatting
+├── sort.rs          # shared sort field/direction logic
+├── timefmt.rs       # local-time display of mtime
 ├── scan/
-│   ├── engine.rs    # 並列走査、負荷制御 (一時停止/レート制限/優先度)
-│   ├── node.rs      # アリーナ型ツリーと集計
-│   └── platform.rs  # 割当サイズ、ハードリンク判定、優先度適用 (OS別)
-├── app.rs           # TUI 状態
-├── ui.rs            # TUI 描画(列ヘッダー/フッター/ヘルプ)
+│   ├── engine.rs    # parallel scan, load control (pause/rate limit/priority)
+│   ├── node.rs      # arena tree and aggregation
+│   └── platform.rs  # allocated size, hard-link detection, priority (per OS)
+├── app.rs           # TUI state
+├── ui.rs            # TUI rendering (column headers/footer/help)
 ├── output/          # report / tree / flat / Markdown / HTML
-└── report.rs        # JSON/CSV エクスポート
+└── report.rs        # JSON/CSV export
 ```
 
 ## Author
 
 QQK (<https://github.com/QuunQuickKick>)
 
-## ライセンス
+## License
 
-MIT License. 詳細は [LICENSE](LICENSE) を参照してください。
+MIT License. See [LICENSE](LICENSE).
 
 Copyright (c) 2026 QQK

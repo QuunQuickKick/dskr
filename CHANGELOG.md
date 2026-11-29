@@ -6,6 +6,41 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [v0.5.3](https://github.com/QuunQuickKick/dskr/releases/tag/v0.5.3) (2026-11-29)
+
+### 改善
+
+- 表示言語を英語 / 日本語に対応しました。`--lang en|ja` で指定でき、
+  TUI・ヘルプ・人間向けレポート・エラー・警告が選択した言語で表示されます。
+- 既定の表示言語を英語に変更しました。`--lang` と環境変数で決まらない場合は
+  英語になります。日本語は `--lang ja` または `DSKR_LANG=ja` で選択できます。
+- 環境変数で決まらない場合、macOS は `defaults read -g AppleLocale`、
+  Windows はユーザーの既定ロケール (`GetUserDefaultLocaleName`) を参照します。
+- 英語版の README / USAGE / ACCURACY を追加し、配布パッケージには英語版と
+  日本語版の両方を同梱するようにしました。
+- リリースノートは日本語本文＋英語サマリの方針にしました。
+
+### 互換性
+
+- JSON / CSV の契約は変わりません (`schema_version` 2、`errors[]` は
+  `path` + `code`)。
+- CLI オプションの意味と既定値は変わりません。
+- 既定の help / メッセージ言語が日本語から英語に変わります。
+- 0.6.0 は通常ディレクトリの再帰削除用に予約したままとし、本リリースでは
+  使用しません。
+
+### 安全性・対応範囲
+
+- 削除の安全性条件、空ディレクトリのみの削除、リンク非追跡、
+  UNC / ネットワーク / Unknown の拒否は変更しません。
+
+### 検証
+
+- ローカルで `cargo fmt` / `cargo clippy` / `cargo test` / MSRV 1.85 /
+  4 ターゲットのクロス check を確認。
+- macOS / Windows の OS Locale 取得は CI で確認します。実機検証は別途記録し、
+  CI 検証と区別します。
+
 ## [v0.5.2](https://github.com/QuunQuickKick/dskr/releases/tag/v0.5.2) (2026-11-28)
 
 ### 改善

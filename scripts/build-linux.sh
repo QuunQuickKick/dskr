@@ -130,8 +130,11 @@ RPM_TOP="$OUT_DIR/.rpmbuild-$PKG_NAME"
 
 DOCS=(
     README.md
+    README.ja.md
     USAGE.md
+    USAGE.ja.md
     ACCURACY.md
+    ACCURACY.ja.md
     LICENSE
     LICENSE-MUSL
     LICENSE-RUST-MIT
@@ -291,8 +294,11 @@ It provides a terminal UI and headless report/tree/flat/JSON/CSV output.
 rm -rf %{buildroot}
 install -Dm755 %{_sourcedir}/dskr %{buildroot}/usr/bin/dskr
 install -Dm644 %{_sourcedir}/README.md %{buildroot}/usr/share/doc/dskr/README.md
+install -Dm644 %{_sourcedir}/README.ja.md %{buildroot}/usr/share/doc/dskr/README.ja.md
 install -Dm644 %{_sourcedir}/USAGE.md %{buildroot}/usr/share/doc/dskr/USAGE.md
+install -Dm644 %{_sourcedir}/USAGE.ja.md %{buildroot}/usr/share/doc/dskr/USAGE.ja.md
 install -Dm644 %{_sourcedir}/ACCURACY.md %{buildroot}/usr/share/doc/dskr/ACCURACY.md
+install -Dm644 %{_sourcedir}/ACCURACY.ja.md %{buildroot}/usr/share/doc/dskr/ACCURACY.ja.md
 install -Dm644 %{_sourcedir}/LICENSE %{buildroot}/usr/share/licenses/dskr/LICENSE
 install -Dm644 %{_sourcedir}/LICENSE-MUSL %{buildroot}/usr/share/licenses/dskr/LICENSE-MUSL
 install -Dm644 %{_sourcedir}/LICENSE-RUST-MIT %{buildroot}/usr/share/licenses/dskr/LICENSE-RUST-MIT
@@ -303,8 +309,11 @@ install -Dm644 %{_sourcedir}/THIRD-PARTY-LICENSES.md %{buildroot}/usr/share/lice
 %attr(0755,root,root) /usr/bin/dskr
 %dir /usr/share/doc/dskr
 /usr/share/doc/dskr/README.md
+/usr/share/doc/dskr/README.ja.md
 /usr/share/doc/dskr/USAGE.md
+/usr/share/doc/dskr/USAGE.ja.md
 /usr/share/doc/dskr/ACCURACY.md
+/usr/share/doc/dskr/ACCURACY.ja.md
 %dir /usr/share/licenses/dskr
 /usr/share/licenses/dskr/LICENSE
 /usr/share/licenses/dskr/LICENSE-MUSL
