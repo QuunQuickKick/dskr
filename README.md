@@ -130,6 +130,15 @@ executable inside is named `dskr-debug.exe`.
 > `USAGE.md`, `ACCURACY.md`) and the Japanese documents (`README.ja.md`,
 > `USAGE.ja.md`, `ACCURACY.ja.md`).
 
+#### Real-machine verification
+
+Run `scripts\test-windows.ps1` on Windows 11 / local NTFS. It runs the release
+tests, builds the zip, verifies the package contents (both languages) and
+hashes, checks the Windows OS locale (default English / `--lang ja`), JSON/CSV,
+long paths, junctions, and UNC paths, and reports PASS / FAIL / SKIP. Add
+`-Manual` to include the interactive TUI deletion checks (file, empty folder,
+non-empty folder, junction, and link-target preservation).
+
 ### Building Linux packages
 
 For Linux, a static musl binary is built once and packaged as tar.gz / .deb /

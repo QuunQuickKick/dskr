@@ -113,6 +113,15 @@ macOS と Windows のパッケージには Rust 標準ライブラリのライ�
 `SHA256SUMS.txt` は `dskr.exe` のハッシュを `sha256sum` 互換の形式で記録します。
 `-Configuration Debug` では zip 名に `-debug` が付き、中の実行ファイルは `dskr-debug.exe` になります。
 
+#### Windows 実機での検証
+
+Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行してください。
+リリーステスト、zip の作成、同梱物（日英両方）とハッシュ、Windows の OS Locale
+（既定英語 / `--lang ja`）、JSON / CSV、長いパス、ジャンクション、UNC パスを
+検証し、PASS / FAIL / SKIP を集計します。`-Manual` を付けると、TUI の削除
+（ファイル、空フォルダ、非空フォルダ、ジャンクション、リンク先の保持）も
+手動で確認できます。
+
 ### Linux でのパッケージビルド
 
 Linux 向けは静的 musl バイナリを 1 回ビルドし、tar.gz / .deb / .rpm を作成します。

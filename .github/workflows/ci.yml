@@ -155,6 +155,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - name: Parse Windows test harness
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD 'scripts/test-windows.ps1'),
+              [ref]$tokens,
+              [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              exit 1
+          }
       - name: Build with build-windows.ps1 (Windows PowerShell 5.1)
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Zip

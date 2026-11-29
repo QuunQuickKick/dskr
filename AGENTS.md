@@ -24,7 +24,8 @@ CI で実行する。README にある `cargo check --target ...` は CI では
 Windows 向けパッケージング: `scripts/build-windows.ps1` (`build-windows.cmd`
 はラッパー)。`cargo build --locked` を使うため、`Cargo.lock` は最新の状態で
 コミットされている必要がある。出力先 `dist/` は `target/` と同様に gitignore
-対象。
+対象。Windows 実機の検証は `scripts/test-windows.ps1` を使う。`-Manual` を
+付けると TUI 削除の手動確認（空フォルダのみ、リンク先の保持を含む）も行う。
 
 Linux 向けパッケージング: `scripts/build-linux.sh --all` で静的 musl の
 tar.gz / .deb / .rpm を作る。`rustup target add x86_64-unknown-linux-musl` と
