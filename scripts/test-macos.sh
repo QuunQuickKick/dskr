@@ -382,7 +382,7 @@ test_manual_deletion() {
     echo "  2. empty-dir を選び、d -> yes と入力 -> Enter"
     echo "  3. nonempty-dir を選び、d -> 削除されないことを確認 -> Esc"
     if [ "$hidden_ok" -eq 1 ]; then
-        echo "  4. .hidden-file.txt を選び、d -> 「隠しファイル / フォルダまたはシステムファイルです」を確認 -> y"
+        echo "  4. .hidden-file.txt を選び、d -> 「隠しファイル、隠しフォルダ、またはシステムファイルです」を確認 -> y"
     else
         echo "  4. .hidden-file.txt を選び、d -> y"
     fi

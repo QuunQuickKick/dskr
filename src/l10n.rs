@@ -1018,7 +1018,7 @@ pub mod tui {
                 link_target_kept: " リンク先は削除せず、リンク自体だけを削除します。",
                 blocked_delete_note: " 走査していない項目です。空のフォルダしか削除できません。",
                 network_item: " ネットワーク上の項目です。",
-                hidden_target_note: " 隠しファイル / フォルダまたはシステムファイルです。",
+                hidden_target_note: " 隠しファイル、隠しフォルダ、またはシステムファイルです。",
                 confirm_yes: " 確認のため yes と入力: ",
                 enter_delete_esc_cancel: " [Enter] 削除   [Esc] キャンセル",
                 y_delete_esc_cancel: " [y] 削除   [Esc] キャンセル",
