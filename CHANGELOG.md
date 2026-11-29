@@ -21,7 +21,11 @@
   `scripts\test-windows.ps1 -SkipBuild -SkipTests -SkipUnc` を実行するように
   しました。
 - CI run `46253476588` で macOS ハーネスと Windows 機能ハーネスが成功しました。
-- macOS / Windows の実機での手動削除テストは未実施です。
+- Windows 11 Home (build 26200) / ローカル NTFS で
+  `scripts\test-windows.ps1 -SkipTests -Manual` を実行し、
+  43 PASS / 0 FAIL / 1 SKIP を確認しました。隠しファイル、隠しフォルダ、
+  SYSTEM 属性ファイルの削除も成功しています。
+- macOS の実機での手動削除テストは未実施です。
 
 ## [v0.6.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.6.0) (2026-11-29)
 
