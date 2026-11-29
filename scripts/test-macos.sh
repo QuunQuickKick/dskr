@@ -58,11 +58,17 @@ need_cmd() {
 
 protect() {
     local value=$1
-    value=${value//"$ROOT_DIR"/<repo>}
-    value=${value//"${HOME:-}"/<home>}
-    value=${value//"${TMPDIR:-/tmp}"/<temp>}
-    value=${value//"${HOST_NAME:-}"/<host>}
-    value=${value//"${USER_NAME:-}"/<user>}
+    local home_dir=${HOME:-}
+    local temp_dir=${TMPDIR:-/tmp}
+    local host_name=${HOST_NAME:-}
+    local user_name=${USER_NAME:-}
+    # bash 3.2 (macOS /bin/bash) はパターン内のネストした展開を扱えないため、
+    # 置換対象を先に変数へ入れる。空文字は全置換になるので除外する。
+    if [ -n "$ROOT_DIR" ]; then value=${value//"$ROOT_DIR"/<repo>}; fi
+    if [ -n "$home_dir" ]; then value=${value//"$home_dir"/<home>}; fi
+    if [ -n "$temp_dir" ]; then value=${value//"$temp_dir"/<temp>}; fi
+    if [ -n "$host_name" ]; then value=${value//"$host_name"/<host>}; fi
+    if [ -n "$user_name" ]; then value=${value//"$user_name"/<user>}; fi
     printf '%s' "$value"
 }
 
@@ -230,7 +236,9 @@ fi
 shopt -s nullglob
 TARBALLS=("$OUT_DIR"/dskr-*-macos-*.tar.gz)
 shopt -u nullglob
-[ "${#TARBALLS[@]}" -eq 1 ] || fail_fatal "tar.gz は 1 個である必要があります: ${TARBALLS[*]:-なし}"
+if [ "${#TARBALLS[@]}" -ne 1 ]; then
+    fail_fatal "tar.gz は 1 個である必要があります: ${#TARBALLS[@]} 個"
+fi
 TARBALL=${TARBALLS[0]}
 [ -f "$TARBALL.sha256" ] || fail_fatal "sha256 ファイルがありません: $TARBALL.sha256"
 
