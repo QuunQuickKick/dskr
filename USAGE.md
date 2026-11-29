@@ -627,10 +627,16 @@ dskr /data --allow-delete
 
 ## 10. Security and privacy
 
-- dskr does not communicate with the Internet. There is no external
-  transmission and no telemetry.
-- External communication can occur only through OS-level SMB access when a UNC
-  path / network drive is specified.
+- dskr itself has no network client code and sends no telemetry. It accesses
+  only the paths you give it.
+- If a path is on an OS-mounted network filesystem (UNC path / network drive,
+  NFS, SMB/CIFS, WebDAV, AFP, FTP, FUSE, 9p, etc.), the OS performs the network
+  I/O. `--local-only` avoids network filesystems that dskr can detect;
+  detection is OS-dependent and not complete. On Unix, use `--profile network`
+  for NFS / SMB and similar mounts when automatic detection is not available.
+- Network-backed block devices such as iSCSI, NBD, and Ceph RBD appear as local
+  filesystems. dskr cannot distinguish them, so scanning and deletion may treat
+  them as local.
 - Read-only by default. Unless `--allow-delete` is specified, dskr does not
   delete, move, or change attributes, and does not open file contents.
 - Hidden files (`.ssh`, `.env`, etc.) and Windows system files are included in

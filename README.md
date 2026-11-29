@@ -32,8 +32,11 @@ Largest    : 6.8 GiB /usr/lib (93.6%), 230.2 MiB /usr/share (3.1%)
 - **Safe by default**: read-only unless `--allow-delete` is specified.
   Deletion is fail-closed: only empty directories can be deleted, and deletion
   never follows links.
-- **Scriptable and self-contained**: TUI, JSON / CSV / Markdown / HTML, a
-  single binary, and no network code or telemetry.
+- **No external communication**: dskr has no network client code and sends no
+  telemetry. File access to an OS-mounted network filesystem is performed by
+  the OS. See Privacy for NFS / SMB / iSCSI notes.
+- **Scriptable and self-contained**: TUI, JSON / CSV / Markdown / HTML, and a
+  single binary.
 - **Adjustable load**: threads, nice value, I/O priority, and entries per
   second.
 
@@ -42,7 +45,8 @@ Largest    : 6.8 GiB /usr/lib (93.6%), 230.2 MiB /usr/share (3.1%)
 | Size models | disk usage + apparent size |
 | Deletion | empty directories only, fail-closed |
 | Output | TUI, JSON, CSV, Markdown, HTML |
-| Runtime | single binary, no network code |
+| Runtime | single binary |
+| Network | no network client code |
 
 The table describes dskr's own capabilities. ncdu / gdu / dua are interactive
 analyzers. dskr focuses on keeping the measured numbers, a conservative
@@ -147,9 +151,13 @@ See [USAGE.md](USAGE.md) §2 for the full option matrix and per-OS support.
 
 ## Privacy and security
 
-- dskr does not communicate with the Internet. There is no external
-  transmission and no telemetry. External communication can occur only through
-  OS-level SMB access when a UNC path / network drive is specified.
+- dskr itself has no network client code and sends no telemetry. It accesses
+  only the paths you give it. If a path is on an OS-mounted network filesystem
+  (UNC path / network drive, NFS, SMB/CIFS, WebDAV, AFP, FTP, FUSE, 9p, etc.),
+  the OS performs the network I/O; `--local-only` avoids network filesystems
+  that dskr can detect. iSCSI / NBD / Ceph RBD and similar block-backed storage
+  appear as local filesystems; dskr cannot distinguish them, so scanning and
+  deletion may treat them as local.
 - Read-only by default. Without `--allow-delete`, dskr does not delete, move,
   or change attributes, and does not open file contents.
 - Hidden files and folders, and Windows / macOS system files, are included in

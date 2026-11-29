@@ -105,7 +105,8 @@ allocated total may be larger than the actual physical usage.
 ## 6. Filesystem boundaries
 
 - `-x` / `--one-file-system` scans only volumes with the same root.
-- `--local-only` does not scan network filesystems.
+- `--local-only` does not scan network filesystems that dskr can detect.
+  Detection is OS-dependent and not complete.
 - Directories that are not scanned are shown as `blocked` and have size 0.
 - If the root volume ID cannot be obtained, boundary checks are conservatively
   restricted and recorded in the error list.
@@ -325,6 +326,9 @@ comparison.
 - `--local-only` keeps its existing network detection separately. FUSE / 9p /
   autofs are still excluded by `--local-only` as before, and are treated as
   `Unknown` for identity collection.
+- Network-backed block devices (iSCSI, NBD, Ceph RBD, etc.) are presented as
+  local filesystems. This classification cannot detect them, so scanning and
+  deletion may treat them as local.
 - Special filesystems that do not return identities are also treated as
   `UNKNOWN` and deletion is refused.
 

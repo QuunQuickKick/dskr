@@ -117,6 +117,8 @@ aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
   Exact / Subtree で判定し、削除しない。
   ネットワークプロファイル、Windows のネットワークパス、Unix/macOS の
   ネットワークマウントと Unknown のファイルシステムでは収集しない。
+  iSCSI / NBD などのネットワーク経由のブロックデバイスは OS からローカルFSに
+  見えるため判別できず、削除対象として扱われ得る。
   Windows 11 ローカル NTFS の通常ファイルは同一ハンドルで ID・属性・
   ハードリンク数・ファイルシステムを再検証してから disposition を設定する。
   ファイルシンボリックリンク / ディレクトリシンボリックリンク / ジャンクションも、
