@@ -306,7 +306,7 @@ pub struct Cli {
     #[arg(short = 'e', long)]
     pub exclude: Vec<String>,
 
-    /// 隠しファイル・システムファイルを集計から除外する (既定: 含める)
+    /// 隠しファイル・システムファイルを走査・集計から除外する (既定: 含める)
     #[arg(long)]
     pub exclude_hidden: bool,
 

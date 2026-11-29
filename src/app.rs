@@ -1350,6 +1350,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn delete_target_marks_hidden_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".hidden"), b"x").unwrap();
+        std::fs::write(dir.path().join("visible"), b"x").unwrap();
+        let mut app = test_app_at(dir.path(), true);
+        finish_real_scan(&mut app, dir.path());
+
+        select_name(&mut app, ".hidden");
+        app.begin_delete();
+        assert!(matches!(app.mode, Mode::ConfirmDelete));
+        assert!(app.delete_target.as_ref().unwrap().hidden);
+
+        app.mode = Mode::Normal;
+        app.delete_target = None;
+        select_name(&mut app, "visible");
+        app.begin_delete();
+        assert!(!app.delete_target.as_ref().unwrap().hidden);
+    }
+
     #[cfg(windows)]
     #[test]
     fn deleting_followed_windows_symlink_removes_link_only() {

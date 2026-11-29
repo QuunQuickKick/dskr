@@ -1237,6 +1237,43 @@ mod tests {
         assert!(is_hidden_target(&hidden));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn detects_hidden_target_by_windows_attribute() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        for (name, attr) in [
+            ("hidden.bin", FILE_ATTRIBUTE_HIDDEN),
+            ("system.bin", FILE_ATTRIBUTE_SYSTEM),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"x").unwrap();
+            let mut wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            let ok = unsafe { SetFileAttributesW(wide.as_mut_ptr(), attr) };
+            assert_ne!(ok, 0, "SetFileAttributesW failed for {name}");
+            assert!(is_hidden_target(&path), "{name}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn detects_hidden_target_by_macos_flag() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flagged.bin");
+        fs::write(&path, b"x").unwrap();
+        let c_path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        let rc = unsafe { libc::chflags(c_path.as_ptr(), 0x8000) }; // UF_HIDDEN
+        assert_eq!(rc, 0, "chflags(UF_HIDDEN) failed");
+        assert!(is_hidden_target(&path));
+    }
+
     #[test]
     fn removes_file() {
         let dir = tempfile::tempdir().unwrap();
