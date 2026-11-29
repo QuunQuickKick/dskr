@@ -664,7 +664,7 @@ pub fn mtime_secs(md: &Metadata) -> i64 {
 /// 優先度適用のユーザー向け警告。
 ///
 /// reason code とパラメータだけを持ち、正本 (日本語) の文言は `message()` が
-/// 生成する。Locale 別の表示は L1.5-D / L2-A で l10n に置き換える。
+/// 生成する。Locale 別の表示は l10n (`crate::l10n`) が担当する。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PriorityWarning {
     /// nice 値を適用できなかった (権限不足)。

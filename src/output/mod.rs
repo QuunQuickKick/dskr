@@ -507,8 +507,9 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    /// 指定した文言を持つ走査エラー。JSON (schema 1) は `message()` の内容を
-    /// そのまま出力するため、エスケープ等の検証に使う。
+    /// 指定した生メッセージを持つ走査エラー。JSON (schema 2) は `code` のみを
+    /// 出力するため、`message` は人間向け出力 (text 等) とエスケープ等の
+    /// 検証に使う。
     fn scan_error(path: &str, message: &str) -> ScanError {
         ScanError {
             path: path.into(),

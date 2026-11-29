@@ -10,7 +10,7 @@
 //! - OS の生メッセージ (`OsError::message()`) は OS の言語に依存するため、
 //!   翻訳単位として扱わず、どの Locale でも補足情報としてそのまま添える。
 //! - まだ型付きになっていない実行時エラー (`StartupError::Runtime`) の
-//!   detail は正本 (日本語) のまま表示する。L2-A / L3-B で型付けを検討する。
+//!   detail は OS 由来の文字列であり、Locale に依存しない。
 //!   ただし出力 (ファイル書き出し) のエラーは `StartupError::Output` として
 //!   型付き化済み。
 
@@ -33,7 +33,7 @@ pub fn delete_reason_message(locale: Locale, reason: &DeleteReason) -> String {
 
 /// 削除結果のメッセージ (状態の接頭辞 + 対象パス + 理由)。
 ///
-/// TUI の削除結果表示 (L3-B) で使う形式。`app.rs` の表示と同じ構成で、
+/// TUI の削除結果表示で使う形式。`app.rs` の表示と同じ構成で、
 /// Locale に応じた接頭辞と理由を生成する。
 pub fn delete_error_message(locale: Locale, path: &Path, error: &DeleteError) -> String {
     let reason = delete_reason_message(locale, error.reason());
@@ -385,7 +385,7 @@ fn en_startup_error(error: &StartupError) -> String {
             format!("Invalid --min-size format: {input}")
         }
         StartupError::Output(error) => en_output_error(error),
-        // 起動後の実行時エラーはまだ文言のまま。L2-A で型付けを検討する。
+        // 起動後の実行時エラーは detail (OS 由来の文字列) をそのまま表示する。
         StartupError::Runtime { detail } => detail.clone(),
     }
 }
@@ -411,14 +411,6 @@ pub fn output_written(locale: Locale, path: &Path) -> String {
     match locale {
         Locale::Ja => format!("出力: {}", path.display()),
         Locale::En => format!("Wrote: {}", path.display()),
-    }
-}
-
-/// 出力 (ファイル書き出し) のエラー。
-pub fn output_error_message(locale: Locale, error: &crate::startup::OutputError) -> String {
-    match locale {
-        Locale::Ja => error.message(),
-        Locale::En => en_output_error(error),
     }
 }
 
@@ -851,7 +843,7 @@ pub fn delete_block_reason_message(
     }
 }
 
-/// TUI (ui.rs / app.rs) の文言。L3-A / L3-B で使用する。
+/// TUI (ui.rs / app.rs) の文言。
 pub mod tui {
     use crate::locale::Locale;
     use crate::sort::SortField;
@@ -893,7 +885,6 @@ pub mod tui {
         pub no_children: &'static str,
         // 行
         pub skipped_mark: &'static str,
-        pub files_suffix: &'static str,
         // フッタ
         pub footer_scanning_paused: &'static str,
         pub footer_scanning: &'static str,
@@ -951,6 +942,8 @@ pub mod tui {
         pub save_dest: &'static str,
         pub export_keys_1: &'static str,
         pub export_keys_2: &'static str,
+        /// ヘルプ画面のタイトル。
+        pub help_title: &'static str,
     }
 
     /// Locale に応じた TUI ラベルを返す。
@@ -981,7 +974,6 @@ pub mod tui {
                 file_count: "ファイル数",
                 modified: "更新日時",
                 skipped_mark: "(対象外)",
-                files_suffix: "ファイル",
                 body_scanning: "走査中… (進み具合は上部を参照)  Space: 一時停止  Esc: 中止  q: 終了",
                 body_no_results: "走査結果がありません (走査に失敗しました)",
                 truncated_children: "(子要素は上限により省略されています)",
@@ -1005,6 +997,7 @@ pub mod tui {
                 shown_brief: "件を表示",
                 close_hint_short: "閉じる",
                 confirm_title: " 確認 ",
+                help_title: " ヘルプ (?/Esc/q で閉じる) ",
                 confirm_quit_body: " 走査を中止して終了しますか?",
                 confirm_quit_keys: " [y] 終了   [n/Esc] キャンセル",
                 delete_title: " 削除の確認 ",
@@ -1064,7 +1057,6 @@ pub mod tui {
                 file_count: "Files",
                 modified: "Modified",
                 skipped_mark: "(skipped)",
-                files_suffix: "files",
                 body_scanning: "Scanning… (see the header for progress)  Space: pause  Esc: cancel  q: quit",
                 body_no_results: "No scan results (the scan failed)",
                 truncated_children: "(children are omitted due to the node limit)",
@@ -1088,6 +1080,7 @@ pub mod tui {
                 shown_brief: "shown",
                 close_hint_short: "Close",
                 confirm_title: " Confirm ",
+                help_title: " Help (close with ?/Esc/q) ",
                 confirm_quit_body: " Cancel the scan and quit?",
                 confirm_quit_keys: " [y] Quit   [n/Esc] Cancel",
                 delete_title: " Delete Confirmation ",
@@ -1145,16 +1138,9 @@ pub mod tui {
         }
     }
 
-    /// ルート種別の表示名。
+    /// ルート種別の表示名。`root_kind_display` への委譲で対応表を一本化する。
     pub fn root_kind_label(locale: Locale, kind: crate::path::RootKind) -> &'static str {
-        match locale {
-            Locale::Ja => kind.display_label(),
-            Locale::En => match kind {
-                crate::path::RootKind::Local => "Local",
-                crate::path::RootKind::Unc => "Network (UNC)",
-                crate::path::RootKind::MappedNetwork => "Network drive",
-            },
-        }
+        super::root_kind_display(locale, kind.label())
     }
 
     /// ソートキーの表示名。一覧ヘッダとフッタ、app メッセージで使用する。
@@ -1382,8 +1368,6 @@ pub enum AppMsg {
     NetworkMetricNote,
     /// 合計の種類を変更した。
     MetricChanged { label: String },
-    /// 保存入力のエラー。
-    ExportInputError { message: String },
     /// 走査スレッドの異常終了。
     ScanWorkerPanicked,
 }
@@ -1452,7 +1436,6 @@ fn ja_app_message(msg: &AppMsg) -> String {
             "このプロファイルではディスク使用量を取得していません (見かけのサイズのみ)".into()
         }
         AppMsg::MetricChanged { label } => format!("合計: {label}"),
-        AppMsg::ExportInputError { message } => message.clone(),
         AppMsg::ScanWorkerPanicked => "内部エラー: 走査スレッドが異常終了しました".into(),
     }
 }
@@ -1516,7 +1499,6 @@ fn en_app_message(msg: &AppMsg) -> String {
             "Disk usage is not collected for this profile (apparent size only)".into()
         }
         AppMsg::MetricChanged { label } => format!("Total: {label}"),
-        AppMsg::ExportInputError { message } => message.clone(),
         AppMsg::ScanWorkerPanicked => "Internal error: the scan worker thread panicked".into(),
     }
 }

@@ -629,10 +629,7 @@ fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
     let scroll = (app.help_scroll as usize).min(max_scroll);
     app.help_scroll = scroll as u16;
 
-    let title = match app.locale {
-        crate::locale::Locale::Ja => " ヘルプ (?/Esc/q で閉じる) ",
-        crate::locale::Locale::En => " Help (close with ?/Esc/q) ",
-    };
+    let title = crate::l10n::tui::labels(app.locale).help_title;
     f.render_widget(
         Paragraph::new(lines)
             .block(Block::new().borders(Borders::ALL).title(title))

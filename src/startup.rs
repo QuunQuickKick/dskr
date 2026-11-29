@@ -1,10 +1,11 @@
 //! 起動時の警告・エラーの型と reason code (L1.5-C)。
 //!
 //! - reason code とパラメータだけを持ち、自然言語の文言は持たない。
-//!   ただし、起動後の実行時エラー (出力失敗など) はまだ文言として保持する
-//!   (`StartupError::Runtime`)。L2-A で表示変換を行う際に型付けを検討する。
-//! - 正本 (日本語) の文言は `message()` が生成する。Locale 別の表示は L1.5-D /
-//!   L2-A で l10n に置き換える。
+//!   ただし、起動後の実行時エラー (TUI の端末操作など) はまだ文言として保持
+//!   する (`StartupError::Runtime`)。detail は OS 由来の文字列であり、
+//!   Locale に依存しない。
+//! - 正本 (日本語) の文言は `message()` が生成する。Locale 別の表示は
+//!   l10n (`crate::l10n`) が担当する。
 //! - 終了コードと意味は変更しない (起動時エラーは exit 1、警告は stderr)。
 
 use std::fmt;
@@ -62,7 +63,7 @@ pub enum StartupError {
     MinSizeInvalid { input: String },
     /// 出力 (ファイル書き出し / stdout) のエラー。
     Output(OutputError),
-    /// 起動後の実行時エラー (TUI の端末操作など)。L2-A で型付けを検討する。
+    /// 起動後の実行時エラー (TUI の端末操作など)。detail は OS 由来の文字列。
     Runtime { detail: String },
 }
 

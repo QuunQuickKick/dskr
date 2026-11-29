@@ -7,7 +7,7 @@ use crate::scan::node::Tree;
 /// ソート指定のエラー。
 ///
 /// reason code とパラメータだけを持ち、正本 (日本語) の文言は `message()` が
-/// 生成する。Locale 別の表示は L1.5-D / L2-A で l10n に置き換える。
+/// 生成する。Locale 別の表示は l10n (`crate::l10n`) が担当する。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SortError {
     /// 未知のソートキー。

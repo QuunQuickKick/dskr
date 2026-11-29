@@ -56,7 +56,7 @@ pub struct DeleteTarget {
     pub files: u64,
     pub dirs: u64,
     pub truncated: bool,
-    /// ネットワーク等の理由で削除できない場合の説明。
+    /// ネットワーク等の理由で該当項目を削除できない (`DeleteBlockReason`)。
     pub blocked_reason: Option<crate::delete::DeleteBlockReason>,
     /// フォルダ削除時に「yes」と入力させるためのバッファ。
     pub input: String,
@@ -86,7 +86,7 @@ pub struct App {
     pub allow_delete: bool,
     /// 人間向け表示 (エラーメッセージ、export) の言語。判定ロジックには使わない。
     pub locale: Locale,
-    /// ネットワーク等の理由で削除処理全体を使用できない場合の説明。
+    /// ネットワーク等の理由で削除処理全体を使用できない (`DeleteBlockReason`)。
     pub delete_blocked_reason: Option<crate::delete::DeleteBlockReason>,
     pub delete_target: Option<DeleteTarget>,
     pub outcome: Option<ScanOutcome>,

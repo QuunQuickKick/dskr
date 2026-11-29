@@ -7,7 +7,7 @@ use crate::oserror::OsError;
 /// ルートパスの分類・検証で発生するエラー。
 ///
 /// reason code とパラメータだけを持ち、正本 (日本語) の文言は `message()` が
-/// 生成する。Locale 別の表示は L1.5-D / L2-A で l10n に置き換える。
+/// 生成する。Locale 別の表示は l10n (`crate::l10n`) が担当する。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathError {
     /// UNC パスに共有名がない。

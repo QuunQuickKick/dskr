@@ -59,7 +59,7 @@ pub enum DeleteState {
 /// 削除の状態ごとの詳細理由。
 ///
 /// reason code (`DeleteReason::code()`) とパラメータだけを持ち、自然言語の
-/// 文言は持たない。Locale 別の表示は L1.5-D の l10n が担当する。
+/// 文言は持たない。Locale 別の表示は l10n (`crate::l10n`) が担当する。
 /// reason code は dskr 独自の識別子であり、OS のエラーコード
 /// (`OsError::code()`) とは別物である。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -502,7 +502,7 @@ impl DeleteError {
 
     /// 正本 (日本語) の文言。
     ///
-    /// Locale に依存しない固定文言。Locale 別の表示は L1.5-D の l10n に置き換える。
+    /// Locale に依存しない固定文言。Locale 別の表示は l10n (`crate::l10n`) が担当する。
     /// JSON には出力しない。
     pub fn message(&self) -> String {
         match self {

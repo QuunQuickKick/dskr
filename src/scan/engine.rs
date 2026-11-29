@@ -221,7 +221,7 @@ impl EngineConfig {
 /// 走査エラーの種別。reason code とパラメータを持ち、自然言語の文言は持たない。
 ///
 /// 正本 (日本語) の文言は `ScanError::message()` が生成する。Locale 別の表示は
-/// L1.5-D / L2-A で l10n に置き換える。JSON は B-02 B案で `path` + `code` のみを
+/// l10n (`crate::l10n`) が担当する。JSON は B-02 B案で `path` + `code` のみを
 /// 出力し、OS の生文字列を含めない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScanErrorKind {
