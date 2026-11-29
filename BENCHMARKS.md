@@ -59,10 +59,10 @@ all files dot-prefixed / no hard links. dskr `0.6.0` (`9d806d6`).
 | Default (hidden entries included) | 95 | 20.7 | 0.30 |
 | `--exclude-hidden` | 70 | 4.0 | 0.17 |
 
-This is a worst-case tree where every file is hidden. Counting hidden entries
-costs about the same as counting visible entries; `--exclude-hidden` avoids
-scanning them entirely. Results depend on the environment; treat them as
-reference values.
+This is a worst-case tree where every file is hidden. The difference between the
+two rows is the cost of scanning hidden entries; `--exclude-hidden` avoids that
+work entirely. Results depend on the environment; treat them as reference
+values.
 
 ## CSV path-building change
 
