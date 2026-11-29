@@ -322,14 +322,28 @@ gh release edit vX.Y.Z \
 
 ## 7. Real-machine verification
 
+### Windows
+
 Run `scripts\test-windows.ps1` on Windows 11 / local NTFS. It runs the release
 tests, builds the zip, verifies the package contents (both languages) and
 hashes, checks the Windows OS locale (default English / `--lang ja`), JSON/CSV,
 long paths, junctions, and UNC paths, and reports PASS / FAIL / SKIP. Add
 `-Manual` to include the interactive TUI deletion checks (the harness launches
-dskr for you; file, empty folder, non-empty folder, junction, and link-target
-preservation). The harness writes its transcript under `%TEMP%\dskr-harness`
-(outside the repository).
+dskr for you; file, empty folder, non-empty folder, hidden file / folder,
+SYSTEM-attribute file, junction, and link-target preservation). The harness
+writes its transcript under `%TEMP%\dskr-harness` (outside the repository).
+
+### macOS
+
+Run `scripts/test-macos.sh` on macOS. It runs the release tests, builds the
+universal2 package, verifies the package contents and hashes, checks
+`--lang` / `DSKR_LANG` / `LC_ALL=C`, JSON / CSV, `UF_HIDDEN` default inclusion
+and `--exclude-hidden`, and symlink behavior, and reports PASS / FAIL / SKIP.
+Add `--manual` to include the interactive TUI deletion checks (file, empty
+folder, non-empty folder, hidden file / folder, symlink, and link-target
+preservation). The harness writes its transcript under `$TMPDIR/dskr-harness`
+(outside the repository). CI runs
+`scripts/test-macos.sh --skip-build --skip-tests` in the macOS package job.
 
 ## 8. Offline builds
 

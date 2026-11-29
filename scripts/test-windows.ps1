@@ -881,15 +881,35 @@ function Test-ManualDeletion {
     $emptyDir = Join-Path $manual 'empty-dir'
     $nonEmpty = Join-Path $manual 'nonempty-dir'
     $file = Join-Path $manual 'file.txt'
+    $hiddenFile = Join-Path $manual '.hidden-file.txt'
+    $hiddenDir = Join-Path $manual '.hidden-dir'
+    $systemFile = Join-Path $manual 'system-attr.txt'
     $target = Join-Path $manual 'target'
     $junction = Join-Path $manual 'junction'
     New-Item -ItemType Directory -Path $manual -Force | Out-Null
     New-Item -ItemType Directory -Path $emptyDir -Force | Out-Null
     New-Item -ItemType Directory -Path $nonEmpty -Force | Out-Null
+    New-Item -ItemType Directory -Path $hiddenDir -Force | Out-Null
     Set-Content -Path (Join-Path $nonEmpty 'child.txt') -Value 'x' -NoNewline
     Set-Content -Path $file -Value 'x' -NoNewline
+    Set-Content -Path $hiddenFile -Value 'x' -NoNewline
+    Set-Content -Path $systemFile -Value 'x' -NoNewline
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     Set-Content -Path (Join-Path $target 'data.txt') -Value 'x' -NoNewline
+    $hiddenSet = $false
+    $systemSet = $false
+    try {
+        [System.IO.File]::SetAttributes($hiddenFile, [System.IO.FileAttributes]::Hidden)
+        $hiddenSet = $true
+    } catch {
+        Write-Skip '手動テスト用の隠し属性を設定できませんでした'
+    }
+    try {
+        [System.IO.File]::SetAttributes($systemFile, [System.IO.FileAttributes]::System)
+        $systemSet = $true
+    } catch {
+        Write-Skip '手動テスト用のシステム属性を設定できませんでした'
+    }
     $linkResult = Invoke-Process -FilePath $env:ComSpec -Arguments @('/c', 'mklink', '/J', $junction, $target)
     $junctionCreated = ($linkResult.ExitCode -eq 0 -and (Test-Path $junction))
     if (-not $junctionCreated) {
@@ -898,15 +918,20 @@ function Test-ManualDeletion {
 
     Write-Host ''
     Write-Host '次の手順で TUI の削除を確認します。' -ForegroundColor Cyan
-    Write-Host '  1. file.txt を選び、d -> y'
-    Write-Host '  2. empty-dir を選び、d -> yes と入力 -> Enter'
-    Write-Host '  3. nonempty-dir を選び、d -> 削除されないことを確認 -> Esc'
-    if ($junctionCreated) {
-        Write-Host '  4. junction を選び、d -> y'
-        Write-Host '  5. q で終了'
-    } else {
-        Write-Host '  4. q で終了 (ジャンクションは作成できなかったため省略)'
+    Write-Host '  - file.txt: d -> y'
+    Write-Host '  - empty-dir: d -> yes と入力 -> Enter'
+    Write-Host '  - nonempty-dir: d -> 削除されないことを確認 -> Esc'
+    if ($hiddenSet) {
+        Write-Host '  - .hidden-file.txt: d -> 「Hidden or system item.」を確認 -> y'
+        Write-Host '  - .hidden-dir: d -> yes と入力 -> Enter'
     }
+    if ($systemSet) {
+        Write-Host '  - system-attr.txt: d -> 「Hidden or system item.」を確認 -> y'
+    }
+    if ($junctionCreated) {
+        Write-Host '  - junction: d -> y'
+    }
+    Write-Host '  - q で終了'
     Write-Host ''
     Write-Host '  参考 (別のシェルで実行する場合): & "<package>\dskr.exe" "<manual>" --allow-delete --lang en'
     Write-Host ''
@@ -931,6 +956,13 @@ function Test-ManualDeletion {
         Write-Pass 'TUI: 非空フォルダを拒否'
     } else {
         Write-Fail 'TUI: 非空フォルダが削除されました'
+    }
+    if ($hiddenSet) {
+        if (-not (Test-Path $hiddenFile)) { Write-Pass 'TUI: 隠しファイルを削除' } else { Write-Fail 'TUI: .hidden-file.txt が残っています' }
+        if (-not (Test-Path $hiddenDir)) { Write-Pass 'TUI: 隠しフォルダを削除' } else { Write-Fail 'TUI: .hidden-dir が残っています' }
+    }
+    if ($systemSet) {
+        if (-not (Test-Path $systemFile)) { Write-Pass 'TUI: システム属性ファイルを削除' } else { Write-Fail 'TUI: system-attr.txt が残っています' }
     }
     if ($junctionCreated) {
         if (-not (Test-Path $junction)) { Write-Pass 'TUI: ジャンクションを削除' } else { Write-Fail 'TUI: junction が残っています' }

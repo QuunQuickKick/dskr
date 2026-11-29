@@ -6,6 +6,21 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [未リリース]
+
+### 検証
+
+- macOS 実機テストハーネス `scripts/test-macos.sh` を追加しました。
+  universal2 パッケージ、ロケール、JSON / CSV、`UF_HIDDEN` の既定包含、
+  `--exclude-hidden`、シンボリックリンク、任意の TUI 削除確認を検証します。
+- CI の macOS パッケージジョブで
+  `scripts/test-macos.sh --skip-build --skip-tests` を実行するようにしました。
+- Windows ハーネスの手動削除に、隠しファイル / フォルダと SYSTEM 属性ファイルの
+  確認を追加しました。
+- CI の Windows ビルドジョブで
+  `scripts\test-windows.ps1 -SkipBuild -SkipTests -SkipUnc` を実行するように
+  しました。
+
 ## [v0.6.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.6.0) (2026-11-29)
 
 ### 破壊的変更

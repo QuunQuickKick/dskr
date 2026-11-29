@@ -67,7 +67,8 @@ aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
 - **実機ログと個人情報をコミットしない。** 実機テストのログ・トランスクリプトには
   ユーザー名・PC 名・絶対パスが含まれる。各 OS のローカルログとベンチマーク生出力は
   リポジトリ外 (`%TEMP%` / `$TMPDIR`) に置き、`*.log` / `*.tsv` は gitignore する。
-  Windows ハーネスの既定ログは `%TEMP%\dskr-harness`。パッケージスクリプトは
+  Windows ハーネスの既定ログは `%TEMP%\dskr-harness`、macOS ハーネスは
+  `$TMPDIR/dskr-harness`。パッケージスクリプトは
   RUSTFLAGS の実パスを表示せず、bench は base を `~` / `<custom>` に置換する。
   RPM の `Build Host` は `localhost` に固定し、パッケージメタデータに実機名を
   残さない。

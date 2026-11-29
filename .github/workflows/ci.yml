@@ -129,6 +129,8 @@ jobs:
         run: bash scripts/build-macos.sh --universal
       - name: macOS パッケージを検証
         run: bash scripts/verify-macos-packages.sh dist
+      - name: macOS 実機ハーネス (自動)
+        run: bash scripts/test-macos.sh --skip-build --skip-tests
       - uses: actions/upload-artifact@v7
         with:
           name: dskr-macos
@@ -215,6 +217,10 @@ jobs:
           $recorded = ((Get-Content $zipHashFile) -split '\s+')[0]
           $zipHash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($recorded -ne $zipHash) { throw 'zip の SHA-256 が一致しません' }
+      - name: Windows 機能ハーネス (CI)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows.ps1 -SkipBuild -SkipTests -SkipUnc
       - uses: actions/upload-artifact@v7
         with:
           name: dskr-windows

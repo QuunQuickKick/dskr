@@ -312,15 +312,28 @@ gh release edit vX.Y.Z \
   --notes-file release-notes.md
 ```
 
-## 7. Windows 実機での検証
+## 7. 実機での検証
+
+### Windows
 
 Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行してください。
 リリーステスト、zip の作成、同梱物（日英両方）とハッシュ、Windows の OS Locale
 （既定英語 / `--lang ja`）、JSON / CSV、長いパス、ジャンクション、UNC パスを
 検証し、PASS / FAIL / SKIP を集計します。`-Manual` を付けると、ハーネスが
-dskr の TUI を起動し、削除（ファイル、空フォルダ、非空フォルダ、ジャンクション、
-リンク先の保持）も手動で確認できます。ログは `%TEMP%\dskr-harness` に出力し、
-リポジトリ内には残しません。
+dskr の TUI を起動し、削除（ファイル、空フォルダ、非空フォルダ、隠しファイル /
+フォルダ、SYSTEM 属性ファイル、ジャンクション、リンク先の保持）も手動で確認
+できます。ログは `%TEMP%\dskr-harness` に出力し、リポジトリ内には残しません。
+
+### macOS
+
+macOS では `scripts/test-macos.sh` を実行してください。リリーステスト、
+universal2 パッケージの作成、同梱物とハッシュ、`--lang` / `DSKR_LANG` /
+`LC_ALL=C`、JSON / CSV、`UF_HIDDEN` の既定包含と `--exclude-hidden`、
+シンボリックリンクの扱いを検証し、PASS / FAIL / SKIP を集計します。`--manual`
+を付けると、TUI の削除（ファイル、空フォルダ、非空フォルダ、隠しファイル /
+フォルダ、シンボリックリンク、リンク先の保持）も手動で確認できます。ログは
+`$TMPDIR/dskr-harness` に出力し、リポジトリ内には残しません。CI では macOS
+パッケージジョブが `--skip-build --skip-tests` で実行します。
 
 ## 8. オフラインビルド
 
