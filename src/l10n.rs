@@ -1479,7 +1479,7 @@ fn en_app_message(msg: &AppMsg) -> String {
             "The deletion target is outside the scan root (deletion cancelled)".into()
         }
         AppMsg::DeleteAncestorCheckFailed { source } => {
-            format!("Cancelled deletion: cannot inspect the ancestors of the target: {source}")
+            format!("cannot inspect the ancestors of the target: {source}")
         }
         AppMsg::DeleteDone { path, bytes } => format!("Deleted: {path} ({bytes})"),
         AppMsg::DeleteCancelled => "Deletion cancelled".into(),
@@ -1579,6 +1579,8 @@ mod tui_tests {
             labels.enter_delete_esc_cancel,
             labels.y_delete_esc_cancel,
             labels.export_title,
+            labels.export_save_active,
+            labels.export_save_idle,
             labels.format_label,
             labels.count_label,
             labels.unlimited,
@@ -1591,6 +1593,28 @@ mod tui_tests {
             labels.body_no_results,
             labels.truncated_children,
             labels.no_children,
+            // 一覧ヘッダ / フッタ / 走査状況 (描画テストと重なるが、
+            // ラベル単体でも CJK を出さないことを固定する)。
+            labels.status_paused,
+            labels.status_cancel_requested,
+            labels.status_scanning,
+            labels.open,
+            labels.up,
+            labels.move_hint,
+            labels.sort_hint,
+            labels.reverse,
+            labels.unit_hint,
+            labels.filter_hint,
+            labels.errors_hint,
+            labels.save_hint,
+            labels.delete_hint,
+            labels.help_hint,
+            labels.quit_hint,
+            labels.errors_brief,
+            labels.errors_list_hint,
+            labels.count_unit,
+            labels.shown_brief,
+            labels.close_hint_short,
         ];
         for f in fields {
             assert!(!has_cjk(f), "en ラベルに CJK: {f}");
@@ -1612,6 +1636,9 @@ mod tui_tests {
             AppMsg::DeleteNoItem,
             AppMsg::DeleteNoResult,
             AppMsg::DeleteRefusedViaLink,
+            AppMsg::DeleteRefused {
+                detail: "cannot inspect".into(),
+            },
             AppMsg::DeleteOutsideRoot,
             AppMsg::DeleteAncestorCheckFailed {
                 source: "os error".into(),

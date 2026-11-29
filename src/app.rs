@@ -98,6 +98,9 @@ pub struct App {
     pub size_format: SizeFormat,
     pub help_scroll: u16,
     pub help_max_scroll: u16,
+    /// 削除確認ダイアログのスクロール位置と上限。描画ごとに上限が更新される。
+    pub delete_scroll: u16,
+    pub delete_scroll_max: u16,
     pub filter: String,
     pub mode: Mode,
     pub err_sel: usize,
@@ -214,6 +217,8 @@ impl App {
             size_format: SizeFormat::default(),
             help_scroll: 0,
             help_max_scroll: 0,
+            delete_scroll: 0,
+            delete_scroll_max: 0,
             filter: String::new(),
             mode: Mode::Normal,
             err_sel: 0,
@@ -434,6 +439,8 @@ impl App {
                 input: String::new(),
                 error: None,
             });
+            self.delete_scroll = 0;
+            self.delete_scroll_max = 0;
             self.mode = Mode::ConfirmDelete;
             return;
         }
@@ -490,11 +497,41 @@ impl App {
             input: String::new(),
             error: None,
         });
+        self.delete_scroll = 0;
+        self.delete_scroll_max = 0;
         self.mode = Mode::ConfirmDelete;
     }
 
     fn on_key_confirm_delete(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        // スクロールキー。ブロック中でも安全注意を読めるようにする。
+        match key.code {
+            Up => {
+                self.delete_scroll = self.delete_scroll.saturating_sub(1);
+                return;
+            }
+            Down => {
+                self.delete_scroll = (self.delete_scroll + 1).min(self.delete_scroll_max);
+                return;
+            }
+            PageUp => {
+                self.delete_scroll = self.delete_scroll.saturating_sub(10);
+                return;
+            }
+            PageDown => {
+                self.delete_scroll = (self.delete_scroll + 10).min(self.delete_scroll_max);
+                return;
+            }
+            Home => {
+                self.delete_scroll = 0;
+                return;
+            }
+            End => {
+                self.delete_scroll = self.delete_scroll_max;
+                return;
+            }
+            _ => {}
+        }
         if let Some(reason) = self.delete_target.as_ref().and_then(|t| t.blocked_reason) {
             match key.code {
                 Esc => {

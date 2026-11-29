@@ -660,12 +660,22 @@ fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn draw_confirm_delete(f: &mut Frame, app: &App, area: Rect) {
-    let rect = centered(area, 76, 18);
-    f.render_widget(Clear, rect);
-    let inner_w = rect.width.saturating_sub(2) as usize;
+/// 削除確認ダイアログ。
+///
+/// 全ロケール共通の仕様:
+///
+/// - パス以外の行 (安全注意・ブロック理由・エラー) は表示幅で折り返し、
+///   `…` で切らない。
+/// - 高さは内容に応じて伸縮し、端末高さを超える分は中央をスクロールする
+///   (`↑↓` / `PgUp` / `PgDn` / `Home` / `End`)。スクロール中はタイトルに
+///   位置を表示する。
+/// - 上端に対象パス、下端に確認プロンプト / キー案内とエラーを固定する。
+///   極小端末ではパス固定を先に外し、プロンプトと Esc 案内を最後まで残す。
+fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
+    let labels = crate::l10n::tui::labels(app.locale);
     let Some(target) = app.delete_target.as_ref() else {
-        let labels = crate::l10n::tui::labels(app.locale);
+        let rect = centered(area, 76, 5);
+        f.render_widget(Clear, rect);
         f.render_widget(
             Paragraph::new(labels.delete_no_target).block(
                 Block::new()
@@ -677,143 +687,210 @@ fn draw_confirm_delete(f: &mut Frame, app: &App, area: Rect) {
         return;
     };
 
-    let dim = Style::new().fg(Color::DarkGray);
-    let value = Style::new().fg(Color::Cyan);
-    let labels = crate::l10n::tui::labels(app.locale);
-    let kind = match target.kind {
+    // 描画に使う値を先に取り出す (スクロール状態の更新と借用を分けるため)。
+    let kind_node = target.kind;
+    let kind = match kind_node {
         NodeKind::Dir => labels.dir_kind,
         NodeKind::File => labels.file_kind,
         NodeKind::Other => labels.link_kind,
         NodeKind::Blocked => labels.blocked_kind,
     };
-    let path = target.path.display().to_string();
-    let path = short_path_display(
-        &sanitize_display(&path),
-        inner_w.saturating_sub(labels.target_label.len()),
-    );
+    let path_raw = sanitize_display(&target.path.display().to_string());
+    let input = target.input.clone();
+    let error = target.error.clone();
+    let blocked_reason = target.blocked_reason;
+    let bytes = target.bytes;
+    let files = target.files;
+    let dirs = target.dirs;
+    let truncated = target.truncated;
 
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled(labels.target_label, dim),
-        Span::styled(fit_width(&path, inner_w.saturating_sub(9)), value),
+    // 幅は現行の 76 桁 (端末幅でクランプ)。折り返しはクランプ後の内側幅で行う。
+    let inner_w = 76u16.min(area.width).saturating_sub(2) as usize;
+    let dim = Style::new().fg(Color::DarkGray);
+    let value = Style::new().fg(Color::Cyan);
+    let red = Style::new().fg(Color::Red);
+    let yellow = Style::new().fg(Color::Yellow);
+
+    let value_w = |label: &str| inner_w.saturating_sub(label.width());
+
+    // 上端固定: 対象パス (末尾を残して省略)。
+    let path = short_path_display(&path_raw, value_w(labels.target_label));
+    let target_line = Line::from(vec![
+        Span::styled(labels.target_label.to_string(), dim),
+        Span::styled(fit_width(&path, value_w(labels.target_label)), value),
+    ]);
+
+    // 中央 (スクロール領域): 種類・サイズ・内容・安全注意。
+    let mut body: Vec<Line<'static>> = Vec::new();
+    body.push(Line::from(vec![
+        Span::styled(labels.kind_label.to_string(), dim),
+        Span::styled(fit_width(kind, value_w(labels.kind_label)), Style::new()),
     ]));
-    lines.push(Line::from(vec![
-        Span::styled(labels.kind_label, dim),
-        Span::styled(kind, Style::new()),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(labels.size_label, dim),
+    body.push(Line::from(vec![
+        Span::styled(labels.size_label.to_string(), dim),
         Span::styled(
-            format!(
-                "{} ({})",
-                app.size_format.format(target.bytes),
-                app.metric_display_label()
+            fit_width(
+                &format!(
+                    "{} ({})",
+                    app.size_format.format(bytes),
+                    app.metric_display_label()
+                ),
+                value_w(labels.size_label),
             ),
             Style::new(),
         ),
     ]));
-    if target.kind == NodeKind::Dir {
-        lines.push(Line::from(vec![
-            Span::styled(labels.contents_label, dim),
+    if kind_node == NodeKind::Dir {
+        body.push(Line::from(vec![
+            Span::styled(labels.contents_label.to_string(), dim),
             Span::styled(
-                crate::l10n::tui::delete_contents_value(
-                    app.locale,
-                    human_count(target.files),
-                    human_count(target.dirs),
+                fit_width(
+                    &crate::l10n::tui::delete_contents_value(
+                        app.locale,
+                        human_count(files),
+                        human_count(dirs),
+                    ),
+                    value_w(labels.contents_label),
                 ),
                 Style::new(),
             ),
         ]));
     }
-    lines.push(Line::from(""));
-    if let Some(reason) = &target.blocked_reason {
-        lines.push(Line::from(Span::styled(
-            fit_width(
-                &format!(
-                    " {}",
-                    crate::l10n::delete_block_reason_message(app.locale, reason)
-                ),
-                inner_w,
+    body.push(Line::from(""));
+
+    if let Some(reason) = blocked_reason {
+        push_wrapped(
+            &mut body,
+            &format!(
+                " {}",
+                crate::l10n::delete_block_reason_message(app.locale, &reason)
             ),
-            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
-        )));
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
+            red.add_modifier(Modifier::BOLD),
+            inner_w,
+        );
+        body.push(Line::from(""));
+    } else {
+        push_wrapped(
+            &mut body,
+            labels.irreversible,
+            red.add_modifier(Modifier::BOLD),
+            inner_w,
+        );
+        if kind_node == NodeKind::Dir {
+            push_wrapped(&mut body, labels.dir_empty_only, red, inner_w);
+            if truncated {
+                push_wrapped(&mut body, labels.truncated_delete_warn, red, inner_w);
+            }
+        } else if kind_node == NodeKind::Other {
+            push_wrapped(&mut body, labels.link_target_kept, Style::new(), inner_w);
+        } else if kind_node == NodeKind::Blocked {
+            push_wrapped(&mut body, labels.blocked_delete_note, yellow, inner_w);
+        }
+        if app.profile_label == "network" {
+            push_wrapped(&mut body, labels.network_item, yellow, inner_w);
+        }
+        body.push(Line::from(""));
+    }
+
+    // 下端固定: 確認プロンプト / キー案内とエラー。
+    let mut bottom: Vec<Line<'static>> = Vec::new();
+    if blocked_reason.is_some() {
+        bottom.push(Line::from(Span::styled(
             fit_width(labels.close_hint, inner_w),
             dim,
         )));
-    } else {
-        lines.push(Line::from(Span::styled(
-            fit_width(labels.irreversible, inner_w),
-            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+    } else if kind_node == NodeKind::Dir {
+        bottom.push(Line::from(vec![
+            Span::styled(labels.confirm_yes.to_string(), Style::new()),
+            Span::styled(
+                format!("[ {input} ]"),
+                Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        bottom.push(Line::from(Span::styled(
+            fit_width(labels.enter_delete_esc_cancel, inner_w),
+            dim,
         )));
-        if target.kind == NodeKind::Dir {
-            lines.push(Line::from(Span::styled(
-                fit_width(labels.dir_empty_only, inner_w),
-                Style::new().fg(Color::Red),
-            )));
-            if target.truncated {
-                lines.push(Line::from(Span::styled(
-                    fit_width(labels.truncated_delete_warn, inner_w),
-                    Style::new().fg(Color::Red),
-                )));
-            }
-        } else if target.kind == NodeKind::Other {
-            lines.push(Line::from(Span::styled(
-                fit_width(labels.link_target_kept, inner_w),
-                Style::new(),
-            )));
-        } else if target.kind == NodeKind::Blocked {
-            lines.push(Line::from(Span::styled(
-                fit_width(labels.blocked_delete_note, inner_w),
-                Style::new().fg(Color::Yellow),
-            )));
-        }
-        if app.profile_label == "network" {
-            lines.push(Line::from(Span::styled(
-                fit_width(labels.network_item, inner_w),
-                Style::new().fg(Color::Yellow),
-            )));
-        }
-        lines.push(Line::from(""));
-
-        if target.kind == NodeKind::Dir {
-            lines.push(Line::from(vec![
-                Span::styled(labels.confirm_yes, Style::new()),
-                Span::styled(
-                    format!("[ {} ]", target.input),
-                    Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD),
-                ),
-            ]));
-            lines.push(Line::from(Span::styled(
-                fit_width(labels.enter_delete_esc_cancel, inner_w),
-                dim,
-            )));
-        } else {
-            lines.push(Line::from(Span::styled(
-                fit_width(labels.y_delete_esc_cancel, inner_w),
-                Style::new().fg(Color::Yellow),
-            )));
-        }
+    } else {
+        bottom.push(Line::from(Span::styled(
+            fit_width(labels.y_delete_esc_cancel, inner_w),
+            yellow,
+        )));
     }
-    lines.push(match &target.error {
-        Some(err) => Line::from(Span::styled(
-            fit_width(&format!(" ! {err}"), inner_w),
-            Style::new().fg(Color::Red),
-        )),
-        None => Line::from(""),
-    });
+    if let Some(err) = &error {
+        push_wrapped(&mut bottom, &format!(" ! {err}"), red, inner_w);
+    }
 
+    // 高さは内容に合わせる (端末高さでクランプ)。
+    let body_count = body.len() as u16;
+    let bottom_count = bottom.len() as u16;
+    let needed = 1 + body_count + bottom_count + 2; // 上端 + 中央 + 下端 + 枠
+    let height = needed.min(area.height);
+    let rect = centered(area, 76u16.min(area.width), height);
+    f.render_widget(Clear, rect);
+
+    let inner = Rect {
+        x: rect.x + 1,
+        y: rect.y + 1,
+        width: rect.width.saturating_sub(2),
+        height: rect.height.saturating_sub(2),
+    };
+    let inner_h = inner.height as usize;
+
+    // 極小端末では上端のパス固定を先に外し、プロンプト / キー案内を優先する。
+    let mut show_top = true;
+    let mut fixed = 1 + bottom_count as usize;
+    if inner_h < fixed + 1 {
+        show_top = false;
+        fixed = bottom_count as usize;
+    }
+    let scroll_h = inner_h.saturating_sub(fixed);
+    let scroll_max = (body_count as usize).saturating_sub(scroll_h);
+    app.delete_scroll_max = scroll_max as u16;
+    app.delete_scroll = (app.delete_scroll as usize).min(scroll_max) as u16;
+    let scroll = app.delete_scroll as usize;
+
+    let title = if scroll_max > 0 {
+        format!(
+            " {} {}/{} [↑↓] ",
+            labels.delete_title.trim(),
+            scroll + 1,
+            scroll_max + 1
+        )
+    } else {
+        labels.delete_title.to_string()
+    };
+
+    let top_h = u16::from(show_top);
+    let bottom_area = Rect {
+        x: inner.x,
+        y: inner.y + inner_h as u16 - bottom_count.min(inner_h as u16),
+        width: inner.width,
+        height: bottom_count.min(inner_h as u16),
+    };
+    let scroll_area = Rect {
+        x: inner.x,
+        y: inner.y + top_h,
+        width: inner.width,
+        height: scroll_h as u16,
+    };
+
+    f.render_widget(Block::new().borders(Borders::ALL).title(title), rect);
+    if show_top {
+        f.render_widget(
+            Paragraph::new(vec![target_line]),
+            Rect {
+                height: top_h,
+                ..inner
+            },
+        );
+    }
     f.render_widget(
-        Paragraph::new(lines).block(
-            Block::new()
-                .borders(Borders::ALL)
-                .title(labels.delete_title),
-        ),
-        rect,
+        Paragraph::new(body).scroll((app.delete_scroll, 0)),
+        scroll_area,
     );
+    f.render_widget(Paragraph::new(bottom), bottom_area);
 }
-
 fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let rect = centered(area, 72, 13);
     f.render_widget(Clear, rect);
@@ -992,6 +1069,72 @@ fn pad_right(s: &str, width: usize) -> String {
     format!("{}{}", t, " ".repeat(pad))
 }
 
+/// 表示幅でテキストを折り返す。
+///
+/// - ASCII の空白を優先して折り位置に使う (語はなるべく分割しない)。
+/// - `max` を超える語 (CJK の連続や長い英単語) は文字境界で折る。
+/// - 先頭の空白 (安全注意のインデント) は最初の行に保持する。
+/// - 連続する空白と行末・行頭の空白は詰める。
+fn wrap_display(s: &str, max: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
+    let width_of = |c: char| c.width().unwrap_or(0);
+    if max == 0 {
+        return vec![s.to_string()];
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut line_w = 0usize;
+    if s.starts_with(' ') {
+        line.push(' ');
+        line_w = 1;
+    }
+    for word in s.split(' ').filter(|w| !w.is_empty()) {
+        let word_w: usize = word.chars().map(width_of).sum();
+        let sep = usize::from(!line.is_empty() && !line.ends_with(' '));
+        if line_w + sep + word_w <= max {
+            if sep == 1 {
+                line.push(' ');
+                line_w += 1;
+            }
+            line.push_str(word);
+            line_w += word_w;
+            continue;
+        }
+        // 現在の行を確定する。空白だけの行は捨てる。
+        if !line.is_empty() && !line.trim().is_empty() {
+            out.push(std::mem::take(&mut line));
+        } else {
+            line.clear();
+        }
+        line_w = 0;
+        if word_w <= max {
+            line.push_str(word);
+            line_w = word_w;
+        } else {
+            for c in word.chars() {
+                let cw = width_of(c);
+                if line_w + cw > max {
+                    out.push(std::mem::take(&mut line));
+                    line_w = 0;
+                }
+                line.push(c);
+                line_w += cw;
+            }
+        }
+    }
+    if !line.is_empty() || out.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+/// 単一スタイルの行を表示幅で折り返して追加する。
+fn push_wrapped(lines: &mut Vec<Line<'static>>, text: &str, style: Style, width: usize) {
+    for piece in wrap_display(text, width) {
+        lines.push(Line::from(Span::styled(piece, style)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,14 +1184,51 @@ mod tests {
     }
 
     /// dskr が生成した TUI 文字列に CJK が混ざらないことを確認する
-    /// (ユーザーのパスは対象外)。
+    /// (ユーザーのパスは対象外)。和文句読点 (U+3000〜303F) も含む。
     fn has_cjk(s: &str) -> bool {
         s.chars().any(|c| {
             matches!(
                 c as u32,
-                0x3040..=0x30FF | 0x31F0..=0x31FF | 0x4E00..=0x9FFF | 0xFF01..=0xFF60
+                0x3000..=0x30FF | 0x31F0..=0x31FF | 0x4E00..=0x9FFF | 0xFF01..=0xFF60
             )
         })
+    }
+
+    /// テスト用の削除対象。
+    fn delete_target(
+        kind: crate::scan::node::NodeKind,
+        truncated: bool,
+        blocked: Option<crate::delete::DeleteBlockReason>,
+    ) -> DeleteTarget {
+        DeleteTarget {
+            node: 1,
+            path: std::path::PathBuf::from("/tmp/a.bin"),
+            kind,
+            expected: crate::scan::node::FileId::UNKNOWN,
+            expected_link_like: false,
+            bytes: 100,
+            files: 2,
+            dirs: 1,
+            truncated,
+            blocked_reason: blocked,
+            input: String::new(),
+            error: None,
+        }
+    }
+
+    /// エラーを 1 件含む走査結果。
+    fn sample_outcome_with_error() -> crate::scan::ScanOutcome {
+        use crate::oserror::OsError;
+        use crate::scan::engine::ScanErrorKind;
+        let mut outcome = sample_outcome();
+        outcome.errors.push(crate::scan::engine::ScanError {
+            path: "/tmp/denied".into(),
+            kind: ScanErrorKind::ReadDirFailed {
+                source: OsError::new(Some(13), "permission denied"),
+            },
+        });
+        outcome.error_count = 1;
+        outcome
     }
 
     fn en_app() -> App {
@@ -1096,8 +1276,7 @@ mod tests {
     }
 
     /// 通常画面・ヘルプ・終了確認・削除確認・保存フォームを表示マトリクスで
-    /// レンダリングし、en では CJK が出ないこと、ja は既定文言と一致することを
-    /// 確認する。
+    /// レンダリングし、en では CJK が出ないこと、空表示でないことを確認する。
     #[test]
     fn tui_en_renders_without_cjk_across_sizes() {
         let sizes = [(40u16, 10u16), (80, 24), (120, 40)];
@@ -1106,10 +1285,17 @@ mod tests {
             ("normal", |app| {
                 app.finish(sample_outcome());
             }),
+            ("normal_with_errors", |app| {
+                app.finish(sample_outcome_with_error());
+            }),
             ("scanning", |app| app.scanning = true),
             ("paused", |app| {
                 app.scanning = true;
                 app.paused = true;
+            }),
+            ("cancel_requested", |app| {
+                app.scanning = true;
+                app.cancel_requested = true;
             }),
             ("help", |app| {
                 app.finish(sample_outcome());
@@ -1119,39 +1305,36 @@ mod tests {
                 app.scanning = true;
                 app.mode = Mode::ConfirmQuit;
             }),
-            ("confirm_delete", |app| {
+            ("confirm_delete_file", |app| {
                 app.finish(sample_outcome());
-                app.delete_target = Some(DeleteTarget {
-                    node: 1,
-                    path: std::path::PathBuf::from("/tmp/a.bin"),
-                    kind: crate::scan::node::NodeKind::File,
-                    expected: crate::scan::node::FileId::UNKNOWN,
-                    expected_link_like: false,
-                    bytes: 100,
-                    files: 0,
-                    dirs: 0,
-                    truncated: false,
-                    blocked_reason: None,
-                    input: String::new(),
-                    error: None,
-                });
+                app.delete_target = Some(delete_target(
+                    crate::scan::node::NodeKind::File,
+                    false,
+                    None,
+                ));
+                app.mode = Mode::ConfirmDelete;
+            }),
+            ("confirm_delete_dir_truncated", |app| {
+                app.finish(sample_outcome());
+                app.delete_target =
+                    Some(delete_target(crate::scan::node::NodeKind::Dir, true, None));
+                app.mode = Mode::ConfirmDelete;
+            }),
+            ("confirm_delete_link", |app| {
+                app.finish(sample_outcome());
+                app.delete_target = Some(delete_target(
+                    crate::scan::node::NodeKind::Other,
+                    false,
+                    None,
+                ));
                 app.mode = Mode::ConfirmDelete;
             }),
             ("confirm_delete_blocked", |app| {
-                app.delete_target = Some(DeleteTarget {
-                    node: 1,
-                    path: std::path::PathBuf::from("/tmp/a.bin"),
-                    kind: crate::scan::node::NodeKind::File,
-                    expected: crate::scan::node::FileId::UNKNOWN,
-                    expected_link_like: false,
-                    bytes: 100,
-                    files: 0,
-                    dirs: 0,
-                    truncated: false,
-                    blocked_reason: Some(crate::delete::DeleteBlockReason::NetworkProfile),
-                    input: String::new(),
-                    error: None,
-                });
+                app.delete_target = Some(delete_target(
+                    crate::scan::node::NodeKind::File,
+                    false,
+                    Some(crate::delete::DeleteBlockReason::NetworkProfile),
+                ));
                 app.mode = Mode::ConfirmDelete;
             }),
             ("export_form", |app| {
@@ -1162,6 +1345,10 @@ mod tests {
                 app.finish(sample_outcome());
                 app.mode = Mode::Errors;
             }),
+            ("errors_with_items", |app| {
+                app.finish(sample_outcome_with_error());
+                app.mode = Mode::Errors;
+            }),
         ];
 
         for (name, setup) in modes {
@@ -1169,12 +1356,185 @@ mod tests {
                 let mut app = en_app();
                 setup(&mut app);
                 let text = render(&mut app, w, h);
+                assert!(!text.trim().is_empty(), "en の {name} が空です ({w}x{h})");
                 assert!(
                     !has_cjk(&text),
                     "en の {name} に CJK が混ざりました ({w}x{h}): {text}"
                 );
             }
         }
+    }
+
+    /// 折り返しが文字を失わず、各行が幅に収まること。
+    #[test]
+    fn wrap_display_preserves_content_and_respects_width() {
+        let texts = [
+            " この操作は取り消せません。",
+            " Only empty folders are deleted. Contents are not deleted.",
+            " If there are items not shown, the folder may not be deletable even when empty.",
+            "abc",
+        ];
+        for text in texts {
+            for max in [1usize, 2, 5, 8, 20, 38, 74] {
+                let lines = wrap_display(text, max);
+                assert!(!lines.is_empty(), "{text:?} max={max}");
+                for line in &lines {
+                    // 幅 1 では全角 1 文字が 1 行を超えるため、
+                    // 「1 文字だけの行」のみ例外的に許す。
+                    assert!(
+                        line.width() <= max || line.chars().count() == 1,
+                        "行が幅を超えました: {line:?} (max={max})"
+                    );
+                }
+                let joined: String = lines.concat().chars().filter(|c| *c != ' ').collect();
+                let original: String = text.chars().filter(|c| *c != ' ').collect();
+                assert_eq!(
+                    joined, original,
+                    "折り返しで文字が失われました: {text:?} max={max}"
+                );
+            }
+        }
+        // max を超える語は文字境界で折れる。
+        let lines = wrap_display("abcdefghij", 4);
+        assert!(lines.iter().all(|l| l.width() <= 4));
+        assert_eq!(lines.concat(), "abcdefghij");
+        // 先頭のインデントは保持される。
+        assert_eq!(wrap_display(" x", 10), vec![" x"]);
+    }
+
+    /// 極小端末 (40x10) でも、スクロールすれば安全注意を最後まで読め、
+    /// 確認プロンプトとキー案内は常に見えること。
+    #[test]
+    fn delete_dialog_scrolls_and_keeps_prompt_visible() {
+        let mut app = en_app();
+        app.delete_target = Some(delete_target(crate::scan::node::NodeKind::Dir, true, None));
+        app.mode = Mode::ConfirmDelete;
+        let (w, h) = (40u16, 10u16);
+
+        let text = render(&mut app, w, h);
+        assert!(
+            app.delete_scroll_max > 0,
+            "40x10 ではスクロールが必要: {text}"
+        );
+        assert!(text.contains("[↑↓]"), "位置表示がある: {text}");
+
+        let scroll_max = app.delete_scroll_max;
+        for s in 0..=scroll_max {
+            app.delete_scroll = s;
+            let text = render(&mut app, w, h);
+            // プロンプトと Esc 案内はどのスクロール位置でも見える。
+            assert!(text.contains("Type yes"), "{s}: {text}");
+            assert!(text.contains("[Esc]"), "{s}: {text}");
+            assert!(
+                text.contains(&format!("{}/{}", s + 1, scroll_max + 1)),
+                "位置表示が不正: {s}: {text}"
+            );
+        }
+
+        // 最後までスクロールすると安全注意の末尾まで見える。
+        app.delete_scroll = scroll_max;
+        let text = render(&mut app, w, h);
+        assert!(text.contains("empty."), "末尾まで読めない: {text}");
+    }
+
+    /// 通常サイズではスクロールが不要で、安全注意が全文見えること。
+    #[test]
+    fn delete_dialog_needs_no_scroll_on_normal_size() {
+        let warn_tail = [
+            (crate::locale::Locale::Ja, "あります。"),
+            (crate::locale::Locale::En, "empty."),
+        ];
+        for (locale, tail) in warn_tail {
+            let mut app = en_app();
+            app.locale = locale;
+            app.delete_target = Some(delete_target(crate::scan::node::NodeKind::Dir, true, None));
+            app.mode = Mode::ConfirmDelete;
+            let text = render(&mut app, 80, 24);
+            assert_eq!(app.delete_scroll_max, 0, "{locale:?}: {text}");
+            assert!(!text.contains("[↑↓]"), "{locale:?}: {text}");
+            // TestBackend は全角文字の隣に空白セルを置くため、
+            // 空白を詰めて比較する。
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(compact.contains(tail), "{locale:?}: {text}");
+        }
+    }
+
+    /// スクロールキーで位置が動き、上限で止まること。
+    #[test]
+    fn delete_dialog_scroll_keys_clamp() {
+        use crossterm::event::KeyCode;
+        let mut app = en_app();
+        app.delete_target = Some(delete_target(crate::scan::node::NodeKind::Dir, true, None));
+        app.mode = Mode::ConfirmDelete;
+        render(&mut app, 40, 10);
+        let max = app.delete_scroll_max;
+        assert!(max > 0);
+
+        for _ in 0..100 {
+            app.on_key(crossterm::event::KeyEvent::new(
+                KeyCode::Down,
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        }
+        assert_eq!(app.delete_scroll, max);
+
+        for _ in 0..100 {
+            app.on_key(crossterm::event::KeyEvent::new(
+                KeyCode::Up,
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        }
+        assert_eq!(app.delete_scroll, 0);
+
+        app.on_key(crossterm::event::KeyEvent::new(
+            KeyCode::End,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert_eq!(app.delete_scroll, max);
+        app.on_key(crossterm::event::KeyEvent::new(
+            KeyCode::Home,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert_eq!(app.delete_scroll, 0);
+    }
+
+    /// ブロック理由は極小端末でも切れずに読めること。
+    #[test]
+    fn delete_dialog_blocked_reason_fully_visible() {
+        let tails = [
+            (crate::locale::Locale::Ja, "削除できません"),
+            (crate::locale::Locale::En, "unavailable"),
+        ];
+        for (locale, tail) in tails {
+            let mut app = en_app();
+            app.locale = locale;
+            app.delete_target = Some(delete_target(
+                crate::scan::node::NodeKind::File,
+                false,
+                Some(crate::delete::DeleteBlockReason::NetworkProfile),
+            ));
+            app.mode = Mode::ConfirmDelete;
+            // どのスクロール位置を連結しても理由の末尾まで読めること。
+            // TestBackend は全角文字の隣に空白セルを置くため、
+            // 空白を詰めて比較する。
+            render(&mut app, 40, 10);
+            let mut all = String::new();
+            for s in 0..=app.delete_scroll_max {
+                app.delete_scroll = s;
+                all.push_str(&render(&mut app, 40, 10));
+            }
+            let compact: String = all.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(compact.contains(tail), "{locale:?}: {all}");
+        }
+    }
+
+    /// エラーがあるときのヘッダにエラー行が出ること (en)。
+    #[test]
+    fn header_shows_error_brief_in_english() {
+        let mut app = en_app();
+        app.finish(sample_outcome_with_error());
+        let text = render(&mut app, 100, 30);
+        assert!(text.contains("Errors 1 (E: list)"), "{text}");
     }
 
     /// ja は既定文言と一致する (ヘッダ・フッタ・削除確認の代表例)。
