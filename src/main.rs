@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io::{stdout, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -5,7 +6,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::Parser;
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -15,17 +15,20 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use dskr::app::App;
+use dskr::cli;
 use dskr::cli::{
     Cli, ColorArg, LoadPreset, LoadValues, MetricOpt, OutputFormatArg, ProfileOpt, UnitArg,
     UnitSystemArg,
 };
 use dskr::format::{parse_size, SizeFormat, UnitDisplay, UnitSystem};
+use dskr::locale::{self, Locale};
 use dskr::output::{self, OutputFormat, OutputOptions};
 use dskr::path::{classify_root, RootKind};
 use dskr::report::{self, ReportMeta};
 use dskr::scan::engine::{Control, ControlState, EngineConfig, Progress};
 use dskr::scan::run;
 use dskr::sort::{SortDir, SortField, SortSpec};
+use dskr::startup::{RootError, StartupError, StartupWarning};
 use dskr::ui;
 
 enum ScanMsg {
@@ -33,41 +36,93 @@ enum ScanMsg {
     Failed(String),
 }
 
+/// 起動時の警告を Locale に応じて stderr に出す。
+fn startup_warn(locale: Locale, warning: &StartupWarning) {
+    eprintln!(
+        "{}{}",
+        dskr::l10n::warning_prefix(locale),
+        dskr::l10n::startup_warning_message(locale, warning)
+    );
+}
+
+/// 優先度適用の警告を Locale に応じて stderr に出す。
+fn priority_warn(locale: Locale, warning: dskr::scan::platform::PriorityWarning) {
+    eprintln!(
+        "{}{}",
+        dskr::l10n::warning_prefix(locale),
+        dskr::l10n::priority_warning_message(locale, &warning)
+    );
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match try_main(cli) {
+    // help / version の表示言語だけを決める pre-scan。
+    // 通常の引数解釈の唯一の正は clap であり、pre-scan はここでしか使わない。
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let (help_locale, pre_scan_invalid) = locale::locale_for_help(&args);
+    let cli = match cli::try_parse_with(help_locale) {
+        Ok(cli) => cli,
+        Err(e) => {
+            // help / version を表示する場合に限り、pre-scan の DSKR_LANG 警告を出す。
+            // 警告は stderr、help / version は stdout。順序は保証しない。
+            if !e.use_stderr() {
+                if let Some(value) = &pre_scan_invalid {
+                    eprintln!("{}", help_locale.invalid_dskr_lang_warning(value));
+                }
+            }
+            e.exit()
+        }
+    };
+
+    // 通常実行の Locale。`--lang` が指定されている場合は下位候補を評価しないため、
+    // DSKR_LANG の警告も出さない。
+    let (locale, invalid_dskr_lang) = match cli.lang {
+        Some(lang) => (Locale::from(lang), None),
+        None => {
+            let resolved = locale::resolve_from_env(locale::os_locale());
+            (resolved.locale, resolved.invalid_dskr_lang)
+        }
+    };
+    if let Some(value) = &invalid_dskr_lang {
+        // 警告は解決後の Locale で stderr に出す。stdout はレポート / JSON / CSV 専用。
+        eprintln!("{}", locale.invalid_dskr_lang_warning(value));
+    }
+
+    match try_main(cli, locale) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(130) => {
-            eprintln!("dskr: 中止されました");
+            eprintln!("dskr: {}", dskr::l10n::aborted_message(locale));
             ExitCode::from(130)
         }
         Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("dskr: {e}");
+            eprintln!("dskr: {}", dskr::l10n::startup_error_message(locale, &e));
             ExitCode::FAILURE
         }
     }
 }
 
-fn try_main(cli: Cli) -> Result<u32, String> {
+fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
     let root = cli.path.clone().unwrap_or_else(|| PathBuf::from("."));
     let kind = classify_root(&root)?;
-    let md = fs::metadata(&root)
-        .map_err(|e| format!("パスを参照できません: {} ({e})", root.display()))?;
+    let md = fs::metadata(&root).map_err(|e| {
+        StartupError::Path(dskr::path::PathError::StatFailed {
+            path: root.display().to_string(),
+            source: dskr::oserror::OsError::from_io(&e),
+        })
+    })?;
     if !md.is_dir() {
-        return Err(format!(
-            "ディレクトリを指定してください: {}",
-            root.display()
-        ));
+        return Err(StartupError::Path(dskr::path::PathError::NotADirectory {
+            path: root.display().to_string(),
+        }));
     }
 
     #[cfg(windows)]
     if cli.nice.is_some() {
-        eprintln!("警告: --nice は Windows では使用できません");
+        startup_warn(locale, &StartupWarning::NiceUnsupportedOnWindows);
     }
     #[cfg(not(windows))]
     if cli.skip_cloud_placeholders {
-        eprintln!("警告: --skip-cloud-placeholders は Windows のみ対応です");
+        startup_warn(locale, &StartupWarning::SkipCloudPlaceholdersUnsupported);
     }
 
     let network_profile = match cli.profile {
@@ -79,18 +134,13 @@ fn try_main(cli: Cli) -> Result<u32, String> {
     // --local-only: ネットワークFSへのアクセスを一切行わない
     if cli.local_only {
         if cli.follow_links {
-            eprintln!("警告: --local-only 指定のためシンボリックリンクは辿りません");
+            startup_warn(locale, &StartupWarning::FollowLinksDisabledByLocalOnly);
         }
         if kind.is_network() {
-            return Err(
-                "--local-only 指定のためネットワークパス (UNC/ネットワークドライブ) は走査しません"
-                    .into(),
-            );
+            return Err(StartupError::Root(RootError::LocalOnlyNetworkPath));
         }
         if dskr::scan::platform::is_network_fs(&root) {
-            return Err(
-                "--local-only 指定のためネットワークファイルシステム上のパスは走査しません".into(),
-            );
+            return Err(StartupError::Root(RootError::LocalOnlyNetworkFs));
         }
     }
 
@@ -101,12 +151,12 @@ fn try_main(cli: Cli) -> Result<u32, String> {
     let (mut threads, mut nice, mut io, mut rate) =
         (preset.threads, preset.nice, preset.io, preset.rate);
     if cli.one_file_system && cli.follow_links {
-        eprintln!("警告: -x 指定のためシンボリックリンクは辿りません");
+        startup_warn(locale, &StartupWarning::FollowLinksDisabledByOneFileSystem);
     }
     if let Some(t) = cli.threads {
         // スレッド爆発によるリソース枯渇を防ぐ
         if t > 256 {
-            eprintln!("警告: --threads は最大 256 に制限します");
+            startup_warn(locale, &StartupWarning::ThreadsClamped { max: 256 });
         }
         threads = t.clamp(1, 256);
     }
@@ -121,7 +171,7 @@ fn try_main(cli: Cli) -> Result<u32, String> {
     }
 
     for w in dskr::scan::platform::apply_priority(nice, io) {
-        eprintln!("警告: {w}");
+        priority_warn(locale, w);
     }
 
     let want_allocated = match cli.metric {
@@ -130,12 +180,14 @@ fn try_main(cli: Cli) -> Result<u32, String> {
         MetricOpt::Auto => !network_profile,
     };
     let min_size = match &cli.min_size {
-        Some(s) => parse_size(s).ok_or_else(|| format!("--min-size の形式が不正です: {s}"))?,
+        Some(s) => {
+            parse_size(s).ok_or_else(|| StartupError::MinSizeInvalid { input: s.clone() })?
+        }
         None => 0,
     };
     // ノード番号は u32 のため、上限を u32::MAX にクランプする
     let max_nodes = if cli.max_nodes > u32::MAX as u64 {
-        eprintln!("警告: --max-nodes は {} に制限します", u32::MAX);
+        startup_warn(locale, &StartupWarning::MaxNodesClamped { max: u32::MAX });
         u32::MAX as u64
     } else {
         cli.max_nodes
@@ -180,27 +232,28 @@ fn try_main(cli: Cli) -> Result<u32, String> {
     let size_format = to_size_format(cli.units, cli.unit);
 
     if matches!(cli.format, Some(OutputFormatArg::Json)) && cli.json.is_some() {
-        return Err("--format json と --json は同時に指定できません".into());
+        return Err(StartupError::FormatAliasConflict { alias: "json" });
     }
     if matches!(cli.format, Some(OutputFormatArg::Csv)) && cli.csv.is_some() {
-        return Err("--format csv と --csv は同時に指定できません".into());
+        return Err(StartupError::FormatAliasConflict { alias: "csv" });
     }
     if cli.allow_delete && headless_requested(&cli) {
-        return Err(
-            "--allow-delete は TUI でのみ使用できます (--no-tui / --format などとは併用できません)"
-                .into(),
-        );
+        return Err(StartupError::AllowDeleteHeadless);
     }
 
     let delete_blocked_reason = if cli.allow_delete {
         cfg.identity_blocked_reason()
-            .map(str::to_string)
             .or_else(|| root_link_delete_reason(&root))
     } else {
         None
     };
     if let Some(reason) = &delete_blocked_reason {
-        eprintln!("警告: {reason}");
+        // 削除ブロック理由は安全性に関わる文言のため、Locale 別の表示は l10n 経由。
+        eprintln!(
+            "{}{}",
+            dskr::l10n::warning_prefix(locale),
+            dskr::l10n::delete_block_reason_message(locale, reason)
+        );
     }
 
     if headless_requested(&cli) {
@@ -215,6 +268,7 @@ fn try_main(cli: Cli) -> Result<u32, String> {
             &options_json,
             sort_spec,
             size_format,
+            locale,
         )
     } else {
         tui(TuiParams {
@@ -231,7 +285,9 @@ fn try_main(cli: Cli) -> Result<u32, String> {
             options_json,
             sort_spec,
             size_format,
+            locale,
         })
+        .map_err(|e| StartupError::Runtime { detail: e })
     }
 }
 
@@ -245,15 +301,13 @@ fn headless_requested(cli: &Cli) -> bool {
 }
 
 /// 走査ルート自体がリンクの場合、リンク経由の削除を避けるため削除を拒否する。
-fn root_link_delete_reason(root: &Path) -> Option<String> {
+fn root_link_delete_reason(root: &Path) -> Option<dskr::delete::DeleteBlockReason> {
     // `..` はリンクを辿った後に親へ移動するため、リンク判定を単純化できない。
     if root
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Some(
-            "走査ルートに `..` を含むため削除できません。正規化したパスを指定してください".into(),
-        );
+        return Some(dskr::delete::DeleteBlockReason::RootContainsParentDir);
     }
     // 末尾の区切りや `./` は symlink_metadata がリンクを辿る原因になるため、
     // 字句的に落としてから最終要素を判定する。
@@ -263,13 +317,9 @@ fn root_link_delete_reason(root: &Path) -> Option<String> {
         .collect();
     let md = fs::symlink_metadata(&normalized).ok()?;
     if md.file_type().is_symlink() || dskr::scan::platform::is_reparse_point(&md) {
-        Some(
-            "走査ルートがシンボリックリンク / ジャンクションのため削除できません。実体のパスを指定してください"
-                .into(),
-        )
-    } else {
-        None
+        return Some(dskr::delete::DeleteBlockReason::RootIsLink);
     }
+    None
 }
 
 fn to_output_format(arg: OutputFormatArg) -> OutputFormat {
@@ -346,17 +396,29 @@ fn write_output_target(
     outcome: &dskr::scan::ScanOutcome,
     meta: &ReportMeta,
     opts: &OutputOptions,
-) -> Result<(), String> {
+) -> Result<(), StartupError> {
     if let Some(p) = path.filter(|p| *p != Path::new("-")) {
-        let file = report::create_private(p, false)
-            .map_err(|e| format!("出力先を開けません {}: {e}", p.display()))?;
+        let file = report::create_private(p, false).map_err(|e| {
+            StartupError::Output(dskr::startup::OutputError::OpenFailed {
+                path: p.display().to_string(),
+                source: dskr::oserror::OsError::from_io(&e),
+            })
+        })?;
         let mut w = std::io::BufWriter::new(file);
-        output::write_output(&mut w, outcome, meta, opts)
-            .map_err(|e| format!("書き出しに失敗 {}: {e}", p.display()))?;
+        output::write_output(&mut w, outcome, meta, opts).map_err(|e| {
+            StartupError::Output(dskr::startup::OutputError::WriteFailed {
+                path: p.display().to_string(),
+                source: dskr::oserror::OsError::from_io(&e),
+            })
+        })?;
         use std::io::Write;
-        w.flush()
-            .map_err(|e| format!("書き出しに失敗 {}: {e}", p.display()))?;
-        eprintln!("出力: {}", p.display());
+        w.flush().map_err(|e| {
+            StartupError::Output(dskr::startup::OutputError::WriteFailed {
+                path: p.display().to_string(),
+                source: dskr::oserror::OsError::from_io(&e),
+            })
+        })?;
+        eprintln!("{}", dskr::l10n::output_written(opts.locale, p));
         Ok(())
     } else {
         let stdout = std::io::stdout();
@@ -364,13 +426,23 @@ fn write_output_target(
         match output::write_output(&mut w, outcome, meta, opts) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),
-            Err(e) => return Err(format!("出力に失敗: {e}")),
+            Err(e) => {
+                return Err(StartupError::Output(
+                    dskr::startup::OutputError::StdoutFailed {
+                        source: dskr::oserror::OsError::from_io(&e),
+                    },
+                ))
+            }
         }
         use std::io::Write;
         match w.flush() {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-            Err(e) => Err(format!("出力に失敗: {e}")),
+            Err(e) => Err(StartupError::Output(
+                dskr::startup::OutputError::StdoutFailed {
+                    source: dskr::oserror::OsError::from_io(&e),
+                },
+            )),
         }
     }
 }
@@ -387,7 +459,8 @@ fn headless(
     options_json: &str,
     sort_spec: SortSpec,
     size_format: SizeFormat,
-) -> Result<u32, String> {
+    locale: Locale,
+) -> Result<u32, StartupError> {
     let cfg_root = cfg.root.clone();
     let want_allocated = cfg.want_allocated;
     let allocated_collected = !cfg!(windows) || want_allocated || !cfg.network;
@@ -435,6 +508,7 @@ fn headless(
             ascii: cli.ascii,
             color: color_enabled(cli.color, to_file),
             metric_alloc: want_allocated,
+            locale,
         };
         write_output_target(path, &outcome, &meta, &opts)?;
     }
@@ -451,6 +525,7 @@ fn headless(
             ascii: false,
             color: false,
             metric_alloc: want_allocated,
+            locale,
         };
         write_output_target(Some(j), &outcome, &meta, &opts)?;
     }
@@ -465,6 +540,7 @@ fn headless(
             ascii: false,
             color: false,
             metric_alloc: want_allocated,
+            locale,
         };
         write_output_target(Some(c), &outcome, &meta, &opts)?;
     }
@@ -483,10 +559,11 @@ struct TuiParams {
     threads: usize,
     show_allocated: bool,
     allow_delete: bool,
-    delete_blocked_reason: Option<String>,
+    delete_blocked_reason: Option<dskr::delete::DeleteBlockReason>,
     options_json: String,
     sort_spec: SortSpec,
     size_format: SizeFormat,
+    locale: Locale,
 }
 
 fn tui(p: TuiParams) -> Result<u32, String> {
@@ -537,6 +614,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         options_json,
         sort_spec,
         size_format,
+        locale,
     } = p;
 
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout())).map_err(|e| e.to_string())?;
@@ -548,6 +626,8 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         let cfg = cfg.clone();
         let progress = progress.clone();
         let control = control.clone();
+        let panic_msg =
+            dskr::l10n::app_message(locale, &dskr::l10n::AppMsg::ScanWorkerPanicked).to_string();
         std::thread::Builder::new()
             .name("dskr-scan".into())
             .spawn(move || {
@@ -556,9 +636,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
                 }));
                 let msg = match result {
                     Ok(out) => ScanMsg::Done(Box::new(out)),
-                    Err(_) => {
-                        ScanMsg::Failed("内部エラー: 走査スレッドが異常終了しました".to_string())
-                    }
+                    Err(_) => ScanMsg::Failed(panic_msg),
                 };
                 let _ = tx.send(msg);
             })
@@ -575,6 +653,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         control,
         threads,
         options_json,
+        locale,
     );
     app.sort_field = sort_spec.field;
     app.sort_dir = sort_spec.dir;

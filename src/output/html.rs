@@ -2,9 +2,10 @@ use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
-    collect_top, count, html_escape, html_escape_pre, human_bytes, percent, root_kind_display,
-    EntryFilter, OutputOptions,
+    collect_top, count, html_escape, html_escape_pre, human_bytes, percent, EntryFilter,
+    OutputOptions,
 };
+use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
 use crate::scan::engine::ScanOutcome;
 
@@ -60,9 +61,14 @@ pub(crate) fn write_html(
     let root = outcome.tree.node(outcome.tree.root);
     let total = opts.metric(root);
     let root_label = html_escape(&meta.root);
+    let t = crate::l10n::report_labels(opts.locale);
+    let lang = match opts.locale {
+        crate::locale::Locale::Ja => "ja",
+        crate::locale::Locale::En => "en",
+    };
 
     writeln!(w, "<!DOCTYPE html>")?;
-    writeln!(w, "<html lang=\"ja\"><head><meta charset=\"utf-8\">")?;
+    writeln!(w, "<html lang=\"{lang}\"><head><meta charset=\"utf-8\">")?;
     writeln!(
         w,
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -71,55 +77,49 @@ pub(crate) fn write_html(
         w,
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">"
     )?;
-    writeln!(w, "<title>dskr レポート - {root_label}</title>")?;
+    writeln!(w, "<title>{} - {root_label}</title>", t.title)?;
     w.write_all(STYLE.as_bytes())?;
     w.write_all(b"</head><body>")?;
 
-    writeln!(w, "<h1>ディスク使用量レポート</h1>")?;
+    writeln!(w, "<h1>{}</h1>", t.h1)?;
     writeln!(w, "<div class=\"meta\"><code>{root_label}</code></div>")?;
     writeln!(
         w,
-        "<div class=\"meta\">生成: {} / {} / {} スレッド / {:.2} 秒</div>",
+        "<div class=\"meta\">{}: {} / {} / {} {} / {:.2} {}</div>",
+        t.generated,
         html_escape(&meta.generated_at),
-        root_kind_display(meta.root_kind),
+        root_kind_display(opts.locale, meta.root_kind),
         meta.threads,
-        meta.elapsed_ms as f64 / 1000.0
+        t.threads_unit,
+        meta.elapsed_ms as f64 / 1000.0,
+        t.seconds_unit
     )?;
     if meta.cancelled {
-        writeln!(
-            w,
-            "<p class=\"warn\">注意: 走査は中止されました (途中までの結果)</p>"
-        )?;
+        writeln!(w, "<p class=\"warn\">{}</p>", t.cancelled_note)?;
     }
     if meta.truncated {
-        writeln!(
-            w,
-            "<p class=\"warn\">注意: 深さ/件数の上限により一部が省略されています</p>"
-        )?;
+        writeln!(w, "<p class=\"warn\">{}</p>", t.truncated_note)?;
     }
     if meta.errors > 0 {
-        writeln!(
-            w,
-            "<p class=\"warn\">注意: アクセスできない項目があります。合計は不完全です</p>"
-        )?;
+        writeln!(w, "<p class=\"warn\">{}</p>", t.incomplete_note)?;
     }
     let blocked = outcome.tree.blocked_count();
     if blocked > 0 {
         writeln!(
             w,
-            "<p class=\"warn\">注意: -x / --local-only により対象外のフォルダが {} 件あります (中身は集計されません)</p>",
-            count(blocked)
+            "<p class=\"warn\">{}</p>",
+            blocked_note(opts.locale, blocked)
         )?;
     }
 
     writeln!(w, "<div class=\"cards\">")?;
-    card(w, "合計", &human_bytes(opts, total))?;
-    card(w, "見かけのサイズ", &human_bytes(opts, root.total_logical))?;
-    card(w, "ファイル数", &count(root.file_count))?;
-    card(w, "フォルダ数", &count(root.dir_count))?;
-    card(w, "エラー数", &count(meta.errors))?;
+    card(w, t.total, &human_bytes(opts, total))?;
+    card(w, t.apparent_total, &human_bytes(opts, root.total_logical))?;
+    card(w, t.file_count, &count(root.file_count))?;
+    card(w, t.folder_count, &count(root.dir_count))?;
+    card(w, t.error_count, &count(meta.errors))?;
     if blocked > 0 {
-        card(w, "対象外フォルダ", &count(blocked))?;
+        card(w, t.skipped_folders, &count(blocked))?;
     }
     writeln!(w, "</div>")?;
 
@@ -130,12 +130,16 @@ pub(crate) fn write_html(
         opts.top,
         opts.metric_alloc,
     );
-    writeln!(w, "<h2>容量の大きいフォルダ ({})</h2>", dirs.len())?;
+    writeln!(w, "<h2>{} ({})</h2>", t.largest_folders, dirs.len())?;
     if dirs.is_empty() {
-        writeln!(w, "<p>(なし)</p>")?;
+        writeln!(w, "<p>{}</p>", t.none)?;
     } else {
         writeln!(w, "<table class=\"sortable\"><thead><tr>")?;
-        writeln!(w, "<th class=\"num\">割合</th><th class=\"num\">サイズ</th><th class=\"num\">ファイル数</th><th>パス</th>")?;
+        writeln!(
+            w,
+            "<th class=\"num\">{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th>{}</th>",
+            t.ratio, t.size, t.file_count, t.path
+        )?;
         writeln!(w, "</tr></thead><tbody>")?;
         for e in &dirs {
             let p = percent(e.size, total);
@@ -169,14 +173,15 @@ pub(crate) fn write_html(
         opts.top,
         opts.metric_alloc,
     );
-    writeln!(w, "<h2>容量の大きいファイル ({})</h2>", files.len())?;
+    writeln!(w, "<h2>{} ({})</h2>", t.largest_files, files.len())?;
     if files.is_empty() {
-        writeln!(w, "<p>(なし)</p>")?;
+        writeln!(w, "<p>{}</p>", t.none)?;
     } else {
         writeln!(w, "<table class=\"sortable\"><thead><tr>")?;
         writeln!(
             w,
-            "<th class=\"num\">割合</th><th class=\"num\">サイズ</th><th>パス</th>"
+            "<th class=\"num\">{}</th><th class=\"num\">{}</th><th>{}</th>",
+            t.ratio, t.size, t.path
         )?;
         writeln!(w, "</tr></thead><tbody>")?;
         for e in &files {
@@ -196,25 +201,25 @@ pub(crate) fn write_html(
     }
 
     if !outcome.errors.is_empty() {
-        writeln!(w, "<h2>エラー</h2>")?;
+        writeln!(w, "<h2>{}</h2>", t.error_count)?;
         if (outcome.errors.len() as u64) < meta.errors {
             writeln!(
                 w,
-                "<p class=\"warn\">全 {} 件のうち先頭 {} 件を表示しています</p>",
-                meta.errors,
-                outcome.errors.len()
+                "<p class=\"warn\">{}</p>",
+                shown_note(opts.locale, meta.errors, outcome.errors.len())
             )?;
         }
         writeln!(
             w,
-            "<table><thead><tr><th>パス</th><th>内容</th></tr></thead><tbody>"
+            "<table><thead><tr><th>{}</th><th>{}</th></tr></thead><tbody>",
+            t.path, t.contents
         )?;
         for e in &outcome.errors {
             writeln!(
                 w,
                 "<tr><td><code>{}</code></td><td>{}</td></tr>",
                 html_escape(&e.path),
-                html_escape(&e.message)
+                html_escape(&crate::l10n::scan_error_message(opts.locale, &e.kind))
             )?;
         }
         writeln!(w, "</tbody></table>")?;
@@ -224,8 +229,8 @@ pub(crate) fn write_html(
         let tree = render_tree(outcome, meta, opts, false);
         writeln!(
             w,
-            "<details><summary>フォルダ構成 (深さ {})</summary><pre>{}</pre></details>",
-            opts.depth,
+            "<details><summary>{}</summary><pre>{}</pre></details>",
+            crate::l10n::folder_tree_summary(opts.locale, opts.depth),
             html_escape_pre(tree.trim_end())
         )?;
     }

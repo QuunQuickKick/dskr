@@ -1,6 +1,6 @@
 [package]
 name = "dskr"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 rust-version = "1.85"
 description = "A fast file-size & disk-usage finder with a TUI (Windows/macOS/Linux)"
@@ -21,6 +21,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",

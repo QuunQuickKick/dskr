@@ -15,7 +15,7 @@
     ビルド前に cargo test を実行します。
 
 .PARAMETER Zip
-    README / USAGE / ACCURACY / ライセンス / SHA256SUMS.txt をバージョン付きフォルダに
+    README / USAGE / ACCURACY (英語・日本語) / ライセンス / SHA256SUMS.txt をバージョン付きフォルダに
     同梱した配布用 zip を作成します。zip 自体の SHA-256 も dist に出力します。
 
 .PARAMETER Clean
@@ -65,26 +65,48 @@ $script:Started = Get-Date
 $script:LastCargoOutput = ''
 $script:CapturedOutput = ''
 
+# コンソール出力にローカルのユーザー名・PC 名・絶対パスを残さない。
+function Protect-Text {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $value = $Text
+    $replacements = @(
+        @($RepoRoot, '<repo>'),
+        @($env:USERPROFILE, '<profile>'),
+        @($env:HOME, '<home>'),
+        @($env:TEMP, '<temp>'),
+        @($env:COMPUTERNAME, '<computer>'),
+        @($env:USERNAME, '<user>')
+    )
+    foreach ($pair in $replacements) {
+        $needle = [string]$pair[0]
+        if (-not [string]::IsNullOrEmpty($needle)) {
+            $value = $value.Replace($needle, [string]$pair[1])
+        }
+    }
+    return $value
+}
+
 function Write-Step {
     param([string]$Message)
     Write-Host ''
-    Write-Host "==> $Message" -ForegroundColor Cyan
+    Write-Host ("==> " + (Protect-Text $Message)) -ForegroundColor Cyan
 }
 
 function Write-Info {
     param([string]$Message)
-    Write-Host "    $Message"
+    Write-Host ("    " + (Protect-Text $Message))
 }
 
 function Write-Warn {
     param([string]$Message)
-    Write-Host "警告: $Message" -ForegroundColor Yellow
+    Write-Host ("警告: " + (Protect-Text $Message)) -ForegroundColor Yellow
 }
 
 function Fail {
     param([string]$Message)
     Write-Host ''
-    Write-Host "エラー: $Message" -ForegroundColor Red
+    Write-Host ("エラー: " + (Protect-Text $Message)) -ForegroundColor Red
     exit 1
 }
 
@@ -113,7 +135,7 @@ function Invoke-Native {
                 $text = ''
             }
             if (-not $Quiet) {
-                Write-Host $text
+                Write-Host (Protect-Text $text)
             }
         }
         $code = $LASTEXITCODE
@@ -218,7 +240,7 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
                 Write-Warn 'Visual Studio の C++ ビルドツールが見つかりませんでした。'
                 Write-Warn 'リンク時に失敗する場合は Build Tools の「C++ によるデスクトップ開発」を導入してください。'
             } else {
-                Write-Info ("Visual Studio: " + $vsPath)
+                Write-Info 'Visual Studio: found'
             }
         } else {
             Write-Warn 'vswhere.exe が見つかりません。Visual Studio Build Tools (C++) が必要です。'
@@ -282,7 +304,7 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
     } else {
         $env:RUSTFLAGS = $remapText
     }
-    Write-Info ("RUSTFLAGS: " + $env:RUSTFLAGS)
+    Write-Info 'RUSTFLAGS: path remapping enabled'
 
     Write-Step ("ビルドしています (" + $Configuration + ")")
     $buildArgs = @('build', '--locked')
@@ -363,7 +385,7 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
     if ($Zip) {
         Write-Step 'zip を作成しています'
         $packageName = "dskr-" + $version + "-" + $suffix
-        $documents = @('README.md', 'USAGE.md', 'ACCURACY.md', 'LICENSE', 'LICENSE-RUST-MIT', 'LICENSE-RUST-APACHE', 'THIRD-PARTY-LICENSES.md')
+        $documents = @('README.md', 'README.ja.md', 'USAGE.md', 'USAGE.ja.md', 'ACCURACY.md', 'ACCURACY.ja.md', 'LICENSE', 'LICENSE-RUST-MIT', 'LICENSE-RUST-APACHE', 'THIRD-PARTY-LICENSES.md')
 
         # 同梱物が欠けたまま配布しないよう、先に存在確認する。
         $missing = @()
@@ -413,9 +435,9 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
             }
         }
 
-        Write-Info ("zip: " + $zipPath)
+        Write-Info ("zip: " + (Split-Path -Leaf $zipPath))
         Write-Info ("zip SHA-256 : " + $zipHash)
-        Write-Info ("ハッシュファイル: " + $zipHashPath)
+        Write-Info ("ハッシュファイル: " + (Split-Path -Leaf $zipHashPath))
         Write-Info '同梱ファイル:'
         $packageFiles = @($plainName) + $documents + @('SHA256SUMS.txt')
         foreach ($name in $packageFiles) {
@@ -428,10 +450,10 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
     # ------------------------------------------------------------------
     Write-Step '完了'
     $sizeMB = [math]::Round(((Get-Item $plainExe).Length / 1MB), 2)
-    Write-Host ("  実行ファイル : " + $plainExe + " (" + $sizeMB + " MB)")
-    Write-Host ("  バージョン付 : " + $versionedExe)
+    Write-Host ("  実行ファイル : " + (Split-Path -Leaf $plainExe) + " (" + $sizeMB + " MB)")
+    Write-Host ("  バージョン付 : " + (Split-Path -Leaf $versionedExe))
     if ($Zip) {
-        Write-Host ("  zip          : " + $zipPath)
+        Write-Host ("  zip          : " + (Split-Path -Leaf $zipPath))
         Write-Host ("  zip SHA-256  : " + $zipHash)
     }
     Write-Host ("  SHA-256      : " + $hash)
@@ -449,7 +471,7 @@ catch {
     $message = $_.Exception.Message
     $detail = $script:LastCargoOutput
     Write-Host ''
-    Write-Host ("エラー: " + $message) -ForegroundColor Red
+    Write-Host ("エラー: " + (Protect-Text $message)) -ForegroundColor Red
 
     if ($message -match 'link|linker|LNK[0-9]+' -or $detail -match 'link\.exe|LNK[0-9]{4}|linker') {
         Write-Host ''

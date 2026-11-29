@@ -13,6 +13,10 @@
 /dskr-*.json
 /dskr-*.csv
 
+# ローカル実行ログ・ベンチマーク生出力 (ユーザー名・PC 名・絶対パスを含み得る)
+*.log
+*.tsv
+
 # OS / エディタの一時ファイル
 .DS_Store
 Thumbs.db

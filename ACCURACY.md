@@ -1,158 +1,169 @@
-# dskr 集計仕様と精度
+# dskr Measurement Specification and Accuracy
 
-この文書は、dskr が「サイズ」をどう数えているか、どのような場合に `du` などの
-ツールと一致しないかを説明します。
+This document explains how dskr counts "size" and when it does not match tools
+such as `du`.
 
-対象バージョン: 0.5.2
+> Japanese: [ACCURACY.ja.md](ACCURACY.ja.md) · Overview: [README.md](README.md) ·
+> Usage: [USAGE.md](USAGE.md)
 
-## 1. 2つのサイズ
+Target version: 0.5.3
 
-dskr は次の2種類を別々に集計します。
+## 1. Two kinds of size
 
-| 名前 | 意味 | 主な取得方法 |
+dskr counts the following two sizes separately.
+
+| Name | Meaning | Main source |
 |---|---|---|
-| allocated (ディスク使用量) | 実際にディスク上で占有している量 | Unix: `st_blocks × 512` / Windows: 圧縮後サイズ |
-| logical (見かけのサイズ) | ファイル長として見えるサイズ | ファイルのメタデータ上の長さ |
+| allocated (disk usage) | The amount actually occupied on disk | Unix: `st_blocks × 512` / Windows: compressed size |
+| logical (apparent size) | The size visible as the file length | The length in the file metadata |
 
-レポートの「合計」は `--metric` で選んだ方を使います。JSON / CSV には両方が
-入ります。
+The report's "Total" uses the one selected with `--metric`. JSON / CSV contain
+both.
 
 ### Unix
 
-- `st_blocks` はファイルシステムが報告する割当ブロック数です。
-- スパースファイルでは allocated が logical より小さくなります。
-- 圧縮ファイルシステムでは、圧縮後の占有量が allocated に反映されます。
+- `st_blocks` is the number of allocated blocks reported by the filesystem.
+- For sparse files, allocated is smaller than logical.
+- On compressed filesystems, the post-compression occupancy is reflected in
+  allocated.
 
 ### Windows
 
-- NTFS 圧縮・スパースファイルは、圧縮後／実占有サイズを allocated として扱います。
-- 通常ファイルは `GetCompressedFileSizeW` 相当の値を使います。
+- For NTFS-compressed and sparse files, the compressed / actual occupied size
+  is treated as allocated.
+- Regular files use the value equivalent to `GetCompressedFileSizeW`.
 
-### 取得できなかった場合
+### When the size cannot be obtained
 
-allocated を取得できない場合は、見かけのサイズで代替したうえで
-エラー一覧に記録します。JSON の `allocated_collected` が `false` のとき、
-`allocated` は実際の割当サイズではありません。
+If allocated cannot be obtained, the apparent size is used instead and the item
+is recorded in the error list. When JSON `allocated_collected` is `false`,
+`allocated` is not the actual allocated size.
 
-Windows のネットワークプロファイルでは、サーバへの余計な問い合わせを避けるため
-既定で allocated を取得しません。この場合も `allocated_collected` は `false` です。
+In the Windows network profile, allocated is not obtained by default to avoid
+extra requests to the server. `allocated_collected` is also `false` in that
+case.
 
-## 2. ハードリンク
+## 2. Hard links
 
-同じ実体を指す複数のパスをハードリンクと呼びます。
+Multiple paths that refer to the same underlying file are called hard links.
 
-- allocated は、スキャン範囲内で実体ごとに1回だけ計上します。
-- logical は、パスごとに加算します。同じ内容を複数の名前で持つ場合、
-  logical の合計は実際のデータ量より大きくなります。
-- 判定キーは Unix では `(device, inode)`、Windows では
-  `(volume serial, file index)` です。
-- allocated を計上する代表パスは、ルートからのパス順で決定的に選びます。
-  フォルダ別の allocated はこの代表パスに集約され、全体合計は変わりません。
-- Windows のネットワークプロファイルでは、追加のハンドルオープンを避けるため
-  ハードリンク判定を行いません。
-- スキャン範囲外に別のハードリンクがある場合、範囲内の1本は通常のファイルとして
-  集計されます。
+- allocated is counted once per underlying file within the scan scope.
+- logical is added per path. When the same content has multiple names, the
+  logical total becomes larger than the actual amount of data.
+- The key is `(device, inode)` on Unix and `(volume serial, file index)` on
+  Windows.
+- The representative path used for allocated is chosen deterministically by
+  path order from the root. Per-folder allocated is aggregated to this
+  representative path; the overall total does not change.
+- In the Windows network profile, hard-link detection is not performed to avoid
+  additional handle opens.
+- If another hard link exists outside the scan scope, the link inside the scope
+  is counted as an ordinary file.
 
-TUI で `--allow-delete` を使い、allocated を計上していた側のハードリンクを
-削除した場合は、残存リンクへ割当サイズを引き継ぎます。
+If you use `--allow-delete` in the TUI and delete the hard link that was counted
+for allocated, the allocated size is transferred to a remaining link.
 
-## 3. ディレクトリ
+## 3. Directories
 
-dskr の合計は、ファイルとリンクのサイズを中心に集計します。
+dskr's totals focus on file and link sizes.
 
-- ディレクトリ自身のメタデータが占有するブロックは、原則として合計に含めません。
-- `du -s` はディレクトリ自身のブロックも含むため、小さいファイルやディレクトリが
-  多い場所では dskr の方が小さく出ることがあります。
-- フォルダ数は集計上のディレクトリ数であり、ディレクトリ自身のサイズは含みません。
+- Blocks occupied by the directory's own metadata are in principle not included
+  in totals.
+- `du -s` includes the directory's own blocks, so in places with many small
+  files or directories dskr may report a smaller value.
+- The folder count is the number of directories in the aggregation; the
+  directory's own size is not included.
 
-## 4. シンボリックリンク・ジャンクション
+## 4. Symbolic links and junctions
 
-- 既定ではリンク先を辿りません。
-- リンク自体は `other` として扱い、allocated は 0、logical はリンクの
-  メタデータ長です (OS により意味が異なります)。
-- `--follow-links` を指定すると、同一ボリューム内のリンク先を辿ります。
-- ループや同一ディレクトリの重複は検出し、1回だけ集計します。
-- `-x` / `--local-only` 指定時はリンクを辿りません。
-- Windows 11 のローカル NTFS では、`--follow-links` で中身を辿ったリンク
-  ノードも、リンク自身だけを TUI から削除できます。リンク先のファイル・
-  ディレクトリ・内容は削除しません。Windows 以外では、従来どおり集計ずれを
-  避けるため TUI からの削除を拒否します。
+- By default, link targets are not followed.
+- The link itself is treated as `other`; allocated is 0, and logical is the
+  link's metadata length (the meaning differs by OS).
+- With `--follow-links`, link targets within the same volume are followed.
+- Loops and duplicates of the same directory are detected and counted once.
+- With `-x` / `--local-only`, links are not followed.
+- On Windows 11 / local NTFS, link nodes whose contents were followed with
+  `--follow-links` can also be deleted from the TUI as the link itself only.
+  The link target's files, directories, and contents are not deleted. On
+  non-Windows platforms, TUI deletion is still refused to avoid inconsistent
+  counts.
 
-## 5. スパース・圧縮・clone / reflink
+## 5. Sparse, compressed, clone / reflink
 
-| 種類 | allocated | logical | 備考 |
+| Kind | allocated | logical | Notes |
 |---|---:|---:|---|
-| 通常ファイル | 実占有 | ファイル長 | |
-| スパースファイル | 穴を除く占有 | ファイル長 | Unix の `st_blocks`、Windows の圧縮サイズ |
-| NTFS 圧縮 | 圧縮後の占有 | 元のファイル長 | |
-| APFS クローン | ファイルごとの報告値 | ファイル長 | 共有ブロックの重複排除はしない |
-| Btrfs / XFS reflink | ファイルごとの報告値 | ファイル長 | 共有ブロックの重複排除はしない |
+| Regular file | Actual occupancy | File length | |
+| Sparse file | Occupancy excluding holes | File length | Unix `st_blocks`, Windows compressed size |
+| NTFS compression | Post-compression occupancy | Original file length | |
+| APFS clone | Value reported per file | File length | Shared blocks are not deduplicated |
+| Btrfs / XFS reflink | Value reported per file | File length | Shared blocks are not deduplicated |
 
-APFS のクローンや Btrfs / XFS の reflink は、複数ファイルが同じ物理ブロックを
-共有できます。dskr はこれらの共有関係を判定しないため、allocated の合計が
-実際の物理使用量より大きくなる場合があります。
+APFS clones and Btrfs / XFS reflinks allow multiple files to share the same
+physical blocks. dskr does not detect these sharing relationships, so the
+allocated total may be larger than the actual physical usage.
 
-## 6. ファイルシステム境界
+## 6. Filesystem boundaries
 
-- `-x` / `--one-file-system` は、ルートと同じボリュームだけを走査します。
-- `--local-only` は、ネットワークファイルシステムを走査しません。
-- 走査しないと決めたディレクトリは `blocked` として表示され、サイズは 0 です。
-- ルートのボリュームIDを取得できない場合、境界判定は安全側で制限され、
-  エラー一覧に記録されます。
+- `-x` / `--one-file-system` scans only volumes with the same root.
+- `--local-only` does not scan network filesystems.
+- Directories that are not scanned are shown as `blocked` and have size 0.
+- If the root volume ID cannot be obtained, boundary checks are conservatively
+  restricted and recorded in the error list.
 
-## 7. 除外・上限・中止
+## 7. Exclusions, limits, and cancellation
 
-次の条件は「エラー」ではなく、意図的な除外・制限です。
+The following are intentional exclusions / limits, not errors.
 
-- 隠しファイル・システムファイル (既定)
-- `--exclude` に一致する項目
-- `--min-size` 未満のファイル
-- `--max-depth` より深い項目
-- `--max-nodes` を超えた項目
+- Hidden and system files (default)
+- Items matching `--exclude`
+- Files smaller than `--min-size`
+- Items deeper than `--max-depth`
+- Items beyond `--max-nodes`
 
-`--max-depth` / `--max-nodes` で省略が発生した場合は `truncated` が立ちます。
-走査を中止した場合は `cancelled` が立ち、途中までの結果を表示します。
+When `--max-depth` / `--max-nodes` omit items, `truncated` is set. When the scan
+is cancelled, `cancelled` is set and partial results are shown.
 
-## 8. エラーと不完全な結果
+## 8. Errors and incomplete results
 
-次のような場合は、取得できなかった項目をエラーとして記録します。
+In the following cases, items that could not be obtained are recorded as
+errors.
 
-- ディレクトリを開けない
-- ディレクトリの列挙中に I/O エラーが発生した
-- ファイル種別・メタデータを取得できない
-- `--follow-links` のリンク先を取得できない
-- 割当サイズを取得できない
+- A directory cannot be opened
+- An I/O error occurs during directory enumeration
+- File type / metadata cannot be obtained
+- The link target of `--follow-links` cannot be obtained
+- The allocated size cannot be obtained
 
-`error_count > 0` のとき、dskr は結果を「不完全」として扱います。
-テキスト / Markdown / HTML には警告を表示し、JSON では `incomplete` が
-`true` になります。
+When `error_count > 0`, dskr treats the result as "incomplete". Text / Markdown
+/ HTML show a warning, and JSON sets `incomplete` to `true`.
 
-エラー一覧はメモリ保護のため最大 1000 件まで保持します。全体のエラー数が
-それを超える場合は、JSON の `errors_truncated` が `true` になります。
+The error list keeps at most 1,000 entries to protect memory. If the total
+number of errors exceeds that, JSON `errors_truncated` becomes `true`.
 
 ## 9. mtime
 
-更新日時を取得できない場合は、UI では `-`、JSON では `null` になります。
-0 (1970年) として扱いません。
+If the modification time cannot be obtained, the UI shows `-` and JSON shows
+`null`. It is not treated as 0 (1970).
 
-## 10. du との比較
+## 10. Comparison with du
 
-同じディレクトリでも、次の違いにより `du` と一致しないことがあります。
+Even for the same directory, the following differences can prevent matching
+`du`.
 
-| 項目 | `du` | dskr |
+| Item | `du` | dskr |
 |---|---|---|
-| ディレクトリ自身のブロック | 含む | 含まない |
-| ハードリンクの allocated | 重複排除する | 重複排除する |
-| ハードリンクの logical | 通常は重複排除 | パスごとに加算 |
-| スパースファイル | `st_blocks` を使う | `st_blocks` を使う |
-| シンボリックリンク | 既定では辿らない | 既定では辿らない |
-| ファイルシステム境界 | `-x` で制限 | `-x` で制限 |
-| clone / reflink | ツール・FS依存 | 共有ブロックを判定しない |
+| Directory's own blocks | Included | Not included |
+| Hard-link allocated | Deduplicated | Deduplicated |
+| Hard-link logical | Usually deduplicated | Added per path |
+| Sparse files | Uses `st_blocks` | Uses `st_blocks` |
+| Symbolic links | Not followed by default | Not followed by default |
+| Filesystem boundaries | Restricted with `-x` | Restricted with `-x` |
+| clone / reflink | Tool / FS dependent | Shared blocks are not detected |
 
-`--metric logical` と `du --apparent-size` を比較する場合も、
-ディレクトリの扱いとハードリンクの logical の扱いが異なります。
+When comparing `--metric logical` with `du --apparent-size`, the treatment of
+directories and hard-link logical values also differs.
 
-## 11. 出力ごとの状態フィールド
+## 11. State fields per output
 
 JSON:
 
@@ -163,329 +174,361 @@ JSON:
 - `errors_truncated`
 - `blocked_folders`
 - `allocated_collected`
-- `mtime` (`null` 可)
+- `mtime` (may be `null`)
+- `errors[].code` (dskr reason code; schema 2)
 
-CSV の各行:
+Each CSV row:
 
-- `truncated` (そのノード)
-- `cancelled` (スキャン全体)
-- `scan_truncated` (スキャン全体)
-- `scan_errors` (スキャン全体)
-- `allocated_collected` (スキャン全体)
-- `scan_blocked` (スキャン全体)
+- `truncated` (that node)
+- `cancelled` (whole scan)
+- `scan_truncated` (whole scan)
+- `scan_errors` (whole scan)
+- `allocated_collected` (whole scan)
+- `scan_blocked` (whole scan)
 - `schema_version`
 
-## 12. 精度に関する既知の制約
+`schema_version` is shared by JSON and CSV (B-07-share). In schema 2,
+`errors[]` changed to `path` + `code` (1 used `path` + `message`). See the README
+for the `code` value range.
 
-- APFS クローン / Btrfs・XFS reflink の共有ブロックは重複排除しません。
-- ディレクトリ自身の割当ブロックは合計に含めません。
-- ハードリンクの logical はパスごとに加算します。
-- Windows ネットワークでは allocated を取得しません。
-- 走査中にファイルが変更された場合、結果は各メタデータ取得時点の
-  スナップショットです。
-- ファイルシステムや OS が報告するメタデータの精度を超えることはできません。
+## 12. Known accuracy limitations
 
-## 13. 0.3.0 の決定事項
+- Shared blocks of APFS clones / Btrfs / XFS reflinks are not deduplicated.
+- The directory's own allocated blocks are not included in totals.
+- Hard-link logical values are added per path.
+- Allocated is not obtained on Windows networks.
+- If files change during the scan, the result is a snapshot taken at each
+  metadata read.
+- dskr cannot exceed the accuracy of the metadata reported by the filesystem or
+  OS.
 
-以下は 0.3.0 時点の仕様として確定します。
+## 13. Decisions as of 0.3.0
 
-| 項目 | 決定 |
+The following were fixed as the specification as of 0.3.0.
+
+| Item | Decision |
 |---|---|
-| ディレクトリ自身の割当ブロック | 合計に含めない |
-| APFS クローン / Btrfs・XFS reflink | 共有ブロックの重複排除をしない |
-| ハードリンクの allocated | 実体ごとに1回 |
-| ハードリンクの logical | パスごとに加算 |
-| `--follow-links` で辿ったリンクの削除 | 拒否する |
-| Windows ネットワークの allocated | 取得しない (`allocated_collected=false`) |
+| Directory's own allocated blocks | Not included in totals |
+| APFS clone / Btrfs / XFS reflink | Shared blocks are not deduplicated |
+| Hard-link allocated | Once per underlying file |
+| Hard-link logical | Added per path |
+| Deletion of links followed with `--follow-links` | Refused |
+| Windows network allocated | Not obtained (`allocated_collected=false`) |
 
-これらの変更は、数値の意味が変わるため、将来変更する場合はマイナーバージョン
-アップとして扱います。
+These changes alter the meaning of the numbers, so any future change is treated
+as a minor version upgrade.
 
-> この表は 0.3.0 時点の履歴です。現在は Windows 11 のローカル NTFS に限り、
-> `--follow-links` で辿ったリンクノードもリンク自身だけを削除できます。
-> Windows 以外では 0.3.0 と同じく拒否します。詳細は「15. 削除時の同一性検証」を
-> 参照してください。
+> This table is history as of 0.3.0. Currently, only on Windows 11 / local NTFS,
+link nodes followed with `--follow-links` can be deleted as the link itself
+only. On non-Windows platforms, deletion is refused as in 0.3.0. See
+"15. Identity verification during deletion" for details.
 
-## 14. 0.4.0 の変更
+## 14. Changes in 0.4.0
 
-- JSON / CSV の出力処理を反復化しました。出力順・スキーマは変わりません。
-- ハードリンクの allocated は、ルートからのパス順で決定的な代表パスへ集約します。
-  全体合計は変わりませんが、フォルダ別の allocated の計上先が変わる場合があります。
-- TUI 削除の失敗系・部分削除・走査中・ルート拒否の回帰テストを追加しました。
-- ベンチマークで gdu / dua / ncdu を任意比較できるようにしました。
-  外部ツールは同梱せず、自動インストールもしません。
+- JSON / CSV output was made iterative. The output order and schema did not
+  change.
+- Hard-link allocated is aggregated to a deterministic representative path in
+  path order from the root. The overall total does not change, but the folder to
+  which allocated is attributed may change.
+- Regression tests were added for TUI deletion failure, partial deletion, scan
+  in progress, and root refusal.
+- gdu / dua / ncdu can optionally be compared in benchmarks. External tools are
+  not bundled and are never installed automatically.
 
-## 15. 削除時の同一性検証
+## 15. Identity verification during deletion
 
-TUI で `--allow-delete` を指定した場合、走査時に各ノードのファイル ID を
-記録し、削除直前に再取得して照合します。
+When `--allow-delete` is specified in the TUI, dskr records each node's file
+identity during the scan and re-reads it immediately before deletion for
+comparison.
 
-- Unix は `(device, inode)`、Windows は `(volume serial, file index)` を使います。
-- リンク・ジャンクションはリンク自身の ID を記録し、リンク先の ID とは
-  比較しません。削除するのもリンク自身だけです。走査時のリンク種別も保持し、
-  ID が再利用されてもリンク ⇔ 通常ファイルの種類変更を拒否します。
-- ファイル ID の収集は `--allow-delete` 時だけ行います。通常の TUI 走査と
-  ヘッドレス出力では収集しません。ID とリンク種別はノードごとに保持するため、
-  `--allow-delete` では 100 万ノードあたり約 17 MiB の追加メモリを使います。
-- 次の場合は削除を拒否します。エラーはそれぞれ区別して表示します。
-  - 走査時にファイル ID を取得できなかった
-  - 削除時にファイル ID を取得できなかった
-  - 走査時と削除時のファイル ID が一致しなかった
-- ネットワークプロファイル (`--profile network`、Windows の UNC /
-  ネットワークドライブ) では、`--allow-delete` を指定してもファイル ID を
-  収集しません。ルート・ディレクトリ・ファイル・リンクのすべてが
-  `UNKNOWN` になり、削除を拒否します。追加のネットワーク往復と、
-  サーバ依存で不安定な ID を避けるためです。Windows のネットワークパスは
-  `--profile local` を明示しても同様です。
-- Unix / macOS では、ルートがローカルFSでも配下のマウント境界を検出します。
-  子の `st_dev` が親と異なる場合にそのファイルシステムを分類し、ネットワーク
-  FS 配下ではルート・ディレクトリ・ファイル・リンクの ID を収集しません。
-  ネットワークFS配下では、さらに内側にローカルマウントがあっても ID 収集を
-  再許可しません。
-- `st_dev` はマウントポイントの一意な識別子ではなく、ファイルシステム分類の
-  キャッシュキーとしてのみ使います。bind mount など複数のマウントポイントが
-  同じ `st_dev` を共有する場合、同じファイルシステム実体なので分類も共有します。
-  同じ `st_dev` の分類は最初に確定した `FsInfo`（`class` と
-  `local_only_network` の組）をスキャン中使い続けます。
-- Linux は `statfs().f_type` のネットワーク一覧とローカルFSホワイトリストで
-  分類します。macOS は明確なネットワーク名を先に判定し、次に `MNT_LOCAL`、
-  最後に `Unknown` とします。FUSE / autofs など種別だけでは判断できない FS は
-  `Unknown` として削除を拒否します。
-- `--local-only` は既存のネットワーク判定を別に保持します。FUSE / 9p /
-  autofs は `--local-only` では従来どおり除外し、ID 収集では `Unknown` として
-  扱います。
-- ID を返さない特殊なファイルシステムでも `UNKNOWN` として扱い、削除を
-  拒否します。
+- Unix uses `(device, inode)`; Windows uses `(volume serial, file index)`.
+- Links / junctions record the identity of the link itself and are not compared
+  with the target's identity. Only the link itself is deleted. The link kind
+  recorded during the scan is also kept, so a change between link and regular
+  file is refused even if the identity is reused.
+- File identities are collected only with `--allow-delete`. Normal TUI scans and
+  headless output do not collect them. Identities and link kinds are kept per
+  node, so `--allow-delete` uses about 17 MiB of additional memory per million
+  nodes.
+- Deletion is refused in the following cases. The errors are shown separately.
+  - The file identity could not be obtained during the scan
+  - The file identity could not be obtained during deletion
+  - The file identity during the scan and during deletion did not match
+- In the network profile (`--profile network`, or Windows UNC / network drives),
+  file identities are not collected even with `--allow-delete`. The root,
+  directories, files, and links all become `UNKNOWN`, and deletion is refused.
+  This avoids extra network round trips and server-dependent unstable
+  identities. The same applies to Windows network paths even when
+  `--profile local` is specified.
+- On Unix / macOS, mount boundaries under the root are detected even when the
+  root is a local filesystem. When a child's `st_dev` differs from its parent,
+  that filesystem is classified, and identities of the root, directories,
+  files, and links under network filesystems are not collected. Under a network
+  filesystem, identity collection is not re-enabled even if a local mount exists
+  further inside.
+- `st_dev` is not a unique identifier of a mount point; it is used only as a
+  cache key for filesystem classification. When multiple mount points such as
+  bind mounts share the same `st_dev`, they are the same filesystem entity and
+  share the classification. For the same `st_dev`, the first determined
+  `FsInfo` (the pair of `class` and `local_only_network`) is used for the rest
+  of the scan.
+- Linux classifies using `statfs().f_type` network lists and a local-filesystem
+  allowlist. macOS first checks well-known network names, then `MNT_LOCAL`, and
+  finally `Unknown`. Filesystems such as FUSE / autofs that cannot be determined
+  from the type alone are treated as `Unknown` and deletion is refused.
+- `--local-only` keeps its existing network detection separately. FUSE / 9p /
+  autofs are still excluded by `--local-only` as before, and are treated as
+  `Unknown` for identity collection.
+- Special filesystems that do not return identities are also treated as
+  `UNKNOWN` and deletion is refused.
 
-### Windows 11 のハンドルベース削除
+### Windows 11 handle-based deletion
 
-Windows 11 のローカル NTFS 上の通常ファイルは、`CreateFileW` で削除用
-ハンドルを開き、同じハンドルで以下を検証してから
-`SetFileInformationByHandle(FileDispositionInfo)` を実行します。
+Regular files on Windows 11 / local NTFS are opened with a deletion handle via
+`CreateFileW`, verified on the same handle, and then
+`SetFileInformationByHandle(FileDispositionInfo)` is executed.
 
-- 走査時の 64-bit FileId (volume serial + file index) と一致
-- ディレクトリ属性がない
-- 再解析ポイント属性がない
-- `FILE_ATTRIBUTE_READONLY` がない
+- Matches the 64-bit FileId (volume serial + file index) recorded during the
+  scan
+- Has no DIRECTORY attribute
+- Has no reparse point attribute
+- Has no `FILE_ATTRIBUTE_READONLY`
 - `nNumberOfLinks == 1`
-- ファイルシステム名が `NTFS`
+- The filesystem name is `NTFS`
 
-ハンドルは次の条件で開きます。
+The handle is opened under the following conditions:
 
-- `DELETE` のみ
+- `DELETE` only
 - `FILE_SHARE_READ | FILE_SHARE_WRITE`
 - `FILE_FLAG_OPEN_REPARSE_POINT`
-- `FILE_FLAG_BACKUP_SEMANTICS` なし
-- `FILE_FLAG_DELETE_ON_CLOSE` なし
+- No `FILE_FLAG_BACKUP_SEMANTICS`
+- No `FILE_FLAG_DELETE_ON_CLOSE`
 
-ハンドル取得、情報取得、検証、disposition のいずれかが失敗した場合は削除を
-拒否し、path-based 削除へフォールバックしません。disposition 成功後の
-`CloseHandle` 失敗は、削除指示成功・ハンドル解放状態不明として区別します。
+If handle acquisition, information retrieval, verification, or disposition
+fails, deletion is refused and dskr does not fall back to path-based deletion.
+If `CloseHandle` fails after a successful disposition, it is distinguished as
+"delete request succeeded, handle-release state unknown".
 
-`CloseHandle` 成功後も、対象パスを `symlink_metadata` で再確認します。
-`NotFound` のときだけ削除完了とし、次の場合は `Unknown` とします。
+Even after `CloseHandle` succeeds, dskr re-checks the target path with
+`symlink_metadata`. Deletion is complete only on `NotFound`; the following cases
+are `Unknown`.
 
-- 同じ FileId が残っている (他のハンドルが開いている pending delete を含む)
-- 別の FileId に置き換わっている
-- FileId を取得できない
-- 対象の種類が変わっている
-- Access Denied / Sharing Violation など、状態を確定できない
+- The same FileId remains (including pending delete with another open handle)
+- It was replaced by a different FileId
+- The FileId cannot be obtained
+- The target kind has changed
+- The state cannot be determined (Access Denied / Sharing Violation, etc.)
 
-これは pending delete を成功として扱わないための best-effort 確認であり、
-TOCTOU を完全には排除しません。
+This is a best-effort check so that pending delete is not treated as success; it
+does not completely eliminate TOCTOU.
 
-通常ファイル経路は、ハードリンク、読み取り専用、リンク / 再解析ポイント、
-ディレクトリ、NTFS 以外を対象外とします。Windows 10、ReFS、FAT / exFAT、
-UNC / ネットワーク FS は未検証です。Windows の通常ディレクトリ、および
-Windows 以外のリンクは従来の path-based 経路を維持します。
+The regular-file path excludes hard links, read-only files, links / reparse
+points, directories, and non-NTFS filesystems. Windows 10, ReFS, FAT / exFAT,
+and UNC / network filesystems are not verified. Normal Windows directories and
+non-Windows links keep the existing path-based path.
 
-### Windows 11 のリンク / ジャンクションのハンドルベース削除
+### Windows 11 handle-based deletion of links / junctions
 
-Windows 11 のローカル NTFS 上のファイルシンボリックリンク、
-ディレクトリシンボリックリンク、ジャンクションは、リンク自身の削除用
-ハンドルを開き、同じハンドルで検証してから
-`SetFileInformationByHandle(FileDispositionInfo)` を実行します。リンク先は
-開きません。
+File symbolic links, directory symbolic links, and junctions on Windows 11 /
+local NTFS are opened with a deletion handle to the link itself, verified on the
+same handle, and then `SetFileInformationByHandle(FileDispositionInfo)` is
+executed. The link target is not opened.
 
-ハンドルは次の条件で開きます。
+The handle is opened under the following conditions:
 
-- `DELETE` のみ
+- `DELETE` only
 - `FILE_SHARE_READ | FILE_SHARE_WRITE`
 - `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`
-- `FILE_FLAG_DELETE_ON_CLOSE` なし
+- No `FILE_FLAG_DELETE_ON_CLOSE`
 
-同じハンドルで以下を検証します。
+The same handle is used to verify:
 
-- 走査時の 64-bit FileId (volume serial + file index) と一致
-- `FILE_ATTRIBUTE_REPARSE_POINT` がある
-- 再解析タグと `FILE_ATTRIBUTE_DIRECTORY` の組み合わせが次のいずれか
-  - `IO_REPARSE_TAG_SYMLINK` + DIRECTORY なし (ファイルシンボリックリンク)
-  - `IO_REPARSE_TAG_SYMLINK` + DIRECTORY あり (ディレクトリシンボリックリンク)
-  - `IO_REPARSE_TAG_MOUNT_POINT` + DIRECTORY あり (ジャンクション)
-- `FILE_ATTRIBUTE_READONLY` がない
+- Matches the 64-bit FileId (volume serial + file index) recorded during the
+  scan
+- Has `FILE_ATTRIBUTE_REPARSE_POINT`
+- The combination of reparse tag and `FILE_ATTRIBUTE_DIRECTORY` is one of:
+  - `IO_REPARSE_TAG_SYMLINK` + no DIRECTORY (file symbolic link)
+  - `IO_REPARSE_TAG_SYMLINK` + DIRECTORY (directory symbolic link)
+  - `IO_REPARSE_TAG_MOUNT_POINT` + DIRECTORY (junction)
+- Has no `FILE_ATTRIBUTE_READONLY`
 - `nNumberOfLinks == 1`
-- ファイルシステム名が `NTFS`
-- `--follow-links` で `File` / `Dir` として記録されたリンクは、走査時の種別と
-  `FILE_ATTRIBUTE_DIRECTORY` が一致する (`NodeKind::Other` のリンクは
-  ファイルリンク / ディレクトリリンク / ジャンクションのいずれかを許可)
+- The filesystem name is `NTFS`
+- For links recorded as `File` / `Dir` with `--follow-links`, the kind recorded
+  during the scan matches `FILE_ATTRIBUTE_DIRECTORY` (`NodeKind::Other` links
+  may be a file link / directory link / junction)
 
-`IO_REPARSE_TAG_SYMLINK` / `IO_REPARSE_TAG_MOUNT_POINT` 以外のタグ、
-DIRECTORY 属性が一致しない組み合わせ、ハードリンク数が 1 でないリンク、
-READONLY のリンク、NTFS 以外のリンクは拒否します。OneDrive プレースホルダ等の
-未知の再解析ポイントも拒否します。
+Tags other than `IO_REPARSE_TAG_SYMLINK` / `IO_REPARSE_TAG_MOUNT_POINT`,
+combinations whose DIRECTORY attribute does not match, links with a hard-link
+count other than 1, READONLY links, and non-NTFS links are refused. Unknown
+reparse points such as OneDrive placeholders are also refused.
 
-ハンドル取得、情報取得、検証、disposition のいずれかが失敗した場合は削除を
-拒否し、`DeleteFileW` / `RemoveDirectoryW` などの path-based 削除へ
-フォールバックしません。disposition 成功後の `CloseHandle` 失敗は、
-削除指示成功・ハンドル解放状態不明として区別します。
+If handle acquisition, information retrieval, verification, or disposition
+fails, deletion is refused and dskr does not fall back to path-based deletion
+such as `DeleteFileW` / `RemoveDirectoryW`. If `CloseHandle` fails after a
+successful disposition, it is distinguished as "delete request succeeded,
+handle-release state unknown".
 
-リンク / ジャンクションも、`CloseHandle` 成功後に対象のリンク自身のパスを
-再確認します。`NotFound` のときだけ削除完了とし、リンクが残る場合や状態を
-確定できない場合は `Unknown` とします。リンク先の実データは削除しません。
-この確認は best-effort であり、TOCTOU を完全には排除しません。
+For links / junctions too, after `CloseHandle` succeeds, dskr re-checks the path
+of the link itself. Deletion is complete only on `NotFound`; if the link remains
+or the state cannot be determined, it is `Unknown`. The link target's actual
+data is not deleted. This check is best-effort and does not completely eliminate
+TOCTOU.
 
-`IO_REPARSE_TAG_MOUNT_POINT` は DIRECTORY 属性ありのジャンクションとして
-扱います。ボリューム マウント ポイントは個別に検証していません。削除するのは
-再解析ポイント自身で、リンク先のボリュームや内容は削除しません。
+`IO_REPARSE_TAG_MOUNT_POINT` is treated as a junction with the DIRECTORY
+attribute. Volume mount points are not individually verified. Only the reparse
+point itself is deleted; the target volume and contents are not deleted.
 
-Windows 10、ReFS、FAT / exFAT、UNC / ネットワーク FS は未検証です。
-Windows のリンクとして記録されていない特殊ファイルは、従来の path-based
-経路を維持します。
+Windows 10, ReFS, FAT / exFAT, and UNC / network filesystems are not verified.
+Special files not recorded as Windows links keep the existing path-based path.
 
-### ディレクトリ削除の範囲
+### Scope of directory deletion
 
-0.5.x では通常ディレクトリの再帰削除を行いません。削除できるのは空の
-ディレクトリだけです。`fs::remove_dir` (Unix の `rmdir` / Windows の
-`RemoveDirectoryW`) を使い、`remove_dir_all` は使いません。
+0.5.x does not perform recursive deletion of normal directories. Only empty
+directories can be deleted. dskr uses `fs::remove_dir` (Unix `rmdir` / Windows
+`RemoveDirectoryW`) and does not use `remove_dir_all`.
 
-- 空でないディレクトリ、隠し項目・除外項目・走査上限外の項目を含む
-  ディレクトリは削除しません。表示されていなくても、ファイルシステム上に
-  項目があれば削除は失敗し、何も削除されません。
-- マウントポイントは `EBUSY` などで削除に失敗します。マウントポイントを
-  含むディレクトリは非空のため削除されません。これにより、スキャン時に
-  見えていないマウントや別ボリュームへ削除範囲が広がりません。
-- `--follow-links` でリンク経由で到達した子孫は削除しません。リンク自身の
-  削除は、既存の検証済み経路 (Windows 11 / ローカル NTFS のリンク、
-  Unix の空リンク) だけを許可します。
-- OS のルート、システムディレクトリ、ホームディレクトリ本体などの保護パスは
-  削除しません。保護範囲は Exact (そのパス自身) と Subtree (配下すべて) を
-  区別します。
+- Non-empty directories, and directories containing hidden items, excluded
+  items, or items outside the scan limit, are not deleted. Even if they are not
+  displayed, if an item exists on the filesystem, deletion fails and nothing is
+  deleted.
+- Mount points fail to delete with `EBUSY` and similar. Directories containing
+  mount points are non-empty and are not deleted. This prevents the deletion
+  scope from expanding into mounts or other volumes that were not visible
+  during the scan.
+- Descendants reached through a link with `--follow-links` are not deleted.
+  Deleting the link itself is allowed only through the existing verified paths
+  (Windows 11 / local NTFS links, Unix empty links).
+- Protected paths such as the OS root, system directories, and the home
+  directory itself are not deleted. The protection scope distinguishes Exact
+  (the path itself) from Subtree (everything below it).
 
-### 残存する TOCTOU リスク
+### Remaining TOCTOU risks
 
-ファイル ID の検証と実際の削除は別の操作です。検証後、削除するまでの間に
-対象が置き換わる可能性は完全には排除できません。
+File identity verification and the actual deletion are separate operations. It
+is impossible to completely eliminate the possibility that the target is
+replaced between verification and deletion.
 
-Windows 11 のローカル NTFS 通常ファイルとリンク / ジャンクションでは、
-`CreateFileW` で開いた同一ハンドルに対して ID 検証と
-`SetFileInformationByHandle` を行うため、開いた後のパス再解決による
-置き換えは防げます。ただし、走査時からハンドルを開くまでの間に FileId が
-再利用された場合は、ID の一致だけでは検出できません。
+For regular files and links / junctions on Windows 11 / local NTFS, identity
+verification and `SetFileInformationByHandle` are performed on the same handle
+opened with `CreateFileW`, so replacement through path re-resolution after the
+open is prevented. However, if a FileId is reused between the scan and opening
+the handle, an identity match alone cannot detect it.
 
-Unix には移植性のある「ID を比較してから同じ対象を原子的に unlink する」
-API がありません。Windows のディレクトリ・リンクとして記録されていない
-特殊ファイルもパスベースです。これらは検証直後に削除することで競合窓を
-最小化しています。0.5.x では再帰削除を行わないため、`remove_dir_all` に
-よるマウント越境は発生しません。
+Unix has no portable API to "atomically unlink the same target after comparing
+identities". Special files not recorded as Windows directories / links are also
+path-based. These minimize the race window by deleting immediately after
+verification. Because 0.5.x does not perform recursive deletion, mount crossing
+through `remove_dir_all` does not occur.
 
-`--follow-links` のリンク祖先は、走査時の記録と削除時の祖先検査の両方で
-拒否します。ただし、祖先検査と `unlink` / `rmdir` の間に対象や祖先が
-置き換わる競合は完全には排除できません。ディレクトリ削除は空のみなので
-再帰的な越境は起きませんが、ファイル削除では同じ inode へのパス差し替えを
-検出できない場合があります。走査ルートのパス自体に含まれる中間リンクは、
-利用者が指定したパスとして扱います。完全な対策は 0.6.0 のハンドル相対削除で
-行います。
+Link ancestors of `--follow-links` are refused both by the record from the scan
+and by the ancestor check at deletion time. However, it is impossible to
+completely eliminate races where the target or an ancestor is replaced between
+the ancestor check and `unlink` / `rmdir`. Directory deletion is empty-only, so
+recursive crossing does not occur, but file deletion may fail to detect a path
+swap to the same inode. Intermediate links contained in the scan root path are
+treated as the path specified by the user. Complete countermeasures will be
+provided by handle-relative deletion in 0.6.0.
 
-0.5.x では再帰削除がないため、複数対象の一部削除は発生しません。状態不明は
-Windows の `CloseHandle` 失敗や pending delete などで発生し得ます。
+Because 0.5.x has no recursive deletion, partial deletion of multiple targets
+does not occur. Unknown final states can occur due to Windows `CloseHandle`
+failure or pending delete.
 
-また、OS が削除直後に同じ inode / file index を再利用した場合、ID の比較だけでは
-新しいファイルと元のファイルを区別できません。リンク種別やファイル種別が変わった
-場合は種類チェックで拒否しますが、同じ種類のファイルへ置き換わり、かつ ID が
-再利用された場合は検出できない残存リスクがあります。
+Also, if the OS reuses the same inode / file index immediately after deletion,
+comparing identities alone cannot distinguish the new file from the original.
+Changes in link kind or file kind are refused by the kind check, but there is a
+remaining risk if the target is replaced by the same kind of file and the
+identity is reused.
 
-ファイルシステムの分類は走査時点の `statfs` と `st_dev` に基づきます。走査中に
-マウントが追加・削除・差し替えられた場合、その後の分類は走査開始時と異なる
-可能性があります。削除時にはファイル ID を再検証するため、別の実体へ
-置き換わっていれば拒否されますが、走査中のマウント変更自体を検出するものでは
-ありません。
+Filesystem classification is based on `statfs` and `st_dev` at scan time. If
+mounts are added, removed, or replaced during the scan, later classification may
+differ from the start of the scan. Deletion re-verifies file identities, so a
+replacement with a different entity is refused, but mount changes during the
+scan are not themselves detected.
 
-## 16. 深い階層の JSON / CSV 出力
+## 16. Deep JSON / CSV output
 
-JSON / CSV は再帰ではなく明示的なスタックで preorder 出力します。ノード数に
-比例したメモリで動作し、階層の深さによるスタックオーバーフローは起きません。
+JSON / CSV output uses an explicit stack rather than recursion, in preorder.
+Memory usage is proportional to the number of nodes, and stack overflow from
+deep hierarchies does not occur.
 
-- JSON の `tree` は親ノードの `children` 配列に子を格納します。
-- CSV はヘッダーに続き、ルート、子の順で 1 行 1 ノードを出力します。
-- CSV の `path` はルートからのフルパスです。パス構築には再利用する 1 本の
-  バッファを使い、行ごとの `join` による再確保を避けています。出力内容は
-  従来と同一です。
-- JSON は型付き構造体で全体を再解析し、型・親子関係・兄弟順・特殊文字・
-  `incomplete` / `errors_truncated` を検証しています。10,000 階層は専用の
-  64 MiB スタックで完全パースし、最深ノードへの到達も検証しています。
-- CSV は行数と最深パスを検証しています。
-- 深い階層では CSV の各行が長くなるため、出力サイズは
-  `ノード数 × 深さ` のオーダーになり得ます。これは出力形式上の性質です。
-- ファイル名が UTF-8 でない場合、JSON / CSV では `to_string_lossy` により
-  置換文字を含む表現になります。パス自体は OS 上では変更しません。
+- JSON `tree` stores children in the parent node's `children` array.
+- CSV outputs one node per line after the header, starting with the root and
+  then children.
+- CSV `path` is the full path from the root. Path building reuses a single
+  buffer to avoid reallocating with `join` per row. The output content is
+  unchanged.
+- JSON is fully re-parsed with typed structures to verify types, parent-child
+  relationships, sibling order, special characters, `incomplete` /
+  `errors_truncated`. A 10,000-level hierarchy is fully parsed with a dedicated
+  64 MiB stack, and reaching the deepest node is also verified.
+- CSV verifies the row count and the deepest path.
+- In deep hierarchies each CSV row becomes longer, so the output size can be on
+  the order of `nodes × depth`. This is a property of the output format.
+- If a file name is not UTF-8, JSON / CSV use `to_string_lossy`, which produces
+  replacement characters. The path itself is not changed on the OS.
 
-## 17. 0.5.0 の変更
+## 17. Changes in 0.5.0
 
-- TUI の削除前に、走査時のファイル ID とリンク種別を再検証するようにしました。
-  置き換え・ID 取得失敗・種類変更は削除を拒否します。
-- ディレクトリ削除はディレクトリ自身の ID のみを検証し、中身は削除実行時点の
-  状態を削除する仕様を明記しました。
-- JSON / CSV の深い階層テストを強化し、10,000 階層の JSON 再読込と
-  CSV の行数・最深パスを検証しました。
-- CSV のパス構築を再利用バッファに変更しました。出力内容は変わりません。
-- Linux 向け tar.gz / .deb / .rpm と macOS universal2 のダウンロード配布
-  パッケージを追加しました。ディストリビューションの公式リポジトリ向けでは
-  ありません。
-- 配布パッケージに musl libc / Rust 標準ライブラリのライセンス通知を追加しました。
+- Before TUI deletion, dskr now re-verifies the file identity and link kind
+  recorded during the scan. Replacement, identity retrieval failure, and kind
+  changes refuse deletion.
+- Documented that directory deletion verifies only the directory's own identity
+  and deletes the state of its contents at the time of deletion.
+- Strengthened deep-hierarchy tests for JSON / CSV, verifying re-reading
+  10,000-level JSON and the CSV row count / deepest path.
+- Changed CSV path building to reuse a buffer. Output content is unchanged.
+- Added downloadable Linux tar.gz / .deb / .rpm and macOS universal2 packages.
+  These are not for official distribution repositories.
+- Added musl libc / Rust standard library license notices to distribution
+  packages.
 
-## 18. 0.5.1 の変更
+## 18. Changes in 0.5.1
 
-- ファイルシステム分類を強化し、ネットワークマウントや不明なファイルシステム上で
-  ファイル識別情報を収集しないようにしました。
-- Windows 11 / ローカル NTFS の通常ファイル削除を、同一ハンドルで検証してから
-  `SetFileInformationByHandle(FileDispositionInfo)` を設定する方式に変更しました。
-- Windows 11 / ローカル NTFS のファイルシンボリックリンク、ディレクトリ
-  シンボリックリンク、ジャンクション削除も、リンク自身の同一ハンドルで検証する
-  方式に変更しました。リンク先は開かず、削除しません。
-- 削除対象の FileId・ボリューム・再解析タグ・DIRECTORY 属性・READONLY・
-  ハードリンク数・ファイルシステムを検証し、対象を安全に確認できない場合は
-  削除を拒否します。
-- Windows のハンドルベース削除に失敗した場合、`DeleteFileW` /
-  `RemoveDirectoryW` などの path-based 削除へフォールバックしません。
-- `--follow-links` で記録された Windows のリンクノードは、リンク先ではなく
-  リンク自身を削除するようにしました。
-- Windows 11 / ローカル NTFS 以外の環境、Windows 10、ReFS、FAT、exFAT、
-  UNC、通常ディレクトリの再帰削除、未対応の再解析ポイントは対象外です。
+- Strengthened filesystem classification so that file identities are not
+  collected on network mounts or unknown filesystems.
+- Changed Windows 11 / local NTFS regular-file deletion to verify on the same
+  handle and then set `SetFileInformationByHandle(FileDispositionInfo)`.
+- Changed Windows 11 / local NTFS file symbolic link, directory symbolic link,
+  and junction deletion to verify on the same handle of the link itself. The
+  link target is not opened or deleted.
+- Verifies the target's FileId, volume, reparse tag, DIRECTORY attribute,
+  READONLY, hard-link count, and filesystem, and refuses deletion when the target
+  cannot be confirmed safely.
+- If Windows handle-based deletion fails, dskr does not fall back to path-based
+  deletion such as `DeleteFileW` / `RemoveDirectoryW`.
+- Windows link nodes recorded with `--follow-links` now delete the link itself,
+  not the link target.
+- Environments other than Windows 11 / local NTFS, Windows 10, ReFS, FAT, exFAT,
+  UNC, recursive deletion of normal directories, and unsupported reparse points
+  are out of scope.
 
-## 19. 0.5.2 の削除安全性強化
+## 19. Deletion safety hardening in 0.5.2
 
-- 通常ディレクトリの再帰削除を停止し、空ディレクトリのみ削除するようにしました。
-- Unix / Windows の通常ディレクトリで `remove_dir_all` を使わないようにしました。
-- `--follow-links` のリンク経由の子孫削除を拒否するようにしました。
-- OS のルート、システムディレクトリ、ホームディレクトリ本体などの保護パスを
-  追加しました。ホーム配下の通常ファイルやプロジェクトは削除できます。
-- 削除結果を「拒否」「失敗」「一部削除」「状態不明」に区別するようにしました。
-- Windows のハンドルベース削除で、`CloseHandle` 後に pending delete を
-  best-effort で検出し、削除完了を確認できない場合は `Unknown` として扱う
-  ようにしました。`Unknown` ではツリーを detach せず、自動再試行しません。
-- UNC / ネットワーク / Unknown の削除拒否を維持しています。
-- 走査ルートがシンボリックリンク / ジャンクションの場合は `--allow-delete` を
-  無効化します。
-- pending delete の検出は `CloseHandle` 後の事後確認による best-effort であり、
-  TOCTOU を完全には排除しません。
-- 検証: ローカルの fmt / clippy / test / MSRV 1.85。Linux の tmpfs / bind mount
-  を用意したテストで、マウント境界を越えないことを確認。
-- Windows 11 Home 25H2 (10.0.26200) / NTFS で、非管理者・管理者の両方で
-  25 PASS、0 FAIL、4 SKIP。pending delete（通常ファイル、file symlink、
-  directory symlink、junction）を `Unknown` として扱い、ツリーを detach
-  しないことを確認しました。
-- 修正前の管理者環境では 21 PASS / 1 FAIL / 4 SKIP で pending delete を
-  確認していました。
-- macOS 実機検証は未実施です。
-- CI: Run `46108609825` 成功 (Linux / macOS / Windows、MSRV、パッケージ、
-  Linux マウントテスト)。Windows の pending delete テストも成功しました。
+- Stopped recursive deletion of normal directories; only empty directories are
+  deleted.
+- Stopped using `remove_dir_all` for normal Unix / Windows directories.
+- Refuses deletion of descendants reached through links with `--follow-links`.
+- Added protected paths such as the OS root, system directories, and the home
+  directory itself. Regular files and projects under the home directory can be
+  deleted.
+- Deletion results are now distinguished as "refused", "failed", "partially
+  deleted", and "unknown final state".
+- In Windows handle-based deletion, pending delete is detected best-effort after
+  `CloseHandle`, and cases where completion cannot be confirmed are treated as
+  `Unknown`. With `Unknown`, the tree is not detached and no automatic retry is
+  performed.
+- Maintains refusal of UNC / network / Unknown deletion.
+- Disables `--allow-delete` when the scan root is a symbolic link / junction.
+- Pending-delete detection is best-effort post-checking after `CloseHandle` and
+  does not completely eliminate TOCTOU.
+- Verification: local fmt / clippy / test / MSRV 1.85. Tests with Linux tmpfs /
+  bind mount confirmed that mount boundaries are not crossed.
+- On Windows 11 Home 25H2 (10.0.26200) / NTFS, 25 PASS, 0 FAIL, 4 SKIP as both
+  non-administrator and administrator. Confirmed that pending delete (regular
+  file, file symlink, directory symlink, junction) is treated as `Unknown` and
+  the tree is not detached.
+- In the administrator environment before the fix, 21 PASS / 1 FAIL / 4 SKIP
+  confirmed pending delete.
+- macOS real-hardware verification has not been performed.
+- CI: Run `46108609825` succeeded (Linux / macOS / Windows, MSRV, packages,
+  Linux mount tests). The Windows pending-delete test also succeeded.

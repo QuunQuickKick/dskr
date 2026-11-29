@@ -30,3 +30,37 @@
 ## 既知の制限・未検証（該当する場合）
 
 - 例: Windows 10、ReFS、FAT、exFAT、UNC、CloseHandle 失敗の強制検証など。
+
+## Summary (English)
+
+- Release notes are written in Japanese; this English summary is appended to
+  make the safety-critical information available to English readers. Do not
+  weaken or generalize the safety conditions in translation.
+- Keep this summary short, but always include the safety-critical points below.
+
+### Supported environment
+
+- Windows handle-based deletion applies to **Windows 11 / local NTFS only**.
+  It is not a general Windows deletion guarantee.
+- Out of scope: Windows 10, ReFS, FAT, exFAT, UNC / network drives, recursive
+  deletion of normal directories, and unsupported reparse points.
+- Even for releases that do not touch deletion, list user-visible environment
+  restrictions here.
+
+### Safety and supported scope
+
+- `--allow-delete` is an explicit intent to delete; it does not guarantee
+  deletion. Deletion is refused when verification fails (fail-closed).
+- 0.5.x does not perform recursive deletion; only empty directories can be
+  deleted.
+- Link targets are not deleted, and descendants reached through a link are not
+  deleted.
+- UNC / network / unknown filesystems are refused.
+- Deletion results distinguish success / refused / failed / partially deleted /
+  unknown final state. Unknown is never shown as success.
+
+### Verification
+
+- State the OS / filesystem / conditions verified on real hardware.
+- State the CI OSes and results, plus MSRV / fmt / clippy.
+- Write unverified items as "not verified"; do not treat them as PASS.

@@ -658,10 +658,56 @@ pub fn mtime_secs(md: &Metadata) -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// 優先度の適用 (ベストエフォート)。戻り値はユーザー向け警告文。
+// 優先度の適用 (ベストエフォート)。警告は型付きで返す (L1.5-C)。
 // ---------------------------------------------------------------------------
 
-pub fn apply_priority(nice: Option<i32>, io: Option<IoPriority>) -> Vec<String> {
+/// 優先度適用のユーザー向け警告。
+///
+/// reason code とパラメータだけを持ち、正本 (日本語) の文言は `message()` が
+/// 生成する。Locale 別の表示は l10n (`crate::l10n`) が担当する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriorityWarning {
+    /// nice 値を適用できなかった (権限不足)。
+    NiceApplyFailed,
+    /// ioprio による I/O 優先度の適用に失敗した。
+    IoPriorityApplyFailed,
+    /// macOS では I/O 優先度の制御に対応していない (nice のみ適用)。
+    IoPriorityUnsupportedOnMacos,
+    /// このプラットフォームでは I/O 優先度の制御に対応していない。
+    IoPriorityUnsupportedOnPlatform,
+    /// プロセス優先度を下げられなかった。
+    LowerPriorityFailed,
+}
+
+impl PriorityWarning {
+    /// 安定した reason code (英語のスネークケース)。
+    pub fn code(&self) -> &'static str {
+        match self {
+            PriorityWarning::NiceApplyFailed => "nice_apply_failed",
+            PriorityWarning::IoPriorityApplyFailed => "io_priority_apply_failed",
+            PriorityWarning::IoPriorityUnsupportedOnMacos => "io_priority_unsupported_on_macos",
+            PriorityWarning::IoPriorityUnsupportedOnPlatform => "io_priority_unsupported",
+            PriorityWarning::LowerPriorityFailed => "lower_priority_failed",
+        }
+    }
+
+    /// 正本 (日本語) の文言。Locale に依存しない固定文言。
+    pub fn message(&self) -> &'static str {
+        match self {
+            PriorityWarning::NiceApplyFailed => "nice 値を適用できませんでした (権限不足)",
+            PriorityWarning::IoPriorityApplyFailed => "I/O 優先度 (ioprio) を適用できませんでした",
+            PriorityWarning::IoPriorityUnsupportedOnMacos => {
+                "macOS では I/O 優先度の制御に未対応です (nice のみ適用)"
+            }
+            PriorityWarning::IoPriorityUnsupportedOnPlatform => {
+                "このプラットフォームでは I/O 優先度の制御に対応していません"
+            }
+            PriorityWarning::LowerPriorityFailed => "プロセス優先度を下げられませんでした",
+        }
+    }
+}
+
+pub fn apply_priority(nice: Option<i32>, io: Option<IoPriority>) -> Vec<PriorityWarning> {
     let mut warnings = Vec::new();
     #[cfg(unix)]
     {
@@ -693,18 +739,18 @@ pub fn apply_priority(nice: Option<i32>, io: Option<IoPriority>) -> Vec<String> 
 }
 
 #[cfg(unix)]
-fn unix_set_nice(n: i32) -> Result<(), String> {
+fn unix_set_nice(n: i32) -> Result<(), PriorityWarning> {
     use std::os::raw::c_int;
     let n = n.clamp(0, 19) as c_int;
     let ret = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, n) };
     if ret != 0 {
-        return Err("nice 値を適用できませんでした (権限不足)".into());
+        return Err(PriorityWarning::NiceApplyFailed);
     }
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn unix_set_io_priority(p: IoPriority) -> Result<Option<String>, String> {
+fn unix_set_io_priority(p: IoPriority) -> Result<Option<PriorityWarning>, PriorityWarning> {
     // ioprio_set(2): which=IOPRIO_WHO_PROCESS(1), who=0 (自分)
     // class: BEST_EFFORT=2 (level 7), IDLE=3 (level 0)
     let (class, level) = match p {
@@ -717,7 +763,7 @@ fn unix_set_io_priority(p: IoPriority) -> Result<Option<String>, String> {
     let who: libc::c_ulong = 0;
     let ret = unsafe { ioprio_set_syscall(which, who, data) };
     if ret != 0 {
-        return Ok(Some("I/O 優先度 (ioprio) を適用できませんでした".into()));
+        return Ok(Some(PriorityWarning::IoPriorityApplyFailed));
     }
     Ok(None)
 }
@@ -745,24 +791,20 @@ unsafe fn ioprio_set_syscall(
 }
 
 #[cfg(target_os = "macos")]
-fn unix_set_io_priority(_p: IoPriority) -> Result<Option<String>, String> {
+fn unix_set_io_priority(_p: IoPriority) -> Result<Option<PriorityWarning>, PriorityWarning> {
     // macOS の setiopolicy_np は定数値が公開ヘッダに依存し、検証できないまま
     // 推測値で呼ぶと意図しないポリシーを設定する恐れがあるため使用しない。
     // nice (setpriority) のみを適用する。
-    Ok(Some(
-        "macOS では I/O 優先度の制御に未対応です (nice のみ適用)".into(),
-    ))
+    Ok(Some(PriorityWarning::IoPriorityUnsupportedOnMacos))
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn unix_set_io_priority(_p: IoPriority) -> Result<Option<String>, String> {
-    Ok(Some(
-        "このプラットフォームでは I/O 優先度の制御に対応していません".into(),
-    ))
+fn unix_set_io_priority(_p: IoPriority) -> Result<Option<PriorityWarning>, PriorityWarning> {
+    Ok(Some(PriorityWarning::IoPriorityUnsupportedOnPlatform))
 }
 
 #[cfg(windows)]
-fn windows_lower_priority() -> Option<String> {
+fn windows_lower_priority() -> Option<PriorityWarning> {
     use windows_sys::Win32::System::Threading::PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentThread, ProcessPowerThrottling, SetPriorityClass,
@@ -772,7 +814,7 @@ fn windows_lower_priority() -> Option<String> {
     unsafe {
         let p = GetCurrentProcess();
         if SetPriorityClass(p, BELOW_NORMAL_PRIORITY_CLASS) == 0 {
-            return Some("プロセス優先度を下げられませんでした".into());
+            return Some(PriorityWarning::LowerPriorityFailed);
         }
         let t = GetCurrentThread();
         let _ = SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL);

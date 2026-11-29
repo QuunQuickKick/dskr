@@ -2,9 +2,10 @@ use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
-    collect_top, count, html_escape_pre, human_bytes, md_code, md_text, percent, root_kind_display,
-    EntryFilter, OutputOptions,
+    collect_top, count, html_escape_pre, human_bytes, md_code, md_text, percent, EntryFilter,
+    OutputOptions,
 };
+use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
 use crate::scan::engine::ScanOutcome;
 
@@ -16,64 +17,70 @@ pub(crate) fn write_markdown(
 ) -> io::Result<()> {
     let root = outcome.tree.node(outcome.tree.root);
     let total = opts.metric(root);
+    let t = crate::l10n::report_labels(opts.locale);
 
-    writeln!(w, "# ディスク使用量レポート: {}", md_code(&meta.root))?;
+    writeln!(w, "# {}: {}", t.h1, md_code(&meta.root))?;
     writeln!(w)?;
-    writeln!(w, "- 生成日時: {}", meta.generated_at)?;
+    writeln!(w, "- {}: {}", t.generated_at, meta.generated_at)?;
     writeln!(
         w,
-        "- 対象: {} ({})",
+        "- {}: {} ({})",
+        t.target,
         md_code(&meta.root),
-        root_kind_display(meta.root_kind)
+        root_kind_display(opts.locale, meta.root_kind)
     )?;
     writeln!(
         w,
-        "- 走査: {} 項目 / {} フォルダ / {:.2} 秒 / {} スレッド",
+        "- {}: {} {} / {} {} / {:.2} {} / {} {}",
+        t.scan,
         count(meta.entries),
+        t.entries_unit,
         count(meta.dirs),
+        t.folders_unit,
         meta.elapsed_ms as f64 / 1000.0,
-        meta.threads
+        t.seconds_unit,
+        meta.threads,
+        t.threads_unit
     )?;
     if meta.cancelled {
-        writeln!(w, "- **注意: 走査は中止されました (途中までの結果)**")?;
+        writeln!(w, "- **{}**", t.cancelled_note)?;
     }
     if meta.truncated {
-        writeln!(w, "- **注意: 深さ/件数の上限により一部が省略されています**")?;
+        writeln!(w, "- **{}**", t.truncated_note)?;
     }
     if meta.errors > 0 {
-        writeln!(
-            w,
-            "- **注意: アクセスできない項目があります。合計は不完全です**"
-        )?;
+        writeln!(w, "- **{}**", t.incomplete_note)?;
     }
     let blocked = outcome.tree.blocked_count();
     if blocked > 0 {
-        writeln!(
-            w,
-            "- **注意: -x / --local-only により対象外のフォルダが {} 件あります (中身は集計されません)**",
-            count(blocked)
-        )?;
+        writeln!(w, "- **{}**", blocked_note(opts.locale, blocked))?;
     }
     writeln!(w)?;
 
-    writeln!(w, "## サマリー")?;
+    writeln!(w, "## {}", t.summary)?;
     writeln!(w)?;
-    writeln!(w, "| 項目 | 値 |")?;
+    writeln!(w, "| {} | {} |", t.item, t.value)?;
     writeln!(w, "|---|---:|")?;
     writeln!(
         w,
-        "| 合計 ({}) | {} |",
+        "| {} ({}) | {} |",
+        t.total,
         opts.metric_label(),
         human_bytes(opts, total)
     )?;
     writeln!(
         w,
-        "| 合計 (見かけのサイズ) | {} |",
+        "| {} ({}) | {} |",
+        t.total,
+        match opts.locale {
+            crate::locale::Locale::Ja => "見かけのサイズ",
+            crate::locale::Locale::En => "apparent size",
+        },
         human_bytes(opts, root.total_logical)
     )?;
-    writeln!(w, "| ファイル数 | {} |", count(root.file_count))?;
-    writeln!(w, "| フォルダ数 | {} |", count(root.dir_count))?;
-    writeln!(w, "| エラー数 | {} |", count(meta.errors))?;
+    writeln!(w, "| {} | {} |", t.file_count, count(root.file_count))?;
+    writeln!(w, "| {} | {} |", t.folder_count, count(root.dir_count))?;
+    writeln!(w, "| {} | {} |", t.error_count, count(meta.errors))?;
     writeln!(w)?;
 
     let dirs = collect_top(
@@ -83,12 +90,16 @@ pub(crate) fn write_markdown(
         opts.top,
         opts.metric_alloc,
     );
-    writeln!(w, "## 容量の大きいフォルダ ({})", dirs.len())?;
+    writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
     if dirs.is_empty() {
-        writeln!(w, "(なし)")?;
+        writeln!(w, "{}", t.none)?;
     } else {
-        writeln!(w, "| 割合 | サイズ | ファイル数 | パス |")?;
+        writeln!(
+            w,
+            "| {} | {} | {} | {} |",
+            t.ratio, t.size, t.file_count, t.path
+        )?;
         writeln!(w, "|---:|---:|---:|---|")?;
         for e in &dirs {
             writeln!(
@@ -110,12 +121,12 @@ pub(crate) fn write_markdown(
         opts.top,
         opts.metric_alloc,
     );
-    writeln!(w, "## 容量の大きいファイル ({})", files.len())?;
+    writeln!(w, "## {} ({})", t.largest_files, files.len())?;
     writeln!(w)?;
     if files.is_empty() {
-        writeln!(w, "(なし)")?;
+        writeln!(w, "{}", t.none)?;
     } else {
-        writeln!(w, "| 割合 | サイズ | パス |")?;
+        writeln!(w, "| {} | {} | {} |", t.ratio, t.size, t.path)?;
         writeln!(w, "|---:|---:|---|")?;
         for e in &files {
             writeln!(
@@ -130,21 +141,25 @@ pub(crate) fn write_markdown(
     writeln!(w)?;
 
     if !outcome.errors.is_empty() {
-        writeln!(w, "## エラー")?;
+        writeln!(w, "## {}", t.error_count)?;
         writeln!(w)?;
         if (outcome.errors.len() as u64) < meta.errors {
             writeln!(
                 w,
-                "全 {} 件のうち先頭 {} 件を表示しています。",
-                meta.errors,
-                outcome.errors.len()
+                "{}.",
+                shown_note(opts.locale, meta.errors, outcome.errors.len())
             )?;
             writeln!(w)?;
         }
-        writeln!(w, "| パス | 内容 |")?;
+        writeln!(w, "| {} | {} |", t.path, t.contents)?;
         writeln!(w, "|---|---|")?;
         for e in &outcome.errors {
-            writeln!(w, "| {} | {} |", md_code(&e.path), md_text(&e.message))?;
+            writeln!(
+                w,
+                "| {} | {} |",
+                md_code(&e.path),
+                md_text(&crate::l10n::scan_error_message(opts.locale, &e.kind))
+            )?;
         }
         writeln!(w)?;
     }
@@ -152,7 +167,11 @@ pub(crate) fn write_markdown(
     if opts.depth > 0 {
         let tree = render_tree(outcome, meta, opts, false);
         writeln!(w, "<details>")?;
-        writeln!(w, "<summary>フォルダ構成 (深さ {})</summary>", opts.depth)?;
+        writeln!(
+            w,
+            "<summary>{}</summary>",
+            crate::l10n::folder_tree_summary(opts.locale, opts.depth)
+        )?;
         writeln!(w)?;
         writeln!(w, "<pre>")?;
         writeln!(w, "{}", html_escape_pre(tree.trim_end()))?;

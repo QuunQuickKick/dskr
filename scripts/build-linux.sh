@@ -40,7 +40,14 @@ EOF
 }
 
 fail() {
-    echo "エラー: $*" >&2
+    local message=$*
+    if [ -n "${ROOT_DIR:-}" ]; then
+        message=${message//"$ROOT_DIR"/<repo>}
+    fi
+    if [ -n "${HOME:-}" ]; then
+        message=${message//"$HOME"/\~}
+    fi
+    echo "エラー: $message" >&2
     exit 1
 }
 
@@ -130,8 +137,11 @@ RPM_TOP="$OUT_DIR/.rpmbuild-$PKG_NAME"
 
 DOCS=(
     README.md
+    README.ja.md
     USAGE.md
+    USAGE.ja.md
     ACCURACY.md
+    ACCURACY.ja.md
     LICENSE
     LICENSE-MUSL
     LICENSE-RUST-MIT
@@ -177,7 +187,8 @@ fi
 
 if [ "$DO_TEST" -eq 1 ]; then
     echo "==> cargo test --release --locked"
-    cargo test --release --locked
+    # cargo は再コンパイル時にパッケージの絶対パスを表示するため --quiet を使う。
+    cargo test --release --locked --quiet
 fi
 
 # 配布バイナリにビルド環境のローカルパスを残さない。
@@ -187,9 +198,9 @@ if [ -n "${RUSTFLAGS:-}" ]; then
 else
     export RUSTFLAGS="$REMAP"
 fi
-echo "==> RUSTFLAGS: $RUSTFLAGS"
+echo "==> RUSTFLAGS: path remapping enabled"
 echo "==> cargo build --release --locked --target $TARGET"
-cargo build --release --locked --target "$TARGET"
+cargo build --release --locked --target "$TARGET" --quiet
 
 [ -x "$BIN" ] || fail "生成物が見つかりません: $BIN"
 
@@ -262,7 +273,12 @@ EOF
     chmod 0644 "$DEB_ROOT/DEBIAN/control"
     DEB_FILE="$OUT_DIR/dskr_${VERSION}-1_${DEB_ARCH}.deb"
     rm -f "$DEB_FILE" "$DEB_FILE.sha256"
-    dpkg-deb --build --root-owner-group "$DEB_ROOT" "$DEB_FILE"
+    # dpkg-deb は --quiet を持たないため、出力先ディレクトリへ移動して
+    # 相対パスで実行し、ログにリポジトリの絶対パスを残さない。
+    (
+        cd "$OUT_DIR"
+        dpkg-deb --build --root-owner-group "$(basename "$DEB_ROOT")" "$(basename "$DEB_FILE")"
+    )
     write_sha256 "$DEB_FILE"
 fi
 
@@ -291,8 +307,11 @@ It provides a terminal UI and headless report/tree/flat/JSON/CSV output.
 rm -rf %{buildroot}
 install -Dm755 %{_sourcedir}/dskr %{buildroot}/usr/bin/dskr
 install -Dm644 %{_sourcedir}/README.md %{buildroot}/usr/share/doc/dskr/README.md
+install -Dm644 %{_sourcedir}/README.ja.md %{buildroot}/usr/share/doc/dskr/README.ja.md
 install -Dm644 %{_sourcedir}/USAGE.md %{buildroot}/usr/share/doc/dskr/USAGE.md
+install -Dm644 %{_sourcedir}/USAGE.ja.md %{buildroot}/usr/share/doc/dskr/USAGE.ja.md
 install -Dm644 %{_sourcedir}/ACCURACY.md %{buildroot}/usr/share/doc/dskr/ACCURACY.md
+install -Dm644 %{_sourcedir}/ACCURACY.ja.md %{buildroot}/usr/share/doc/dskr/ACCURACY.ja.md
 install -Dm644 %{_sourcedir}/LICENSE %{buildroot}/usr/share/licenses/dskr/LICENSE
 install -Dm644 %{_sourcedir}/LICENSE-MUSL %{buildroot}/usr/share/licenses/dskr/LICENSE-MUSL
 install -Dm644 %{_sourcedir}/LICENSE-RUST-MIT %{buildroot}/usr/share/licenses/dskr/LICENSE-RUST-MIT
@@ -303,8 +322,11 @@ install -Dm644 %{_sourcedir}/THIRD-PARTY-LICENSES.md %{buildroot}/usr/share/lice
 %attr(0755,root,root) /usr/bin/dskr
 %dir /usr/share/doc/dskr
 /usr/share/doc/dskr/README.md
+/usr/share/doc/dskr/README.ja.md
 /usr/share/doc/dskr/USAGE.md
+/usr/share/doc/dskr/USAGE.ja.md
 /usr/share/doc/dskr/ACCURACY.md
+/usr/share/doc/dskr/ACCURACY.ja.md
 %dir /usr/share/licenses/dskr
 /usr/share/licenses/dskr/LICENSE
 /usr/share/licenses/dskr/LICENSE-MUSL
@@ -320,7 +342,9 @@ EOF
     for doc in "${DOCS[@]}"; do
         cp "$ROOT_DIR/$doc" "$RPM_TOP/SOURCES/$doc"
     done
-    rpmbuild -bb \
+    # rpmbuild は --quiet でも実行コマンドを出さない。絶対パスの露出を避ける。
+    rpmbuild --quiet -bb \
+        --define "_buildhost localhost" \
         --define "_topdir $RPM_TOP" \
         --define "_sourcedir $RPM_TOP/SOURCES" \
         --define "_builddir $RPM_TOP/BUILD" \
@@ -339,7 +363,7 @@ fi
 echo
 echo "==> 完了"
 echo "  バージョン: $VERSION"
-echo "  出力先    : $OUT_DIR"
+echo "  出力先    : $(basename "$OUT_DIR")"
 for file in "$OUT_DIR"/*; do
     case "$file" in
         *.tar.gz|*.deb|*.rpm)

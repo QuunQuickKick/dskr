@@ -2,9 +2,10 @@ use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
 use super::{
-    ansi, collect_all, collect_top, count, human_bytes, percent, root_kind_display, sanitize,
-    sort_children_for, sort_entries, EntryFilter, OutputOptions,
+    ansi, collect_all, collect_top, count, human_bytes, percent, sanitize, sort_children_for,
+    sort_entries, EntryFilter, OutputOptions,
 };
+use crate::l10n::{blocked_note, root_kind_display, text_errors_header};
 use crate::report::ReportMeta;
 use crate::scan::engine::ScanOutcome;
 use crate::scan::node::{NodeKind, Tree};
@@ -19,75 +20,87 @@ pub(crate) fn write_report(
     let root = outcome.tree.node(outcome.tree.root);
     let total = opts.metric(root);
     let color = opts.color;
+    let t = crate::l10n::report_labels(opts.locale);
+    let l = |ja: &'static str, en: &'static str| -> String {
+        // 桁合わせ用のラベル列 (表示幅 11 + ": ")。
+        let s = match opts.locale {
+            crate::locale::Locale::Ja => ja,
+            crate::locale::Locale::En => en,
+        };
+        let pad = 11usize.saturating_sub(unicode_width::UnicodeWidthStr::width(s));
+        format!("{s}{}: ", " ".repeat(pad))
+    };
 
-    writeln!(w, "{}", ansi("dskr レポート", "1", color))?;
-    writeln!(w, "対象       : {}", sanitize(&meta.root))?;
-    writeln!(w, "種類       : {}", root_kind_display(meta.root_kind))?;
-    writeln!(w, "生成日時   : {}", meta.generated_at)?;
+    writeln!(w, "{}", ansi(t.title, "1", color))?;
+    writeln!(w, "{}{}", l(t.target, t.target), sanitize(&meta.root))?;
     writeln!(
         w,
-        "走査       : {} 項目 / {} フォルダ / {:.2} 秒 / {} スレッド",
-        count(meta.entries),
-        count(meta.dirs),
-        meta.elapsed_ms as f64 / 1000.0,
-        meta.threads
+        "{}{}",
+        l(t.kind, t.kind),
+        root_kind_display(opts.locale, meta.root_kind)
     )?;
     writeln!(
         w,
-        "合計       : {} ({}) / {} (見かけのサイズ)",
+        "{}{}",
+        l(t.generated_at, t.generated_at),
+        meta.generated_at
+    )?;
+    writeln!(
+        w,
+        "{}{} {} / {} {} / {:.2} {} / {} {}",
+        l(t.scan, t.scan),
+        count(meta.entries),
+        t.entries_unit,
+        count(meta.dirs),
+        t.folders_unit,
+        meta.elapsed_ms as f64 / 1000.0,
+        t.seconds_unit,
+        meta.threads,
+        t.threads_unit
+    )?;
+    let metric = opts.metric_label();
+    let apparent = match opts.locale {
+        crate::locale::Locale::Ja => "見かけのサイズ",
+        crate::locale::Locale::En => "apparent size",
+    };
+    writeln!(
+        w,
+        "{}{} ({metric}) / {} ({apparent})",
+        l(t.total, t.total),
         human_bytes(opts, total),
-        opts.metric_label(),
         human_bytes(opts, root.total_logical)
     )?;
     writeln!(
         w,
-        "ファイル   : {}   フォルダ: {}   エラー: {}",
+        "{}{}   {}: {}   {}: {}",
+        l(t.files, t.files),
         count(root.file_count),
+        match opts.locale {
+            crate::locale::Locale::Ja => "フォルダ",
+            crate::locale::Locale::En => "Folders",
+        },
         count(root.dir_count),
+        match opts.locale {
+            crate::locale::Locale::Ja => "エラー",
+            crate::locale::Locale::En => "Errors",
+        },
         count(meta.errors)
     )?;
     if meta.cancelled {
-        writeln!(
-            w,
-            "{}",
-            ansi("注意: 走査は中止されました (途中までの結果)", "33", color)
-        )?;
+        writeln!(w, "{}", ansi(t.cancelled_note, "33", color))?;
     }
     if meta.truncated {
-        writeln!(
-            w,
-            "{}",
-            ansi(
-                "注意: 深さ/件数の上限により一部が省略されています",
-                "33",
-                color
-            )
-        )?;
+        writeln!(w, "{}", ansi(t.truncated_note, "33", color))?;
     }
     if meta.errors > 0 {
-        writeln!(
-            w,
-            "{}",
-            ansi(
-                "注意: アクセスできない項目があります。合計は不完全です",
-                "33",
-                color
-            )
-        )?;
+        writeln!(w, "{}", ansi(t.incomplete_note, "33", color))?;
     }
     let blocked = outcome.tree.blocked_count();
     if blocked > 0 {
         writeln!(
             w,
             "{}",
-            ansi(
-                &format!(
-                    "注意: -x / --local-only により対象外のフォルダが {} 件あります (中身は集計されません)",
-                    count(blocked)
-                ),
-                "33",
-                color
-            )
+            ansi(&blocked_note(opts.locale, blocked), "33", color)
         )?;
     }
 
@@ -103,13 +116,13 @@ pub(crate) fn write_report(
         w,
         "{}",
         ansi(
-            &format!("容量の大きいフォルダ ({}):", dirs.len()),
+            &format!("{} ({}):", t.largest_folders, dirs.len()),
             "1",
             color
         )
     )?;
     if dirs.is_empty() {
-        writeln!(w, "  (なし)")?;
+        writeln!(w, "  {}", t.none)?;
     }
     for e in &dirs {
         writeln!(
@@ -134,13 +147,13 @@ pub(crate) fn write_report(
         w,
         "{}",
         ansi(
-            &format!("容量の大きいファイル ({}):", files.len()),
+            &format!("{} ({}):", t.largest_files, files.len()),
             "1",
             color
         )
     )?;
     if files.is_empty() {
-        writeln!(w, "  (なし)")?;
+        writeln!(w, "  {}", t.none)?;
     }
     for e in &files {
         writeln!(
@@ -163,11 +176,7 @@ pub(crate) fn write_report(
             w,
             "{}",
             ansi(
-                &format!(
-                    "エラー ({} 件中 {} 件を表示):",
-                    meta.errors,
-                    outcome.errors.len().min(limit)
-                ),
+                &text_errors_header(opts.locale, meta.errors, outcome.errors.len().min(limit)),
                 "1",
                 color
             )
@@ -177,7 +186,7 @@ pub(crate) fn write_report(
                 w,
                 "  {}: {}",
                 ansi(&sanitize(&e.path), "33", color),
-                sanitize(&e.message)
+                sanitize(&crate::l10n::scan_error_message(opts.locale, &e.kind))
             )?;
         }
     }
@@ -211,7 +220,10 @@ pub(crate) fn write_flat(
                 }
             }
             NodeKind::Other => path.push_str(" (link)"),
-            NodeKind::Blocked => path.push_str(" (対象外)"),
+            NodeKind::Blocked => path.push_str(match opts.locale {
+                crate::locale::Locale::Ja => " (対象外)",
+                crate::locale::Locale::En => " (skipped)",
+            }),
             NodeKind::File => {}
         }
         let path = if opts.color && e.kind == NodeKind::Dir {
@@ -239,13 +251,15 @@ pub(crate) fn render_tree(
     let tree = &outcome.tree;
     let root_idx = tree.root;
     let total = super::root_total(outcome, opts.metric_alloc);
+    let t = crate::l10n::report_labels(opts.locale);
     let mut out = String::new();
     let root = tree.node(root_idx);
     out.push_str(&format!(
-        "{}  {}  {} ファイル\n",
+        "{}  {}  {} {}\n",
         ansi(&sanitize(&meta.root), "1", color),
         human_bytes(opts, opts.metric(root)),
-        count(root.file_count)
+        count(root.file_count),
+        t.files_unit
     ));
     if opts.depth > 0 {
         render_children(&mut out, tree, root_idx, "", 1, total, opts, color);
@@ -288,7 +302,7 @@ fn render_children(
         let connector = if is_last { last } else { branch };
         let child_prefix = format!("{prefix}{}", if is_last { space } else { vertical });
         let node = tree.node(idx);
-        let name = display_name(node);
+        let name = display_name(node, opts.locale);
         let size = opts.metric(node);
         let pct = percent(size, total);
         let kind_color = match node.kind {
@@ -303,7 +317,11 @@ fn render_children(
         };
         let mut extra = String::new();
         if node.kind == NodeKind::Dir {
-            extra = format!("  ({} ファイル)", count(node.file_count));
+            let unit = match opts.locale {
+                crate::locale::Locale::Ja => "ファイル",
+                crate::locale::Locale::En => "files",
+            };
+            extra = format!("  ({} {})", count(node.file_count), unit);
         }
         out.push_str(&format!(
             "{prefix}{connector}{}  {:>10}  {:>5.1}%{}\n",
@@ -327,12 +345,15 @@ fn render_children(
     }
 }
 
-fn display_name(node: &crate::scan::node::Node) -> String {
+fn display_name(node: &crate::scan::node::Node, locale: crate::locale::Locale) -> String {
     let mut name = sanitize(&node.name.to_string_lossy());
     match node.kind {
         NodeKind::Dir => name.push('/'),
         NodeKind::Other => name.push_str(" (link)"),
-        NodeKind::Blocked => name.push_str(" (対象外)"),
+        NodeKind::Blocked => name.push_str(match locale {
+            crate::locale::Locale::Ja => " (対象外)",
+            crate::locale::Locale::En => " (skipped)",
+        }),
         NodeKind::File => {}
     }
     name

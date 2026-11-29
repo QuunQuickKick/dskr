@@ -1,232 +1,284 @@
-# dskr 使い方ガイド
+# dskr Usage Guide
 
-`dskr` は、指定したディレクトリ配下のディスク使用量を高速に調べるツールです。この文書は利用者向けの詳細ガイドです。概要やビルド方法は [README.md](README.md)、サイズの数え方や `du` との違いは [ACCURACY.md](ACCURACY.md) を参照してください。
+`dskr` is a tool that quickly measures disk usage under a given directory. This
+document is the detailed user guide. See [README.md](README.md) for an
+overview and build instructions, and [ACCURACY.md](ACCURACY.md) for how
+sizes are counted and how dskr differs from `du`.
 
-- 対象バージョン: 0.5.2
-- 対象 OS: Windows / macOS / Linux
-- `dskr --help` は、実行する OS に合わせた説明と例を表示します
+- Target version: 0.5.3
+- Supported OS: Windows / macOS / Linux
+- `dskr --help` shows OS-specific descriptions and examples
 
-> この文書の対応表は Linux を「Linux / Unix」列の基準にしています。その他の Unix では一部の機能が制限されます。備考も合わせて確認してください。
+> Japanese: [USAGE.ja.md](USAGE.ja.md)
 
-## 1. 起動と基本操作
+> The support matrix uses Linux as the reference for the "Linux / Unix" column.
+> Other Unix systems have some restrictions. Read the notes as well.
+
+## 1. Starting dskr and basic operation
 
 ```text
 dskr [OPTIONS] [PATH]
 ```
 
-`PATH` を省略するとカレントディレクトリを走査します。
+If `PATH` is omitted, the current directory is scanned.
 
 ```sh
-dskr /var                         # TUI で探索
-dskr                              # カレントディレクトリを TUI で探索
-dskr /var --no-tui                # 概要レポートを標準出力
-dskr /var --format tree --depth 2 # フォルダ構成
-dskr /var --allow-delete          # TUI で削除も可能にする
+dskr /var                         # explore in the TUI
+dskr                              # explore the current directory in the TUI
+dskr /var --no-tui                # summary report to standard output
+dskr /var --format tree --depth 2 # folder structure
+dskr /var --allow-delete          # also allow deletion in the TUI
 ```
 
-### TUI と画面なし出力
+### TUI and headless output
 
-- 既定は TUI です
-- `--no-tui` を指定すると概要レポートを標準出力します
-- `--format` / `--output` / `--json` / `--csv` / `--top` を指定した場合も、画面なしで出力します
-- `--allow-delete` は TUI 専用です。画面なし出力と併用するとエラーになります
+- The TUI is the default.
+- `--no-tui` writes a summary report to standard output.
+- Specifying `--format` / `--output` / `--json` / `--csv` / `--top` also enables
+  headless output.
+- `--allow-delete` is TUI-only. Combining it with headless output is an error.
 
-### 終了コード
+### Exit codes
 
-| コード | 意味 |
+| Code | Meaning |
 |---:|---|
-| `0` | 正常終了 |
-| `1` | パス・出力などの実行時エラー |
-| `2` | コマンドライン引数のエラー（clap の使用方法エラー） |
-| `130` | 利用者による中止（TUI の `Esc` / 強制終了など） |
+| `0` | Success |
+| `1` | Runtime error such as a path or output error |
+| `2` | Command-line argument error (clap usage error) |
+| `130` | Cancelled by the user (TUI `Esc` / force quit, etc.) |
 
-## 2. オプション対応マトリクス
+## 2. Option support matrix
 
-記号の意味:
+Meaning of the symbols:
 
-- `○`: その OS で利用可能
-- `△`: 利用可能だが制限・警告あり
-- `—`: 非対応、または指定しても効果なし（受け付けても無視・警告）
+- `○`: available on that OS
+- `△`: available with restrictions / warnings
+- `—`: not supported, or accepted but ignored with a warning
 
-### 2.1 走査・負荷オプション
+### 2.1 Scan and load options
 
-| オプション | 内容 | Windows | macOS | Linux / Unix | 備考 |
+| Option | Content | Windows | macOS | Linux / Unix | Notes |
 |---|---|:---:|:---:|:---:|---|
-| `PATH` | 走査対象ディレクトリ | ○ | ○ | ○ | Windows は UNC・拡張長パスに対応 |
-| `-l`, `--load` | 負荷プリセット | ○ | ○ | ○ | `low` の I/O 制御は OS 依存。`max` はスレッド数を通常の2倍にする |
-| `-p`, `--profile` | ローカル / ネットワーク判定 | ○ | △ | △ | `auto` の UNC 自動判定は Windows のみ。Unix は `network` を明示 |
-| `-j`, `--threads` | 走査ワーカースレッド数 | ○ | ○ | ○ | ネットワーク時は未指定なら自動調整 |
-| `--nice` | nice 値 (0-19) | — | ○ | ○ | Windows では効果なし（ヘルプ非表示・指定時警告） |
-| `--io-priority` | I/O 優先度 | ○ | △ | △ | Windows: プロセス優先度 + EcoQoS / macOS: 未対応 / Linux: ioprio |
-| `--max-entries-per-sec` | 1秒あたりの処理数上限 | ○ | ○ | ○ | 全ワーカー合計。最小 50 |
-| `--max-nodes` | 保持ノード数の上限 | ○ | ○ | ○ | 既定 5,000,000。`0` は実質無制限 |
-| `-m`, `--min-size` | 最小ファイルサイズ | ○ | ○ | ○ | 例: `10M` |
-| `-D`, `--max-depth` | 最大深さ | ○ | ○ | ○ | ルート = 0 |
-| `-L`, `--follow-links` | リンクを辿る | ○ | ○ | ○ | Windows は同一ボリューム内のみ。Unix はループ検出あり |
-| `--local-only` | ネットワークを走査しない | ○ | ○ | △ | Windows: UNC/ネットワークドライブ/別ボリューム。Linux は主要ネットワークFSに対応 |
-| `-x`, `--one-file-system` | ファイルシステム境界を越えない | ○ | ○ | ○ | |
-| `-e`, `--exclude` | 除外パターン | ○ | ○ | ○ | ファイル名に対する `*` / `?` |
-| `-H`, `--hidden` | 隠しファイル・システムファイルも表示 | ○ | ○ | ○ | 既定は非表示。Windows: HIDDEN/SYSTEM 属性、macOS: UF_HIDDEN、Unix: ドット始まり |
-| `--skip-cloud-placeholders` | クラウドプレースホルダを除外 | ○ | — | — | Windows のみ（他OSではヘルプ非表示・指定時警告） |
+| `PATH` | Target directory | ○ | ○ | ○ | Windows supports UNC and extended-length paths |
+| `-l`, `--load` | Load preset | ○ | ○ | ○ | `low` I/O control depends on the OS. `max` doubles the thread count |
+| `-p`, `--profile` | Local / network determination | ○ | △ | △ | UNC auto-detection in `auto` is Windows-only. On Unix, specify `network` explicitly |
+| `-j`, `--threads` | Number of scan worker threads | ○ | ○ | ○ | Adjusted automatically for networks when unspecified |
+| `--nice` | nice value (0-19) | — | ○ | ○ | No effect on Windows (hidden from help, warns when specified) |
+| `--io-priority` | I/O priority | ○ | △ | △ | Windows: process priority + EcoQoS / macOS: unsupported / Linux: ioprio |
+| `--max-entries-per-sec` | Entries per second limit | ○ | ○ | ○ | All workers combined. Minimum 50 |
+| `--max-nodes` | Maximum nodes kept | ○ | ○ | ○ | Default 5,000,000. `0` is effectively unlimited |
+| `-m`, `--min-size` | Minimum file size | ○ | ○ | ○ | Example: `10M` |
+| `-D`, `--max-depth` | Maximum depth | ○ | ○ | ○ | Root = 0 |
+| `-L`, `--follow-links` | Follow links | ○ | ○ | ○ | Windows: same volume only. Unix: loop detection |
+| `--local-only` | Do not scan networks | ○ | ○ | △ | Windows: UNC / network drives / other volumes. Linux supports major network filesystems |
+| `-x`, `--one-file-system` | Do not cross filesystem boundaries | ○ | ○ | ○ | |
+| `-e`, `--exclude` | Exclude pattern | ○ | ○ | ○ | `*` / `?` against file names |
+| `-H`, `--hidden` | Show hidden and system files | ○ | ○ | ○ | Hidden by default. Windows: HIDDEN/SYSTEM attributes, macOS: UF_HIDDEN, Unix: dotfiles |
+| `--skip-cloud-placeholders` | Exclude cloud placeholders | ○ | — | — | Windows only (hidden from help and warns on other OSes) |
 
-### 2.2 出力オプション
+### 2.2 Output options
 
-| オプション | 内容 | Windows | macOS | Linux / Unix | 備考 |
+| Option | Content | Windows | macOS | Linux / Unix | Notes |
 |---|---|:---:|:---:|:---:|---|
-| `--metric` | 合計に使うサイズ | ○ | ○ | ○ | `auto` はローカル=allocated、ネットワーク=logical |
-| `-f`, `--format` | 出力形式 | ○ | ○ | ○ | 指定時は画面なし |
-| `-o`, `--output` | 出力先 | ○ | ○ | ○ | `-` は標準出力 |
-| `-d`, `--depth` | ツリーの深さ | ○ | ○ | ○ | ルート = 0 |
-| `-s`, `--sort` | 並び順 | ○ | ○ | ○ | 既定 `size:desc` |
-| `-u`, `--units` | 単位の基準 | ○ | ○ | ○ | IEC / SI |
-| `-U`, `--unit` | 表示単位 | ○ | ○ | ○ | 既定 `auto` |
-| `-a`, `--ascii` | ツリーの罫線を ASCII に | ○ | ○ | ○ | |
-| `-C`, `--color` | 色付け | ○ | ○ | ○ | Windows の `auto` は Windows Terminal など色対応端末のみ |
-| `-J`, `--json` | JSON の追加出力 | ○ | ○ | ○ | `--format json` の別名 |
-| `-c`, `--csv` | CSV の追加出力 | ○ | ○ | ○ | `--format csv` の別名 |
-| `-t`, `--top` | 上位 N 件 | ○ | ○ | ○ | `0` は無制限 |
-| `-n`, `--no-tui` | 画面なし出力 | ○ | ○ | ○ | 既定は概要レポート |
+| `--metric` | Size used for totals | ○ | ○ | ○ | `auto` is allocated on local, logical on network |
+| `-f`, `--format` | Output format | ○ | ○ | ○ | Headless when specified |
+| `-o`, `--output` | Output destination | ○ | ○ | ○ | `-` means standard output |
+| `-d`, `--depth` | Tree depth | ○ | ○ | ○ | Root = 0 |
+| `-s`, `--sort` | Sort order | ○ | ○ | ○ | Default `size:desc` |
+| `-u`, `--units` | Unit base | ○ | ○ | ○ | IEC / SI |
+| `-U`, `--unit` | Display unit | ○ | ○ | ○ | Default `auto` |
+| `-a`, `--ascii` | ASCII tree borders | ○ | ○ | ○ | |
+| `-C`, `--color` | Coloring | ○ | ○ | ○ | Windows `auto` only on color-capable terminals such as Windows Terminal |
+| `-J`, `--json` | Additional JSON output | ○ | ○ | ○ | Alias of `--format json` |
+| `-c`, `--csv` | Additional CSV output | ○ | ○ | ○ | Alias of `--format csv` |
+| `-t`, `--top` | Top N items | ○ | ○ | ○ | `0` is unlimited |
+| `-n`, `--no-tui` | Headless output | ○ | ○ | ○ | Default is the summary report |
 
-主要なオプションには短縮形があります。例: `dskr /var -n -f tree -d 2`、`dskr /data -l low -p network`。
+Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
+`dskr /data -l low -p network`.
 
-### 2.3 TUI・その他
+### 2.3 TUI and other options
 
-| オプション | 内容 | Windows | macOS | Linux / Unix | 備考 |
+| Option | Content | Windows | macOS | Linux / Unix | Notes |
 |---|---|:---:|:---:|:---:|---|
-| `--pause-on-start` | 一時停止状態で開始 | ○ | ○ | ○ | TUI 専用 |
-| `--allow-delete` | TUI で削除を許可 | ○ | ○ | ○ | 確認付きの完全削除。TUI 専用 |
-| `-h`, `--help` | ヘルプ | ○ | ○ | ○ | OS 別の内容を表示 |
-| `-V`, `--version` | バージョン | ○ | ○ | ○ | |
+| `--pause-on-start` | Start paused | ○ | ○ | ○ | TUI only |
+| `--allow-delete` | Allow deletion in the TUI | ○ | ○ | ○ | Confirmed, permanent deletion. TUI only |
+| `--lang` | Display language | ○ | ○ | ○ | `en` / `ja` |
+| `-h`, `--help` | Help | ○ | ○ | ○ | OS-specific content |
+| `-V`, `--version` | Version | ○ | ○ | ○ | |
 
-### 2.4 OS 固有の機能・パス
+### Display language
 
-| 機能 | Windows | macOS | Linux / Unix | 備考 |
+- `--lang en` / `--lang ja` sets the display language for help and messages.
+- When `--lang` is omitted, the language is resolved in this order:
+  `DSKR_LANG` → `LC_ALL` → `LC_MESSAGES` → `LANG` → OS settings.
+- OS settings are read as follows:
+  - macOS: `defaults read -g AppleLocale` (for example `ja_JP`)
+  - Windows: the user's default locale (`GetUserDefaultLocaleName`, for example `ja-JP`)
+- If none of these determine it, **English** is used.
+- TUI text (header, footer, help, delete confirmation, export form) follows the
+  same display language.
+- If `DSKR_LANG` has an unsupported value, a warning is written to standard
+  error in the resolved display language.
+- The contents of JSON / CSV do not depend on the display language.
+
+### 2.4 OS-specific features and paths
+
+| Feature | Windows | macOS | Linux / Unix | Notes |
 |---|:---:|:---:|:---:|---|
-| UNC パス `\\server\share` | ○ | — | — | Windows のみ |
-| 拡張長パス `\\?\...` | ○ | — | — | Windows の長いパス対応 |
-| ネットワークドライブの自動判定 | ○ | — | — | Unix は `--profile network` を指定 |
-| ジャンクション / 再解析ポイント | ○ | — | — | Windows のみ |
-| シンボリックリンク | ○ | ○ | ○ | |
-| OneDrive プレースホルダの判定 | ○ | — | — | この実装では Windows のみ |
-| ディスク上の使用量 (allocated) | ○ | ○ | ○ | Windows: NTFS 圧縮対応 / Unix: `st_blocks` |
-| ハードリンクの重複排除 | ○ | ○ | ○ | Windows のネットワークプロファイルでは省略 |
-| 260 文字超のパス | ○ | — | — | Windows のみ（他OSでは不要） |
-| 色付け `auto` | ○ | ○ | ○ | Windows は Windows Terminal 判定あり |
-| 完全削除 | ○ | ○ | ○ | ゴミ箱移動は非対応 |
-| ゴミ箱へ移動 | — | — | — | `--allow-delete` でも完全削除 |
+| UNC path `\\server\share` | ○ | — | — | Windows only |
+| Extended-length path `\\?\...` | ○ | — | — | Windows long-path support |
+| Automatic network-drive detection | ○ | — | — | On Unix, specify `--profile network` |
+| Junctions / reparse points | ○ | — | — | Windows only |
+| Symbolic links | ○ | ○ | ○ | |
+| OneDrive placeholder detection | ○ | — | — | Windows only in this implementation |
+| Disk usage (allocated) | ○ | ○ | ○ | Windows: NTFS compression support / Unix: `st_blocks` |
+| Hard-link deduplication | ○ | ○ | ○ | Skipped in the Windows network profile |
+| Paths longer than 260 characters | ○ | — | — | Windows only (not needed on other OSes) |
+| Coloring `auto` | ○ | ○ | ○ | Windows has Windows Terminal detection |
+| Permanent deletion | ○ | ○ | ○ | Moving to trash is not supported |
+| Move to trash | — | — | — | `--allow-delete` is still permanent deletion |
 
-## 3. OS 別の注意点
+## 3. OS-specific notes
 
 ### Windows
 
-- `\\server\share` 形式の UNC パス、`Z:\` 形式のネットワークドライブに対応しています
-- 長いパスは自動的に拡張長表記で走査します。明示する場合は `\\?\UNC\server\share\...` も使えます
-- `--profile auto` は UNC / ネットワークドライブを自動判定します
-- ジャンクション / シンボリックリンクは既定では辿りません。`--follow-links` 指定時も同一ボリューム内のみです
-- 隠しファイルとシステムファイル（HIDDEN / SYSTEM 属性）は既定で一覧・集計から除外されます。表示するには `--hidden` を指定してください
-- `--local-only` は UNC / ネットワークドライブに加え、ルートと異なるボリュームも走査しません
-- OneDrive などのプレースホルダは、`--skip-cloud-placeholders` で集計から除外できます
-- `--nice` は効果がないためヘルプに表示されません。指定すると警告を出して無視します
-- `--io-priority` はプロセス優先度と EcoQoS を下げます
-- 読み取り専用属性が付いたファイル / リンクは削除しません。属性は変更しません
-- `--color auto` は Windows Terminal など色対応端末のときだけ色付けします
+- Supports UNC paths in the form `\\server\share` and network drives in the form
+  `Z:\`.
+- Long paths are automatically scanned in extended-length notation. You can also
+  specify `\\?\UNC\server\share\...` explicitly.
+- `--profile auto` automatically detects UNC / network drives.
+- Junctions / symbolic links are not followed by default. With
+  `--follow-links`, only within the same volume.
+- Hidden files and system files (HIDDEN / SYSTEM attributes) are excluded from
+  lists and totals by default. Use `--hidden` to show them.
+- `--local-only` also avoids volumes other than the root, in addition to UNC /
+  network drives.
+- OneDrive and similar placeholders can be excluded with
+  `--skip-cloud-placeholders`.
+- `--nice` has no effect and is not shown in help. If specified, a warning is
+  shown and the option is ignored.
+- `--io-priority` lowers process priority and EcoQoS.
+- Files / links with the read-only attribute are not deleted. Attributes are not
+  changed.
+- `--color auto` enables coloring only on color-capable terminals such as
+  Windows Terminal.
 
 ### macOS
 
-- `--profile auto` は通常ローカル扱いです。`/Volumes` などのネットワークマウントは `--profile network` を指定してください
-- ドットファイルと `UF_HIDDEN` フラグ付きの項目は既定で一覧・集計から除外されます。表示するには `--hidden` を指定してください
-- `--local-only` は NFS / SMB / WebDAV / AFP / FTP などのネットワークマウントを走査しません
-- `--io-priority` は macOS では未対応です。指定すると警告を出し、nice のみ適用します
-- 負荷を下げたい場合は `--load low` または `--nice` を使用してください
-- `--skip-cloud-placeholders` はこの実装では Windows 専用のため、ヘルプに表示されません
+- `--profile auto` normally treats paths as local. For network mounts such as
+  `/Volumes`, specify `--profile network`.
+- Dotfiles and items with the `UF_HIDDEN` flag are excluded from lists and
+  totals by default. Use `--hidden` to show them.
+- `--local-only` avoids network mounts such as NFS / SMB / WebDAV / AFP / FTP.
+- `--io-priority` is unsupported on macOS. A warning is shown and only nice is
+  applied.
+- To reduce load, use `--load low` or `--nice`.
+- `--skip-cloud-placeholders` is Windows-only in this implementation and is not
+  shown in help.
 
-### Linux / その他 Unix
+### Linux / other Unix
 
-- NFS / CIFS / SMB / FUSE / 9p などのネットワークFSを `--local-only` で除外できます
-- WSL の `/mnt/c` は 9p として扱われるため、`--local-only` の対象になります
-- `--io-priority` は Linux の x86_64 / aarch64 で ioprio を設定します。未対応アーキテクチャでは警告を出します
-- Linux 以外の Unix では、ネットワークFSの自動判定や I/O 優先度が制限される場合があります
-- `--profile auto` は通常ローカル扱いです。ネットワークマウントは `--profile network` を指定してください
-- ドット始まりの隠しファイル・フォルダは既定で一覧・集計から除外されます。表示するには `--hidden` を指定してください
-- Linux / Unix には Windows の SYSTEM 属性に相当する概念がないため、システムファイルの判定は行いません
-- `--skip-cloud-placeholders` はこの実装では Windows 専用のため、ヘルプに表示されません
+- Network filesystems such as NFS / CIFS / SMB / FUSE / 9p can be excluded with
+  `--local-only`.
+- WSL's `/mnt/c` is treated as 9p and is therefore subject to `--local-only`.
+- `--io-priority` sets ioprio on Linux x86_64 / aarch64. On unsupported
+  architectures a warning is shown.
+- On Unix other than Linux, automatic network-filesystem detection and I/O
+  priority may be limited.
+- `--profile auto` normally treats paths as local. For network mounts, specify
+  `--profile network`.
+- Hidden files and folders starting with a dot are excluded from lists and
+  totals by default. Use `--hidden` to show them.
+- Linux / Unix has no equivalent of the Windows SYSTEM attribute, so system
+  files are not detected.
+- `--skip-cloud-placeholders` is Windows-only in this implementation and is not
+  shown in help.
 
-## 4. TUI 操作
+## 4. TUI operation
 
-### 基本キー
+### Basic keys
 
-| キー | 動作 |
+| Key | Action |
 |---|---|
-| `↑` / `↓` / `j` / `k` | 項目を移動 |
-| `Enter` / `l` | フォルダを開く |
-| `h` / `Backspace` / `←` | 一つ上へ |
-| `g` / `G` | 先頭 / 末尾へ |
-| `s` | 並び順の切替（サイズ → 名前 → ファイル数 → 更新日時） |
-| `S` | 昇順 / 降順の反転 |
-| `a` | 合計の種類（ディスク使用量 ⇔ 見かけのサイズ） |
-| `u` | 表示単位の切替（自動 → B → KiB → MiB → …） |
-| `U` | 単位の基準（IEC = 1024基準 ⇔ SI = 1000基準） |
-| `/` | 名前で絞り込み（`Enter` 適用 / `Esc` 解除） |
-| `E` | エラー一覧 |
-| `e` | 結果を保存 |
-| `d` | 選択項目を削除（`--allow-delete` 指定時のみ） |
-| `?` | 全画面ヘルプ |
-| `q` | 終了 |
+| `↑` / `↓` / `j` / `k` | Move selection |
+| `Enter` / `l` | Open folder |
+| `h` / `Backspace` / `←` | Go up one level |
+| `g` / `G` | Top / bottom |
+| `s` | Change sort order (size → name → file count → mtime) |
+| `S` | Reverse ascending / descending |
+| `a` | Total kind (disk usage ⇔ apparent size) |
+| `u` | Change display unit (Auto → B → KiB → MiB → …) |
+| `U` | Unit base (IEC = 1024 ⇔ SI = 1000) |
+| `/` | Filter by name (`Enter` apply / `Esc` clear) |
+| `E` | Error list |
+| `e` | Export results |
+| `d` | Delete the selected item (only with `--allow-delete`) |
+| `?` | Full-screen help |
+| `q` | Quit |
 
-### 走査中
+### While scanning
 
-| キー | 動作 |
+| Key | Action |
 |---|---|
-| `Space` | 一時停止 / 再開 |
-| `Esc` | 中止（途中までの結果を表示） |
-| `q` | 中止して終了（`y` で強制終了） |
+| `Space` | Pause / resume |
+| `Esc` | Cancel (show partial results) |
+| `q` | Cancel and quit (force quit with `y`) |
 
-応答しないネットワーク先では中止に時間がかかることがあります。`Esc` で止まらない場合は `q` → `y` で強制終了してください。端末は元に戻ります。
+Canceling an unresponsive network host may take time. If `Esc` does not stop it,
+press `q` → `y` to force quit. The terminal is restored.
 
-### 絞り込み・並び順
+### Filtering and sorting
 
-- 既定は **サイズの大きい順** です
-- `s` はサイズ → 名前 → ファイル数 → 更新日時 の順に切り替えます
-- `S` で昇順 / 降順を反転します
-- `/` で入力した文字列は、現在の階層の項目名に対する部分一致です
+- The default is **largest first**.
+- `s` cycles through size → name → file count → mtime.
+- `S` reverses ascending / descending.
+- The string entered with `/` is matched as a substring of item names in the
+  current level.
 
-### 単位・合計の種類
+### Units and total kind
 
-- `a` は「ディスク使用量」と「見かけのサイズ」を切り替えます
-- `u` は表示単位を切り替えます
-- `U` は IEC（1024基準）と SI（1000基準）を切り替えます
+- `a` toggles between "disk usage" and "apparent size".
+- `u` changes the display unit.
+- `U` toggles between IEC (1024-base) and SI (1000-base).
 
-### エラー一覧
+### Error list
 
-`E` を押すと、権限不足などで走査できなかったパスとメッセージを表示します。`Esc` で閉じます。
+Pressing `E` shows paths that could not be scanned, such as permission errors,
+together with messages. Press `Esc` to close.
 
-### 結果の保存
+### Exporting results
 
-`e` を押すと保存設定が開きます。
+Pressing `e` opens export settings.
 
-- `Tab` / `Shift+Tab`: 形式 → 件数 → 深さ → 保存 の移動
-- `←` / `→`: 形式の変更
-- 数字 / `↑` / `↓`: 件数・深さの指定
-- `Enter`: 次の項目へ / 保存
-- `Esc`: キャンセル
+- `Tab` / `Shift+Tab`: move through format → count → depth → save
+- `←` / `→`: change format
+- Digits / `↑` / `↓`: set count and depth
+- `Enter`: next field / save
+- `Esc`: cancel
 
-保存先はカレントディレクトリです。既存ファイルは上書きしません。
+Files are saved in the current directory. Existing files are not overwritten.
 
-### 削除
+### Deletion
 
-`d` は `--allow-delete` 指定時だけ有効です。詳細は「削除機能」を参照してください。
+`d` is available only with `--allow-delete`. See "Deletion" for details.
 
-## 5. 出力形式
+If the delete confirmation dialog does not fit on the screen, scroll it with
+`↑` / `↓` / `PageUp` / `PageDown` / `Home` / `End`. The target path and the
+confirm / cancel instructions are always visible. The practical minimum
+terminal size is about 40×10.
 
-| 形式 | 内容 | 既定の深さ / 件数 |
+## 5. Output formats
+
+| Format | Content | Default depth / count |
 |---|---|---|
-| `report` | 合計・容量の大きいフォルダ / ファイル・エラー | 上位10件 |
-| `tree` | フォルダ構成（ルート比 %） | 深さ2 / 各階層20件 |
-| `flat` | `サイズ 割合 パス` の一覧 | 上位50件 |
-| `markdown` | 共有用 Markdown レポート | 深さ2 / 上位10件 |
-| `html` | 単一ファイルの HTML | 深さ2 / 上位10件 |
-| `json` | 機械処理用 JSON（ツリー全体） | 全件 |
-| `csv` | 機械処理用 CSV（フラットな行） | 全件 |
+| `report` | Totals, largest folders / files, errors | Top 10 |
+| `tree` | Folder structure (share of root %) | Depth 2 / 20 per level |
+| `flat` | List of `size share path` | Top 50 |
+| `markdown` | Shareable Markdown report | Depth 2 / top 10 |
+| `html` | Single-file HTML | Depth 2 / top 10 |
+| `json` | Machine-readable JSON (whole tree) | All items |
+| `csv` | Machine-readable CSV (flat rows) | All items |
 
 ```sh
 dskr /var --no-tui
@@ -237,26 +289,46 @@ dskr /var --format html --output report.html
 dskr /var --no-tui --json out.json --csv out.csv
 ```
 
-- `--output -` または省略時は標準出力です
-- `--output` でファイルを指定した場合、既存ファイルは上書きされます。上書きしたくない場合は TUI の保存 (`e`) を使用してください
-- `--format` / `--json` / `--csv` を指定すると、画面なしで出力します
-- `--json` / `--csv` はファイル出力で、`--format json` / `--format csv` の別名です
-- `--top 0` は無制限です。巨大な出力になる点に注意してください
-- `--depth` はルートを 0 とした深さです
-- `--format json` と `--json`、`--format csv` と `--csv` は同時に指定できません
-- 一覧の並びは既定でサイズの大きい順です。`--sort name:asc` などで変更できます
-- `--sort` は `tree` / `flat` の並びに適用されます
-- `--ascii` でツリーの罫線を ASCII にできます
-- `--color auto|always|never` で色付けを制御します
-- 「走査: N 項目」の項目数は、隠しファイルの除外・`--min-size` / `--exclude` / `--max-depth` で集計から外した項目も含む「調べた項目数」です
+- `--output -` or omitting it writes to standard output.
+- When `--output` specifies a file, an existing file is overwritten. Use the TUI
+  export (`e`) if you do not want to overwrite.
+- Specifying `--format` / `--json` / `--csv` enables headless output.
+- `--json` / `--csv` write files and are aliases of `--format json` /
+  `--format csv`.
+- `--top 0` is unlimited. Be careful with huge output.
+- `--depth` is measured from the root as 0.
+- `--format json` and `--json`, and `--format csv` and `--csv`, cannot be
+  specified together.
+- Lists are sorted largest first by default. Change with `--sort name:asc`, etc.
+- `--sort` applies to the order of `tree` / `flat`.
+- `--ascii` makes tree borders ASCII.
+- `--color auto|always|never` controls coloring.
+- The "Scan: N entries" count includes entries that were excluded from totals by
+  hidden-item exclusion, `--min-size`, `--exclude`, or `--max-depth`; it is the
+  number of entries examined.
 
-JSON はツリー全体を、CSV はフラットな行を出力します。JSON / CSV は制御文字や表計算の数式を無害化します。JSON の `incomplete` は取得できなかった項目があること、`errors_truncated` はエラー一覧が上限 (1000件) を超えて省略されていることを示します。`allocated_collected` が false のとき、`allocated` は実際の割当サイズではありません。`mtime` は取得できない場合 `null` です。`schema_version` は公開スキーマのバージョン、`blocked_folders` は対象外フォルダ数です。CSV の各行には、スキャン全体の状態として `cancelled` / `scan_truncated` / `scan_errors` / `allocated_collected` / `scan_blocked` / `schema_version` も入ります。
+JSON outputs the whole tree; CSV outputs flat rows. JSON / CSV sanitize control
+characters and spreadsheet formulas. `incomplete` in JSON means some items could
+not be obtained; `errors_truncated` means the error list exceeded the limit
+(1,000) and was truncated. When `allocated_collected` is false, `allocated` is
+not the actual allocated size. `mtime` is `null` when it cannot be obtained.
+`schema_version` is the public schema version, and `blocked_folders` is the
+number of excluded folders. Each CSV row also contains the scan-wide state:
+`cancelled` / `scan_truncated` / `scan_errors` / `allocated_collected` /
+`scan_blocked` / `schema_version`.
 
-JSON / CSV は preorder (親 → 子) で出力します。深い階層でも再帰せず、明示的なスタックで処理します。CSV の `path` はルートからのフルパスです。
+Each element of JSON `errors[]` has `path` and `code`. `code` is dskr's fixed
+reason code (English snake_case), different from OS error codes and messages.
+See the "Machine-readable" section of the README for the value range. If you need
+human-readable explanations, use the text / Markdown / HTML reports.
 
-`-x` や `--local-only` で走査しないと決めたフォルダは、一覧では `(対象外)` と表示され、JSON の `"type"` は `"blocked"` になります (中身は集計されません)。
+JSON / CSV are output in preorder (parent → child). Deep hierarchies are handled
+with an explicit stack, not recursion. CSV `path` is the full path from the root.
 
-## 6. ネットワーク共有
+Folders excluded by `-x` or `--local-only` are shown as `(skipped)` and have
+`"type": "blocked"` in JSON (their contents are not counted).
+
+## 6. Network shares
 
 ### Windows
 
@@ -267,14 +339,21 @@ dskr Z:\data
 dskr \\fileserver\share --load low --max-entries-per-sec 500
 ```
 
-- `--profile auto`（既定）は UNC / ネットワークドライブを検出します
-- ネットワークプロファイルでは、`--allow-delete` を指定してもファイル ID を収集しないため削除は使用できません。UNC / ネットワークドライブは `--profile local` を明示しても同様です
-- ネットワーク越しは「見かけのサイズ」を既定にします。`--metric allocated` で切り替えられます（Windows のネットワークプロファイルでは、`--metric allocated` を指定しない限り `a` キーでの切り替えはできません）
-- ジャンクション / シンボリックリンクは既定では辿りません。`--follow-links` 指定時も同じボリューム内のみです
-- 認証は OS の既存セッションのみ使用します。パスワードの入力・保存は行いません
-- OneDrive などのプレースホルダはダウンロードされません。`--skip-cloud-placeholders` で集計から除外できます
-- `--local-only` でネットワーク上の場所を走査しないようにできます
-- **信頼できる共有のみ指定してください**
+- `--profile auto` (default) detects UNC / network drives.
+- In the network profile, file identities are not collected even with
+  `--allow-delete`, so deletion is unavailable. The same applies to UNC /
+  network drives even when `--profile local` is specified.
+- Over the network, apparent size is the default. Switch with
+  `--metric allocated` (in the Windows network profile, the `a` key cannot
+  switch unless `--metric allocated` is specified).
+- Junctions / symbolic links are not followed by default. With
+  `--follow-links`, only within the same volume.
+- Authentication uses only the existing OS session. dskr never prompts for or
+  stores passwords.
+- OneDrive and similar placeholders are not downloaded. Use
+  `--skip-cloud-placeholders` to exclude them from totals.
+- `--local-only` prevents scanning network locations.
+- **Only specify shares you trust.**
 
 ### macOS / Linux
 
@@ -284,42 +363,55 @@ dskr /mnt/nas --profile network --load low         # Linux
 dskr /mnt/nas --profile network --local-only
 ```
 
-- `--profile auto` は通常ローカル扱いです。NFS / SMB などのマウントでは `--profile network` を明示してください
-- `--local-only` は OS が判定したネットワークFSへのアクセスを避けます
-- `--profile network` ではファイル ID を収集しないため、TUI の削除は使用できません
-- `--profile network` を指定しなくても、ローカルFS配下のネットワークマウントを検出し、その配下の ID を収集しません
-- FUSE / 9p / autofs など、種別だけではローカルと断定できない FS は `Unknown` として削除を拒否します
-- ネットワークプロファイル以外でネットワーク共有上の項目を削除する場合は、サーバ側の権限に従います
+- `--profile auto` normally treats paths as local. For NFS / SMB and similar
+  mounts, specify `--profile network` explicitly.
+- `--local-only` avoids access to network filesystems detected by the OS.
+- In the network profile, file identities are not collected, so TUI deletion is
+  unavailable.
+- Even without `--profile network`, network mounts under a local filesystem are
+  detected and identities are not collected below them.
+- Filesystems such as FUSE / 9p / autofs whose type alone cannot prove they are
+  local are treated as `Unknown` and deletion is refused.
+- Deleting items on network shares outside the network profile follows the
+  server's permissions.
 
-### リンクと `--local-only`
+### Links and `--local-only`
 
-- `--follow-links` はシンボリックリンクを辿ります。ループ検出があります
-- `-x` / `--local-only` 指定時は、別ファイルシステムやネットワークへのリンクを辿りません
-- ルートのボリュームIDを取得できない場合、境界判定は安全側で走査を制限し、エラー一覧に記録します
-- Windows では `--follow-links` 指定時も同一ボリューム内のリンク先のみ辿ります
+- `--follow-links` follows symbolic links. Loop detection is provided.
+- With `-x` / `--local-only`, links to other filesystems or networks are not
+  followed.
+- If the root volume ID cannot be obtained, boundary checks conservatively
+  restrict the scan and record an error.
+- On Windows, even with `--follow-links`, only link targets within the same
+  volume are followed.
 
-## 7. 負荷制御
+## 7. Load control
 
-### `--load` プリセット
+### `--load` presets
 
-| プリセット | スレッド (local) | スレッド (network) | nice | I/O 優先度 | レート上限 |
+| Preset | Threads (local) | Threads (network) | nice | I/O priority | Rate limit |
 |---|---|---|---|---|---|
-| `low` | 論理CPU数 / 4（1〜8） | 基準の 1/4（2〜8） | +10 | idle | local: 無制限 / network: 2,000 項目/秒 |
-| `normal` | 論理CPU数 | 8〜32 | なし | なし | 無制限 |
-| `max` | 論理CPU数 × 2（2〜64） | 基準の 2 倍（16〜64） | なし | なし | 無制限 |
+| `low` | logical CPUs / 4 (1–8) | base / 4 (2–8) | +10 | idle | local: unlimited / network: 2,000 entries/s |
+| `normal` | logical CPUs | 8–32 | none | none | unlimited |
+| `max` | logical CPUs × 2 (2–64) | base × 2 (16–64) | none | none | unlimited |
 
-- ネットワークの基準スレッド数は `clamp(論理CPU数 × 4, 8, 32)` です。`low` / `max` はこの基準を分割・倍加します
-- `max` はスレッド数を増やして SSD/NVMe や高レイテンシのネットワーク向けに振った設定です。HDD ではシーク競合で逆効果になる場合があります
-- `--threads` はプリセットより優先され、1〜256 に制限されます
-- `--max-entries-per-sec` はプリセットより優先され、最小 50 です
-- 個別オプションで `--load` の内容を上書きできます
+- The network base thread count is `clamp(logical CPUs × 4, 8, 32)`. `low` /
+  `max` divide or double this base.
+- `max` increases threads for SSDs/NVMe and high-latency networks. On HDDs it may
+  be counterproductive due to seek contention.
+- `--threads` takes precedence over presets and is limited to 1–256.
+- `--max-entries-per-sec` takes precedence over presets and has a minimum of 50.
+- Individual options override the contents of `--load`.
 
-### OS ごとの違い
+### OS differences
 
-- Windows: `--nice` は効果がありません。`--io-priority` はプロセス優先度と EcoQoS を下げます
-- macOS: `--io-priority` は未対応です（警告を出し、nice のみ適用）
-- Linux: `--io-priority` は ioprio を設定します。対応アーキテクチャは x86_64 / aarch64 です
-- その他の Unix: I/O 優先度が未対応の場合があります
+- Windows: `--nice` has no effect. `--io-priority` lowers process priority and
+  EcoQoS.
+- macOS: `--io-priority` is unsupported (a warning is shown; only nice is
+  applied).
+- Linux: `--io-priority` sets ioprio. Supported architectures are x86_64 /
+  aarch64.
+- Other Unix: I/O priority may be unsupported.
 
 ```sh
 dskr /data --load low
@@ -327,212 +419,306 @@ dskr /data --max-entries-per-sec 500 --threads 1
 dskr /data --load low --max-entries-per-sec 500
 ```
 
-`--pause-on-start` を使うと、TUI で確認してから走査を再開できます。
+`--pause-on-start` lets you confirm in the TUI before resuming the scan.
 
-## 8. 削除機能（`--allow-delete`）
+## 8. Deletion (`--allow-delete`)
 
-既定では削除できません。起動時に `--allow-delete` を指定したときだけ、TUI で `d` による削除が使えます。
+Deletion is disabled by default. Only when `--allow-delete` is specified at
+startup can you delete items with `d` in the TUI.
+
+`--allow-delete` only expresses the intent to delete; it does not guarantee
+deletion. Targets that fail safety verification are not deleted (fail-closed).
+`--allow-delete` is TUI-only; headless output (`--json`, `--format`, reports)
+never deletes.
 
 ```sh
 dskr /data --allow-delete
 ```
 
-### 操作
+### Operation
 
-- 選択項目で `d` を押すと確認ダイアログが開きます
-- ファイル / リンクは `y` で確定します
-- 空のフォルダは `yes` と入力して `Enter` で確定します
-- `Esc` でキャンセルします
+- Pressing `d` on the selected item opens a confirmation dialog.
+- Files / links are confirmed with `y`.
+- Empty folders are confirmed by typing `yes` and pressing `Enter`.
+- `Esc` cancels.
 
-### 動作と制限
+### Behavior and limitations
 
-- 削除は**ゴミ箱ではなく完全削除**です。取り消せません
-- フォルダは**空のときだけ**削除できます。中身があるフォルダは削除しません。表示されていない隠し項目・除外項目がある場合も削除しません
-- シンボリックリンク / ジャンクションはリンク先を辿らず、リンク自体だけを削除します
-- 削除直前に、走査時のファイル ID (Unix: device / inode、Windows: volume serial / file index) とリンク種別を再取得して照合します。一致しない場合は削除しません
-- Windows 11 のローカル NTFS 上の通常ファイルは、削除用ハンドルを開き、同じハンドルで FileId・種別・属性・ハードリンク数・ファイルシステムを再検証してから削除指示を出します
-- Windows 11 のローカル NTFS 上のファイルシンボリックリンク / ディレクトリシンボリックリンク / ジャンクションは、リンク自身のハンドルを開き、同じハンドルで FileId・ボリューム・再解析タグ・DIRECTORY 属性・READONLY・ハードリンク数・ファイルシステムを再検証してから削除指示を出します。リンク先は開きません
-- Windows のリンク削除で許可する再解析タグは `IO_REPARSE_TAG_SYMLINK` (ファイル / ディレクトリ) と `IO_REPARSE_TAG_MOUNT_POINT` (DIRECTORY 属性ありのジャンクション) だけです。OneDrive プレースホルダ等の未知の再解析タグ、属性の組み合わせが一致しないリンク、ハードリンク数が 1 でないリンク、READONLY のリンク、NTFS 以外のリンクは拒否します
-- Windows 11 のハンドルベース削除では、通常ファイルのハードリンク数が 1 でない場合、読み取り専用ファイル、ディレクトリ、NTFS 以外のファイルシステムを拒否します
-- Windows 10 のハンドルベース削除は未検証です。Windows 10 での動作は保証しません
-- Windows の通常ディレクトリも空のときだけ削除します。Windows 以外のリンクは従来の削除経路を維持します。Windows のリンクでハンドル取得・検証・削除指示に失敗した場合は、`DeleteFileW` / `RemoveDirectoryW` などの path-based 削除へフォールバックしません
-- ファイル ID を取得できない場合や、走査時と削除時のどちらかで取得できなかった場合も削除しません
-- ネットワークプロファイル (`--profile network`、Windows の UNC / ネットワークドライブ) では、走査時にファイル ID を収集しないため削除できません。Windows のネットワークパスは `--profile local` を明示しても同様です
-- ローカルFSをルートにした場合も、配下の NFS / SMB などのネットワークマウントを検出し、その配下の ID を収集しません
-- FUSE / 9p / autofs など、種別だけではローカルと断定できないファイルシステムは `Unknown` として削除を拒否します
-- ID を取得できない特殊なファイルシステムでも削除できません
-- フォルダ削除は非再帰です。空のフォルダだけを削除し、中身・マウントポイント・マウント境界を含むフォルダは削除しません。`remove_dir_all` は使いません
-- `--follow-links` で辿ったリンクノードも、Windows 11 ではリンク自身だけを削除します。リンク先のファイル・ディレクトリ・内容は削除しません。Windows 以外では従来どおり、集計ずれを避けるため削除を拒否します
-- `--follow-links` でリンク経由で到達した子孫は削除しません。リンク先の項目を削除する場合は、リンク先を直接ルートに指定して走査してください
-- OS のルート、システムディレクトリ、ホームディレクトリ本体などの保護パスは削除しません。ホーム配下の通常のファイルやプロジェクトは削除できます
-- 走査ルートがシンボリックリンク / ジャンクションの場合、`--allow-delete` は無効になります。実体のパスを指定してください。走査ルートに `..` を含む場合も削除モードは無効になります
-- 走査ルートの途中に含まれるリンクは、指定したパスとして扱います。実体を確認したい場合は実パスを指定してください
-- マウントポイントやマウント境界を含むフォルダは、非再帰削除のため削除されません
-- 削除に成功すると、画面の一覧と合計を即時更新します
-- 削除できるのは、いま開いているフォルダの子項目だけです。走査ルート自体は削除できません
-- 走査中は削除できません
-- `--exclude` / `--min-size` / `--max-depth` / `--max-nodes` / 隠し項目 / クラウドプレースホルダなどで一覧に出ていない項目は、フォルダ削除では削除されません。フォルダが空でないため拒否されます
-- 削除できなかった場合は「削除しませんでした」と表示します。削除の最終状態を確定できない場合は「再走査してください」と表示し、自動再試行はしません。ツリーは自動で再走査しないため、必要なら dskr を起動し直してください
-- Windows で他のプロセスが `FILE_SHARE_DELETE` を許可してファイル / リンクを開いている場合、削除指示後に pending delete となり、最終状態を確認できないことがあります。この場合は成功扱いせず「再走査してください」と表示します
-- Windows の読み取り専用属性が付いたファイル / リンクは削除しません。ハンドルベース経路でも属性は変更しません
-- Windows のリンク削除は Windows 11 / ローカル NTFS で検証済みです。Windows 10、ReFS / FAT / exFAT、UNC / ネットワークドライブは対象外です
-- `IO_REPARSE_TAG_MOUNT_POINT` は DIRECTORY 属性ありのジャンクションとして扱います。ボリューム マウント ポイントは個別に検証していません。削除するのは再解析ポイント自身で、リンク先のボリュームや内容は削除しません
-- Windows のリンクでハンドル取得・検証・削除指示に失敗した場合、path-based 削除へのフォールバックは行いません
-- ネットワークプロファイルまたはネットワークFS上では削除自体を拒否します。ローカルFS上の項目の削除は従来どおりです
-- `--no-tui` / `--format` / `--json` などの画面なし出力とは併用できません
+- Deletion is **permanent, not a move to the trash**. It cannot be undone.
+- Folders can be deleted **only when empty**. Folders with contents are not
+  deleted. Hidden or excluded items that are not shown also prevent deletion.
+- Symbolic links / junctions are not followed; only the link itself is deleted.
+- Immediately before deletion, dskr re-reads the file identity recorded during
+  the scan (Unix: device / inode, Windows: volume serial / file index) and the
+  link kind, and compares them. If they do not match, deletion is refused.
+- On Windows 11 / local NTFS, regular files are opened with a deletion handle
+  and re-verified on the same handle (FileId, kind, attributes, hard-link
+  count, filesystem) before the delete request is issued.
+- File symbolic links, directory symbolic links, and junctions on Windows 11 /
+  local NTFS are opened with a handle to the link itself and re-verified on the
+  same handle (FileId, volume, reparse tag, DIRECTORY attribute, READONLY,
+  hard-link count, filesystem) before the delete request is issued. The link
+  target is not opened.
+- Windows link deletion accepts only the reparse tags
+  `IO_REPARSE_TAG_SYMLINK` (file / directory) and
+  `IO_REPARSE_TAG_MOUNT_POINT` (junction with the DIRECTORY attribute). Unknown
+  reparse tags such as OneDrive placeholders, links whose attribute combination
+  does not match, links with a hard-link count other than 1, READONLY links, and
+  links on non-NTFS filesystems are refused.
+- Windows 11 handle-based deletion refuses regular files whose hard-link count
+  is not 1, read-only files, directories, and non-NTFS filesystems.
+- Windows 10 handle-based deletion is not verified. It is not guaranteed to work
+  on Windows 10.
+- Normal Windows directories are also deleted only when empty. Non-Windows links
+  keep the existing deletion path. If handle acquisition, verification, or the
+  delete request fails on a Windows link, dskr does not fall back to path-based
+  deletion such as `DeleteFileW` / `RemoveDirectoryW`.
+- If the file identity cannot be obtained, or cannot be obtained during either
+  the scan or the delete attempt, deletion is refused.
+- In the network profile (`--profile network`, or Windows UNC / network drives),
+  file identities are not collected during the scan, so deletion is unavailable.
+  The same applies to Windows network paths even when `--profile local` is
+  specified.
+- When the root is a local filesystem, network mounts such as NFS / SMB under it
+  are detected and identities are not collected below them.
+- Filesystems such as FUSE / 9p / autofs whose type alone cannot prove they are
+  local are treated as `Unknown` and deletion is refused.
+- Deletion is also unavailable on special filesystems that do not provide
+  identities.
+- Folder deletion is non-recursive. In v0.5.x only empty folders are deleted;
+  folders containing contents, mount points, or mount boundaries are not
+  deleted. `remove_dir_all` is not used.
+- Link nodes reached with `--follow-links` are deleted as the link itself only
+  on Windows 11. The link target's files, directories, and contents are not
+  deleted. On non-Windows platforms, deletion is still refused to avoid
+  inconsistent counts.
+- Descendants reached through a link with `--follow-links` are not deleted. To
+  delete items under the link target, scan the link target directly as the root.
+- Protected paths such as the OS root, system directories, and the home directory
+  itself are not deleted. Regular files and projects under the home directory
+  can be deleted.
+- If the scan root is a symbolic link / junction, `--allow-delete` is disabled.
+  Specify the real path. Deletion mode is also disabled when the scan root
+  contains `..`.
+- Links in the middle of the scan root are treated as the specified path. To
+  inspect the real path, specify the real path.
+- Folders containing mount points or mount boundaries are not deleted because
+  deletion is non-recursive.
+- After a successful deletion, the list and totals on screen are updated
+  immediately.
+- Only children of the currently open folder can be deleted. The scan root
+  itself cannot be deleted.
+- Items cannot be deleted while scanning.
+- Items not shown in the list (`--exclude` / `--min-size` / `--max-depth` /
+  `--max-nodes` / hidden items / cloud placeholders, etc.) are not deleted by
+  folder deletion; the folder is not empty, so deletion is refused.
+- If deletion fails, dskr shows "not deleted". If the final state cannot be
+  confirmed, it shows "rescan" and does not retry automatically. The tree is not
+  rescanned automatically; restart dskr if needed.
+- Deletion results are reported separately as success / refused / failed / partially
+  deleted / unknown final state. An unknown final state is not shown as success.
+- On Windows, if another process holds the file / link open with
+  `FILE_SHARE_DELETE`, the delete request may become a pending delete and the
+  final state may not be confirmable. In that case dskr does not treat it as
+  success and shows "rescan".
+- Files / links with the Windows read-only attribute are not deleted. The
+  attribute is not changed even on the handle-based path.
+- Windows link deletion is verified on Windows 11 / local NTFS. Windows 10,
+  ReFS / FAT / exFAT, and UNC / network drives are out of scope.
+- `IO_REPARSE_TAG_MOUNT_POINT` is treated as a junction with the DIRECTORY
+  attribute. Volume mount points are not individually verified. Only the
+  reparse point itself is deleted; the target volume and contents are not
+  deleted.
+- If handle acquisition, verification, or the delete request fails on a Windows
+  link, dskr does not fall back to path-based deletion.
+- Deletion itself is refused on the network profile or on network filesystems.
+  Deleting items on local filesystems works as before.
+- It cannot be combined with headless output such as `--no-tui` / `--format` /
+  `--json`.
 
-> **注意**: 重要なデータは事前にバックアップしてください。
+> **Note**: Back up important data beforehand.
 
-## 9. トラブルシューティング
+## 9. Troubleshooting
 
-### 結果が表示されない・少ない
+### Few or no results
 
-- 権限不足の場合は `E` でエラー一覧を確認してください
-- 割当サイズを取得できないファイルは、見かけのサイズで代替したうえでエラー一覧に記録されます
-- 隠しファイル・システムファイルは既定で非表示です。必要な場合は `--hidden` を指定してください
-- `--min-size` で小さいファイルを除外していないか確認してください
-- `--max-depth` で深い階層を切っていないか確認してください
-- `--max-nodes` の上限に達すると、子要素が省略され `truncated` と表示されます
+- If permissions are insufficient, check the error list with `E`.
+- Files whose allocated size cannot be obtained use apparent size and are
+  recorded in the error list.
+- Hidden and system files are hidden by default. Use `--hidden` if needed.
+- Check whether `--min-size` is excluding small files.
+- Check whether `--max-depth` is cutting off deep levels.
+- When the `--max-nodes` limit is reached, children are omitted and `truncated`
+  is shown.
 
-### 走査が遅い・止まる
+### The scan is slow or stuck
 
-- ネットワークでは `--load low` や `--max-entries-per-sec 500` を試してください
-- `Esc` で中止できます。応答しない場合は `q` → `y` で強制終了してください
-- ネットワーク越しの `allocated` は時間がかかることがあります。`--metric logical` も検討してください
+- On networks, try `--load low` or `--max-entries-per-sec 500`.
+- `Esc` cancels. If it does not respond, press `q` → `y` to force quit.
+- `allocated` over the network can be slow. Consider `--metric logical`.
 
-### Windows で長いパスを扱いたい
+### Handling long paths on Windows
 
-- dskr は長いパスを自動的に拡張長表記へ変換します
-- 明示する場合は `\\?\UNC\server\share\...` などを使ってください
+- dskr automatically converts long paths to extended-length notation.
+- To specify explicitly, use `\\?\UNC\server\share\...`.
 
-### OneDrive の項目を除外したい
+### Excluding OneDrive items
 
-- Windows では `--skip-cloud-placeholders` を指定してください
-- macOS / Linux ではこのオプションは表示されません
+- On Windows, specify `--skip-cloud-placeholders`.
+- On macOS / Linux this option is not shown.
 
-### macOS で I/O 優先度の警告が出る
+### An I/O priority warning appears on macOS
 
-- macOS は `--io-priority` に未対応です
-- `--nice` または `--load low` を使用してください
+- macOS does not support `--io-priority`.
+- Use `--nice` or `--load low`.
 
-### Linux で I/O 優先度の警告が出る
+### An I/O priority warning appears on Linux
 
-- ioprio は x86_64 / aarch64 で対応しています
-- それ以外のアーキテクチャでは `--nice` を使用してください
+- ioprio is supported on x86_64 / aarch64.
+- On other architectures, use `--nice`.
 
-### 色が付かない
+### Colors are not shown
 
-- `--color always` を指定してください
-- Windows では Windows Terminal など色対応端末を使用してください
+- Specify `--color always`.
+- On Windows, use a color-capable terminal such as Windows Terminal.
 
-### 削除できない
+### Cannot delete
 
-- `--allow-delete` を付けて起動したか確認してください
-- ネットワークプロファイルまたはネットワークFS上では、`--allow-delete` を指定してもファイル ID を収集しないため削除できません。ローカルにコピーしてから操作してください
-- FUSE / 9p / autofs など `Unknown` のファイルシステムも削除できません
-- 走査後にファイルが置き換わった場合や、ファイル ID を取得できない場合は、安全のため削除を拒否します。dskr を起動し直して最新の状態を確認してください
-- 空でないフォルダは削除されません。表示されていない隠し項目・除外項目がある場合も同様です
-- Windows の読み取り専用属性、権限、ネットワーク共有の権限を確認してください
-- 削除の最終状態が不明な場合は、dskr を起動し直して最新の状態を確認してください。自動再試行は行いません
+- Check that dskr was started with `--allow-delete`.
+- In the network profile or on network filesystems, deletion is unavailable
+  because file identities are not collected even with `--allow-delete`. Copy to
+  a local filesystem first.
+- Filesystems such as FUSE / 9p / autofs treated as `Unknown` cannot be deleted.
+- If a file was replaced after the scan, or its identity cannot be obtained,
+  deletion is refused for safety. Restart dskr to check the latest state.
+- Non-empty folders are not deleted. The same applies when there are hidden or
+  excluded items that are not shown.
+- Check the Windows read-only attribute, permissions, and network share
+  permissions.
+- If the final state of a deletion is unknown, restart dskr to check the latest
+  state. No automatic retry is performed.
 
-### ネットワークパスを指定できない
+### Cannot specify a network path
 
-- UNC パスは Windows のみ対応です
-- macOS / Linux ではマウント後のパス（`/Volumes/...`、`/mnt/...` など）を指定してください
-- ネットワークマウントでは `--profile network` を指定してください
+- UNC paths are supported on Windows only.
+- On macOS / Linux, specify the mounted path (`/Volumes/...`, `/mnt/...`, etc.).
+- For network mounts, specify `--profile network`.
 
-### `--allow-delete` でエラーになる
+### `--allow-delete` causes an error
 
-- `--allow-delete` は TUI 専用です
-- `--no-tui` / `--format` / `--json` / `--csv` / `--output` / `--top` とは併用できません
+- `--allow-delete` is TUI-only.
+- It cannot be combined with `--no-tui` / `--format` / `--json` / `--csv` /
+  `--output` / `--top`.
 
-## 10. セキュリティとプライバシー
+## 10. Security and privacy
 
-- dskr はインターネットへ通信しません。外部への送信やテレメトリはありません
-- 外部通信が起こり得るのは、UNC パス / ネットワークドライブを指定した場合の OS の SMB アクセスのみです
-- 既定は読み取り専用です。`--allow-delete` を指定しない限り、削除・移動・属性変更は行いません
-- 隠しファイル (`.ssh`、`.env` など) と Windows のシステムファイルは既定で一覧・合計・出力から除外されます。表示するには `--hidden` を指定してください
-- `--allow-delete` 指定時の削除は、確認ダイアログを経た完全削除です
-- ファイル名やエラーメッセージの制御文字は表示前に無害化します
-- Markdown / HTML はファイル名をエスケープし、HTML は外部 CSS / JS / 画像を参照しません
-- JSON / CSV は制御文字や表計算の数式を無害化します。Unix では 0600 で作成し、シンボリックリンクは辿りません
-- TUI の `e` は保存設定で内容を確認してから保存し、既存ファイルを上書きしません
+- dskr does not communicate with the Internet. There is no external
+  transmission and no telemetry.
+- External communication can occur only through OS-level SMB access when a UNC
+  path / network drive is specified.
+- Read-only by default. Unless `--allow-delete` is specified, dskr does not
+  delete, move, or change attributes.
+- Hidden files (`.ssh`, `.env`, etc.) and Windows system files are excluded from
+  lists, totals, and output by default. Use `--hidden` to show them.
+- With `--allow-delete`, deletion goes through a confirmation dialog and is
+  permanent.
+- Control characters in file names and error messages are sanitized before
+  display.
+- Markdown / HTML escape file names; HTML does not reference external CSS / JS /
+  images.
+- JSON / CSV sanitize control characters and spreadsheet formulas. On Unix,
+  files are created with mode 0600 and symbolic links are not followed.
+- The TUI `e` key confirms the settings before saving and does not overwrite
+  existing files.
 
-## 11. 付録：既定値一覧
+## 11. Appendix: default values
 
-| 項目 | 既定値 |
+| Item | Default |
 |---|---|
 | `--load` | `normal` |
 | `--profile` | `auto` |
-| `--threads` | プリセット / ネットワーク時は自動調整 |
-| `--nice` | なし |
-| `--io-priority` | なし |
-| `--max-entries-per-sec` | 無制限（`low` はネットワーク時のみ 2,000） |
-| `--max-nodes` | 5,000,000（`0` は実質無制限） |
+| `--threads` | Preset / adjusted automatically on networks |
+| `--nice` | none |
+| `--io-priority` | none |
+| `--max-entries-per-sec` | unlimited (`low` is 2,000 on networks only) |
+| `--max-nodes` | 5,000,000 (`0` is effectively unlimited) |
 | `--min-size` | 0 |
-| `--max-depth` | なし |
-| `--follow-links` | 無効 |
-| `--local-only` | 無効 |
-| `-x`, `--one-file-system` | 無効 |
-| `--exclude` | なし |
-| `--hidden` | 無効（隠しファイル・システムファイルを非表示） |
-| `--skip-cloud-placeholders` | 無効（Windows のみ表示） |
+| `--max-depth` | none |
+| `--follow-links` | disabled |
+| `--local-only` | disabled |
+| `-x`, `--one-file-system` | disabled |
+| `--exclude` | none |
+| `--hidden` | disabled (hidden and system files are hidden) |
+| `--skip-cloud-placeholders` | disabled (shown on Windows only) |
 | `--metric` | `auto` |
-| `--format` | なし（TUI。画面なし時は `report`） |
-| `--output` | 標準出力 |
-| `--depth` | 形式ごとの既定値 |
+| `--format` | none (TUI; `report` when headless) |
+| `--output` | standard output |
+| `--depth` | format-specific default |
 | `--sort` | `size:desc` |
 | `--units` | `iec` |
 | `--unit` | `auto` |
-| `--ascii` | 無効 |
+| `--ascii` | disabled |
 | `--color` | `auto` |
-| `--json` / `--csv` | なし |
-| `--top` | 形式ごとの既定値 |
-| `--no-tui` | 無効 |
-| `--pause-on-start` | 無効 |
-| `--allow-delete` | 無効 |
+| `--json` / `--csv` | none |
+| `--top` | format-specific default |
+| `--no-tui` | disabled |
+| `--pause-on-start` | disabled |
+| `--allow-delete` | disabled |
+| `--lang` | resolved from the environment / OS (English if unresolved) |
 
-## 12. Linux パッケージの導入
+## 12. Installing Linux packages
 
-配布用の Linux パッケージは静的 musl バイナリです。glibc のバージョンに依存しません。
+Linux packages are static musl binaries and do not depend on the glibc version.
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./dskr_0.5.2-1_amd64.deb
+sudo apt install ./dskr_0.5.3-1_amd64.deb
 
 # RHEL / Fedora / openSUSE
-sudo dnf install ./dskr-0.5.2-1.x86_64.rpm
+sudo dnf install ./dskr-0.5.3-1.x86_64.rpm
 ```
 
-tar.gz を使う場合:
+Using the tar.gz:
 
 ```sh
-tar -xzf dskr-0.5.2-linux-x86_64.tar.gz
-cd dskr-0.5.2-linux-x86_64
+tar -xzf dskr-0.5.3-linux-x86_64.tar.gz
+cd dskr-0.5.3-linux-x86_64
 ./dskr --version
 ```
 
-パッケージは未署名です。ダウンロードしたファイルの SHA-256 を確認してから
-導入してください。ライセンスは各パッケージの `LICENSE`、`LICENSE-MUSL`、
-`LICENSE-RUST-MIT`、`LICENSE-RUST-APACHE`、`THIRD-PARTY-LICENSES.md` に
-含まれます。公式リポジトリ向けではなく、プロジェクトのダウンロード配布用です。
+Packages are unsigned. Verify the SHA-256 of the downloaded file before
+installing. Licenses are included in each package's `LICENSE`, `LICENSE-MUSL`,
+`LICENSE-RUST-MIT`, `LICENSE-RUST-APACHE`, and `THIRD-PARTY-LICENSES.md`. These
+are for the project's download distribution, not for official repositories.
 
-## 13. macOS パッケージの導入
+The packages bundle both the English documents (`README.md`, `USAGE.md`,
+`ACCURACY.md`) and the Japanese documents (`README.ja.md`, `USAGE.ja.md`,
+`ACCURACY.ja.md`).
 
-macOS は Apple Silicon と Intel の両方を含む universal2 の tar.gz です。
+## 13. Installing macOS packages
+
+macOS packages are universal2 tar.gz files containing both Apple Silicon and
+Intel binaries.
 
 ```sh
-tar -xzf dskr-0.5.2-macos-universal2.tar.gz
-cd dskr-0.5.2-macos-universal2
-xattr -d com.apple.quarantine ./dskr   # ブラウザで取得した場合
+tar -xzf dskr-0.5.3-macos-universal2.tar.gz
+cd dskr-0.5.3-macos-universal2
+xattr -d com.apple.quarantine ./dskr   # if downloaded with a browser
 ./dskr --version
 ```
 
-`xattr` は Gatekeeper の quarantine 属性を外すためのものです。パッケージは
-Apple の公証 (notarization) を受けていません。ライセンスは `LICENSE`、
-`LICENSE-RUST-MIT`、`LICENSE-RUST-APACHE`、`THIRD-PARTY-LICENSES.md` に含まれます。
+`xattr` removes the Gatekeeper quarantine attribute. Packages are not notarized
+by Apple. Licenses are included in `LICENSE`, `LICENSE-RUST-MIT`,
+`LICENSE-RUST-APACHE`, and `THIRD-PARTY-LICENSES.md`.
 
-## 関連ドキュメント
+The packages bundle both the English documents (`README.md`, `USAGE.md`,
+`ACCURACY.md`) and the Japanese documents (`README.ja.md`, `USAGE.ja.md`,
+`ACCURACY.ja.md`).
 
-- [README.md](README.md): 概要、ビルド方法、開発者向け情報
-- `dskr --help`: 実行中の OS に合わせたオプション一覧
+## Related documents
+
+- [README.md](README.md): overview, build instructions, developer information
+- [ACCURACY.md](ACCURACY.md): measurement specification and accuracy
+- [README.ja.md](README.ja.md) / [USAGE.ja.md](USAGE.ja.md) / [ACCURACY.ja.md](ACCURACY.ja.md):
+  Japanese documents
+- `dskr --help`: option list for the running OS

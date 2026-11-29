@@ -6,6 +6,56 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [v0.5.3](https://github.com/QuunQuickKick/dskr/releases/tag/v0.5.3) (2026-11-29)
+
+### 改善
+
+- 表示言語を英語 / 日本語に対応しました。`--lang en|ja` で指定でき、
+  TUI・ヘルプ・人間向けレポート・エラー・警告が選択した言語で表示されます。
+- 既定の表示言語を英語に変更しました。`--lang` と環境変数で決まらない場合は
+  英語になります。日本語は `--lang ja` または `DSKR_LANG=ja` で選択できます。
+- 環境変数で決まらない場合、macOS は `defaults read -g AppleLocale`、
+  Windows はユーザーの既定ロケール (`GetUserDefaultLocaleName`) を参照します。
+- 英語版の README / USAGE / ACCURACY を追加し、配布パッケージには英語版と
+  日本語版の両方を同梱するようにしました。
+- リリースノートは日本語本文＋英語サマリの方針にしました。
+
+### 互換性
+
+- JSON / CSV の契約は変わりません (`schema_version` 2、`errors[]` は
+  `path` + `code`)。
+- CLI オプションの意味と既定値は変わりません。
+- 既定の help / メッセージ言語が日本語から英語に変わります。
+- 0.6.0 は通常ディレクトリの再帰削除用に予約したままとし、本リリースでは
+  使用しません。
+
+### 安全性・対応範囲
+
+- 削除の安全性条件、空ディレクトリのみの削除、リンク非追跡、
+  UNC / ネットワーク / Unknown の拒否は変更しません。
+
+### 検証
+
+- ローカルで `cargo fmt` / `cargo clippy` / `cargo test` / MSRV 1.85 /
+  4 ターゲットのクロス check を確認。
+- Linux: `scripts/build-linux.sh --all` と
+  `scripts/verify-linux-packages.sh dist` を実行。tar.gz / .deb / .rpm に
+  日英 6 文書を同梱し、静的 musl、既定 en / `--lang ja` を確認。
+- Windows 11 Home (build 26200) / ローカル NTFS / PowerShell 5.1 /
+  rustc・cargo 1.100.0 の実機で `scripts/test-windows.ps1` を実行し、
+  **41 PASS / 0 FAIL / 0 SKIP**。
+  - OS Locale は `ja-JP` で既定日本語。`--lang en/ja`、`LC_ALL=C`、
+    不正な `DSKR_LANG` の警告とフォールバックを確認。
+  - 配布 zip の同梱物・SHA-256・`--version` 0.5.3、JSON schema 2、CSV、
+    長いパス、ジャンクション、UNC (`\\localhost\C$`) を確認。
+  - TUI 削除で、ファイル削除、空フォルダ削除、非空フォルダの拒否、
+    ジャンクション削除、リンク先の保持を確認。
+- GitHub Actions の CI (run 46235206103) で、lint / MSRV 1.85 /
+  Ubuntu・macOS・Windows のテスト、Linux・macOS パッケージ、
+  Windows UNC とビルドスクリプトの全ジョブが成功。
+- macOS は macos-latest の CI で Locale 解決と universal2 パッケージを確認。
+  macOS 実機検証は未実施です。
+
 ## [v0.5.2](https://github.com/QuunQuickKick/dskr/releases/tag/v0.5.2) (2026-11-28)
 
 ### 改善

@@ -118,16 +118,18 @@ impl SizeFormat {
         self.system.label()
     }
 
-    /// 単位系の説明 (1024基準 / 1000基準)。
-    pub fn system_description(&self) -> &'static str {
-        match self.system {
-            UnitSystem::Iec => "1024基準",
-            UnitSystem::Si => "1000基準",
-        }
-    }
-
     pub fn toggle_system(&mut self) {
         self.system = self.system.toggle();
+    }
+
+    /// 自動単位か。
+    pub fn is_auto(&self) -> bool {
+        self.display == UnitDisplay::Auto
+    }
+
+    /// 単位系が IEC (1024 基準) か。
+    pub fn is_iec(&self) -> bool {
+        self.system == UnitSystem::Iec
     }
 
     pub fn cycle_fixed(&mut self) {
@@ -271,7 +273,6 @@ mod tests {
         assert_eq!(si.format(1_000_000), "1.0 MB");
         assert_eq!(si.display_label(), "MB");
         assert_eq!(si.system_label(), "SI");
-        assert_eq!(si.system_description(), "1000基準");
         assert_eq!(SizeFormat::default().display_label(), "自動");
         assert_eq!(SizeFormat::default().system_label(), "IEC");
     }

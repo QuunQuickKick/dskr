@@ -34,7 +34,14 @@ EOF
 }
 
 fail() {
-    echo "エラー: $*" >&2
+    local message=$*
+    if [ -n "${ROOT_DIR:-}" ]; then
+        message=${message//"$ROOT_DIR"/<repo>}
+    fi
+    if [ -n "${HOME:-}" ]; then
+        message=${message//"$HOME"/\~}
+    fi
+    echo "エラー: $message" >&2
     exit 1
 }
 
@@ -121,8 +128,11 @@ STAGE="$STAGE_ROOT/$PKG_NAME"
 
 DOCS=(
     README.md
+    README.ja.md
     USAGE.md
+    USAGE.ja.md
     ACCURACY.md
+    ACCURACY.ja.md
     LICENSE
     LICENSE-RUST-MIT
     LICENSE-RUST-APACHE
@@ -164,7 +174,8 @@ fi
 
 if [ "$DO_TEST" -eq 1 ]; then
     echo "==> cargo test --release --locked"
-    cargo test --release --locked
+    # cargo は再コンパイル時にパッケージの絶対パスを表示するため --quiet を使う。
+    cargo test --release --locked --quiet
 fi
 
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
@@ -175,12 +186,12 @@ else
     export RUSTFLAGS="$REMAP"
 fi
 echo "==> MACOSX_DEPLOYMENT_TARGET: $MACOSX_DEPLOYMENT_TARGET"
-echo "==> RUSTFLAGS: $RUSTFLAGS"
+echo "==> RUSTFLAGS: path remapping enabled"
 
 BINARIES=()
 for target in "${TARGETS[@]}"; do
     echo "==> cargo build --release --locked --target $target"
-    cargo build --release --locked --target "$target"
+    cargo build --release --locked --target "$target" --quiet
     target_bin="$ROOT_DIR/target/$target/release/dskr"
     [ -x "$target_bin" ] || fail "生成物が見つかりません: $target_bin"
     BINARIES+=("$target_bin")
@@ -246,6 +257,6 @@ write_sha256 "$TARBALL"
 echo
 echo "==> 完了"
 echo "  バージョン: $VERSION"
-echo "  出力先    : $OUT_DIR"
+echo "  出力先    : $(basename "$OUT_DIR")"
 echo "  - $(basename "$TARBALL")"
 echo "  - $(basename "$TARBALL").sha256"

@@ -55,7 +55,7 @@ tar -xzf "$TARBALL" -C "$TMP"
 TOP="$TMP/$TOP_NAME"
 [ -d "$TOP" ] || fail "tar.gz の展開先が見つかりません: $TOP"
 
-DOCS=(README.md USAGE.md ACCURACY.md LICENSE LICENSE-RUST-MIT LICENSE-RUST-APACHE THIRD-PARTY-LICENSES.md)
+DOCS=(README.md README.ja.md USAGE.md USAGE.ja.md ACCURACY.md ACCURACY.ja.md LICENSE LICENSE-RUST-MIT LICENSE-RUST-APACHE THIRD-PARTY-LICENSES.md)
 check_file "$TOP/dskr"
 [ -x "$TOP/dskr" ] || fail "dskr に実行権限がありません"
 for doc in "${DOCS[@]}"; do

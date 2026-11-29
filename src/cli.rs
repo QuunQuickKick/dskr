@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use clap::{Parser, ValueEnum};
+use clap::builder::{EnumValueParser, PossibleValue, TypedValueParser};
+use clap::{Arg, Command, CommandFactory, FromArgMatches, Parser, ValueEnum};
+
+use crate::locale::Locale;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum LoadPreset {
@@ -129,6 +132,26 @@ pub enum ColorArg {
     Auto,
     Always,
     Never,
+}
+
+/// 表示言語。
+///
+/// 選択肢に doc comment を付けない。derive の doc comment は `PossibleValue` の
+/// 説明として英語ヘルプにも表示されるため、日本語の混在を避けるために
+/// `en` / `ja` のみを値として見せる。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum LangArg {
+    En,
+    Ja,
+}
+
+impl From<LangArg> for Locale {
+    fn from(lang: LangArg) -> Self {
+        match lang {
+            LangArg::En => Locale::En,
+            LangArg::Ja => Locale::Ja,
+        }
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -355,18 +378,416 @@ pub struct Cli {
     #[arg(long)]
     pub pause_on_start: bool,
 
+    /// 表示言語 (既定: 環境変数と OS 情報から決定し、決まらない場合は英語)
+    #[arg(long, value_enum)]
+    pub lang: Option<LangArg>,
+
     /// TUI で選択項目の削除を許可する (確認付きの完全削除。既定は無効)
     #[arg(long)]
     pub allow_delete: bool,
 }
 
+/// Locale に応じたヘルプを持つ `Command` を構築する (A-07 A案 / A-07a)。
+///
+/// - 日本語は derive の doc comment が正本のため、`Locale::Ja` は `Cli::command()`
+///   をそのまま使う (既存のヘルプを変更しない)。
+/// - 英語は clap の標準整形 (見出し `Usage:` / `Options:` などは英語のまま) を維持し、
+///   `about` / `after_help` / 各 arg の help / ValueEnum の選択肢説明だけを差し替える。
+/// - `help` / `version` 自体の説明は clap 既定の英語なので差し替えない。
+pub fn command_for(locale: Locale) -> Command {
+    match locale {
+        Locale::Ja => Cli::command(),
+        Locale::En => english_command(),
+    }
+}
+
+fn english_command() -> Command {
+    let mut cmd = Cli::command()
+        .about(env!("CARGO_PKG_DESCRIPTION"))
+        .after_help(en_after_help());
+
+    let ids: Vec<String> = cmd
+        .get_arguments()
+        .map(|arg| arg.get_id().as_str().to_owned())
+        .collect();
+    for id in ids {
+        if let Some(help) = en_arg_help(&id) {
+            cmd = cmd.mut_arg(&id, |arg| arg.help(help));
+        }
+    }
+
+    cmd = cmd
+        .mut_arg("load", localized_enum::<LoadPreset>(en_load_value))
+        .mut_arg("profile", localized_enum::<ProfileOpt>(en_profile_value))
+        .mut_arg(
+            "io_priority",
+            localized_enum::<IoPriority>(en_io_priority_value),
+        )
+        .mut_arg("metric", localized_enum::<MetricOpt>(en_metric_value))
+        .mut_arg("format", localized_enum::<OutputFormatArg>(en_format_value))
+        .mut_arg("units", localized_enum::<UnitSystemArg>(en_units_value));
+    cmd
+}
+
+/// ValueEnum の選択肢説明を差し替えるための value parser ラッパ。
+///
+/// 選択肢の値と解析結果は変わらず、`--help` に表示する説明だけを差し替える。
+/// derive は `EnumValueParser` を生成するため、同じ型の parser で包む。
+#[derive(Clone)]
+struct LocalizedValues<P: TypedValueParser> {
+    inner: P,
+    table: fn(&str) -> Option<&'static str>,
+}
+
+impl<P: TypedValueParser> TypedValueParser for LocalizedValues<P> {
+    type Value = P::Value;
+
+    fn parse_ref(
+        &self,
+        cmd: &Command,
+        arg: Option<&Arg>,
+        value: &std::ffi::OsStr,
+    ) -> Result<Self::Value, clap::Error> {
+        self.inner.parse_ref(cmd, arg, value)
+    }
+
+    fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
+        self.inner.possible_values().map(|values| {
+            Box::new(values.map(move |value| {
+                let name = value.get_name().to_owned();
+                match (self.table)(&name) {
+                    Some(help) => value.help(help),
+                    None => value,
+                }
+            })) as Box<dyn Iterator<Item = PossibleValue>>
+        })
+    }
+}
+
+/// `ValueEnum` の選択肢説明を差し替える arg への変換。
+fn localized_enum<T: ValueEnum + Send + Sync + 'static>(
+    table: fn(&str) -> Option<&'static str>,
+) -> impl FnOnce(Arg) -> Arg {
+    move |arg: Arg| {
+        arg.value_parser(LocalizedValues {
+            inner: EnumValueParser::<T>::new(),
+            table,
+        })
+    }
+}
+
+/// 英語ヘルプの引数説明。arg id をキーにする。
+///
+/// OS 固有の説明は `cfg!` で選択する (全プラットフォームでコンパイルされるが、
+/// 文字列定数のみ)。日本語 (derive の doc comment) は変更しない。
+fn en_arg_help(id: &str) -> Option<&'static str> {
+    match id {
+        "path" => Some("Target directory (defaults to the current directory)"),
+        "load" => Some("Load preset"),
+        "profile" => Some(en_profile_help()),
+        "threads" => Some("Number of scan worker threads (default: follows the preset)"),
+        "nice" => Some("Apply a nice value (0-19)"),
+        "io_priority" => Some(en_io_priority_help()),
+        "max_entries_per_sec" => Some(
+            "Maximum number of entries examined per second (total of all workers, minimum 50)",
+        ),
+        "max_nodes" => Some("Maximum number of nodes kept (excess entries are truncated)"),
+        "min_size" => Some("Do not count files smaller than this (e.g. 10M)"),
+        "max_depth" => Some("Do not descend deeper than this level (root = 0)"),
+        "follow_links" => Some(en_follow_links_help()),
+        "local_only" => Some(en_local_only_help()),
+        "one_file_system" => Some("Do not cross filesystem boundaries (-x)"),
+        "exclude" => Some("Exclude patterns (globs against file names, only * and ?)"),
+        "hidden" => Some("Also show hidden and system files (default: hidden)"),
+        "skip_cloud_placeholders" => {
+            Some("Exclude cloud placeholders (OneDrive etc.) from aggregation")
+        }
+        "metric" => Some("Which size type to total (auto = automatic)"),
+        "format" => Some("Output format (headless when specified)"),
+        "output" => Some("Output destination (defaults to stdout; `-` is also stdout)"),
+        "depth" => Some("Depth for tree/Markdown/HTML (root = 0)"),
+        "sort" => Some("Sort spec (size|name|count|mtime[:asc|desc])"),
+        "units" => Some("Unit base (iec: 1024 / si: 1000)"),
+        "unit" => Some("Display unit (auto = automatic)"),
+        "ascii" => Some("Use ASCII characters for tree borders"),
+        "color" => Some(en_color_help()),
+        "json" => Some("Output destination for the JSON report (alias for --format json)"),
+        "csv" => Some("Output destination for the CSV report (alias for --format csv)"),
+        "top" => Some("Top N entries (0 = unlimited). Used by the entry counts of report/tree/flat"),
+        "no_tui" => Some("Print results to stdout without the TUI (default: report)"),
+        "pause_on_start" => Some("Start the scan paused (resume with Space in the TUI)"),
+        // 安全情報は翻訳で弱めない。「TUI 専用」「空ディレクトリのみ」を必ず含める。
+        "allow_delete" => Some(
+            "Allow deleting selected items in the TUI only (confirmed, permanent deletion; empty directories only; disabled by default)",
+        ),
+        "lang" => Some("Display language"),
+        // `help` / `version` は clap 既定の英語なので差し替えない。
+        _ => None,
+    }
+}
+
+fn en_profile_help() -> &'static str {
+    if cfg!(windows) {
+        "Profile (auto detects UNC / network drives)"
+    } else if cfg!(target_os = "macos") {
+        "Profile (auto is a normal local disk; use network for network drives)"
+    } else {
+        "Profile (auto is a normal local disk; use network for NFS/SMB etc.)"
+    }
+}
+
+fn en_io_priority_help() -> &'static str {
+    if cfg!(windows) {
+        "I/O priority (lowers process priority and enables EcoQoS)"
+    } else if cfg!(target_os = "macos") {
+        "I/O priority (not supported on macOS; only nice is applied)"
+    } else if cfg!(target_os = "linux") {
+        "I/O priority (Linux: ioprio; a warning is shown on unsupported architectures)"
+    } else {
+        "I/O priority (not supported on this platform)"
+    }
+}
+
+fn en_follow_links_help() -> &'static str {
+    if cfg!(windows) {
+        "Follow symbolic links / junctions (with loop detection; same volume only; not followed with -x / local-only)"
+    } else if cfg!(target_os = "macos") {
+        "Follow symbolic links (with loop detection; not followed with -x / local-only)"
+    } else {
+        "Follow symbolic links (with loop detection; another filesystem is crossed only with -x / local-only)"
+    }
+}
+
+fn en_local_only_help() -> &'static str {
+    if cfg!(windows) {
+        "Do not scan UNC / network drives / other volumes, and do not follow links"
+    } else if cfg!(target_os = "macos") {
+        "Do not scan network mounts (NFS/SMB/WebDAV etc.), and do not follow links"
+    } else {
+        "Do not scan network filesystems (NFS/SMB/FUSE/9p etc.), and do not follow links"
+    }
+}
+
+fn en_color_help() -> &'static str {
+    if cfg!(windows) {
+        "Coloring (auto only when the terminal supports color, such as Windows Terminal)"
+    } else {
+        "Coloring (auto only when writing to a terminal)"
+    }
+}
+
+fn en_after_help() -> &'static str {
+    if cfg!(windows) {
+        r#"Examples:
+  dskr C:\Users                              # Explore with the TUI
+  dskr \\server\share --profile network      # UNC path
+  dskr \\?\UNC\server\share\data             # Extended-length path
+  dskr C:\Users --allow-delete               # Also enable deletion in the TUI
+  dskr C:\Users --no-tui                     # Summary report
+  dskr C:\Users --format html --output report.html
+"#
+    } else if cfg!(target_os = "macos") {
+        r#"Examples:
+  dskr ~/Library                             # Explore with the TUI
+  dskr /Volumes/nas --profile network --load low
+  dskr ~/Library --format tree --depth 2
+  dskr ~/Library --format html --output report.html
+  dskr /var --no-tui --json out.json --csv out.csv
+  dskr ~/Library --allow-delete
+"#
+    } else {
+        r#"Examples:
+  dskr /var                                  # Explore with the TUI
+  dskr /mnt/nas --profile network --load low
+  dskr /var --format tree --depth 2
+  dskr /var --format html --output report.html
+  dskr /var --no-tui --json out.json --csv out.csv
+  dskr /var --allow-delete
+"#
+    }
+}
+
+fn en_load_value(name: &str) -> Option<&'static str> {
+    match name {
+        "low" => Some(
+            "Low load even when running in the background (threads = CPU/4, max 8; lower priority; rate limit for network only)",
+        ),
+        "normal" => Some("Normal (local: logical CPUs, network: 8-32 threads)"),
+        "max" => Some("Maximum (twice the normal threads; for SSD/NVMe and network)"),
+        _ => None,
+    }
+}
+
+fn en_profile_value(name: &str) -> Option<&'static str> {
+    match name {
+        "auto" => Some("Automatic (Windows: UNC / network drives. Unix: normal local)"),
+        "local" => Some("Treat as local"),
+        "network" => Some("Force settings for network (Unix NFS/SMB etc.)"),
+        _ => None,
+    }
+}
+
+fn en_io_priority_value(name: &str) -> Option<&'static str> {
+    match name {
+        "idle" => Some("Lowest I/O priority"),
+        "low" => Some("Low I/O priority"),
+        "normal" => Some("Default (OS default)"),
+        _ => None,
+    }
+}
+
+fn en_metric_value(name: &str) -> Option<&'static str> {
+    match name {
+        "auto" => Some("Automatic: allocated on disk for local, apparent size for network"),
+        "allocated" => Some("Disk usage"),
+        "logical" => Some("Apparent size"),
+        _ => None,
+    }
+}
+
+fn en_format_value(name: &str) -> Option<&'static str> {
+    match name {
+        "report" => Some("Summary report (default when not using the screen)"),
+        "tree" => Some("Folder structure"),
+        "flat" => Some("du-style flat list"),
+        "markdown" => Some("Markdown report"),
+        "html" => Some("Single-file HTML report"),
+        _ => None,
+    }
+}
+
+fn en_units_value(name: &str) -> Option<&'static str> {
+    match name {
+        "iec" => Some("1024 base (KiB/MiB/GiB)"),
+        "si" => Some("1000 base (KB/MB/GB)"),
+        _ => None,
+    }
+}
+
+/// `locale` に応じたヘルプでプロセス引数を解析する。
+///
+/// - `--help` / `--version` は `DisplayHelp` / `DisplayVersion` の `Error` として返る。
+///   呼び出し側は必要な処理 (pre-scan の警告出力など) を行ってから `Error::exit()` する。
+/// - parse error も `Error` として返る。`Error::exit()` が stdout / stderr と
+///   終了コード (0 / 2) を処理する。
+/// - 通常の引数解釈の唯一の正は clap であり、pre-scan は表示言語を決めるだけである。
+pub fn try_parse_with(locale: Locale) -> Result<Cli, clap::Error> {
+    let mut cmd = command_for(locale);
+    let matches = cmd.try_get_matches_from_mut(std::env::args_os())?;
+    Cli::from_arg_matches(&matches)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::locale::{self, Locale};
     use clap::CommandFactory;
 
     fn help() -> String {
         Cli::command().render_long_help().to_string()
+    }
+
+    fn help_for(locale: Locale) -> String {
+        command_for(locale).render_long_help().to_string()
+    }
+
+    /// 日本語 (ひらがな / カタカナ / CJK 漢字 / 全角記号・英数字) が含まれるか。
+    fn has_japanese(text: &str) -> bool {
+        text.chars().any(|c| {
+            matches!(c as u32,
+                0x3040..=0x30FF | 0x31F0..=0x31FF | 0x4E00..=0x9FFF | 0xFF01..=0xFF60
+            )
+        })
+    }
+
+    #[test]
+    fn english_help_has_no_japanese_text() {
+        let help = help_for(Locale::En);
+        assert!(!has_japanese(&help), "{help}");
+        assert!(help.contains("Usage:"), "{help}");
+        assert!(help.contains("Display language"), "{help}");
+        assert!(help.contains("Load preset"), "{help}");
+    }
+
+    #[test]
+    fn english_help_documents_delete_safety() {
+        let help = help_for(Locale::En);
+        assert!(help.contains("empty directories only"), "{help}");
+        assert!(help.contains("TUI only"), "{help}");
+        // 再帰削除は 0.5.x では提供しない。読める表現を含めてはいけない。
+        assert!(!help.contains("recursive"), "{help}");
+    }
+
+    #[test]
+    fn english_help_translates_possible_values() {
+        let help = help_for(Locale::En);
+        assert!(
+            help.contains("Low load even when running in the background"),
+            "{help}"
+        );
+        assert!(help.contains("Disk usage"), "{help}");
+        assert!(help.contains("Single-file HTML report"), "{help}");
+        assert!(!has_japanese(&help), "{help}");
+    }
+
+    #[test]
+    fn english_help_matches_platform() {
+        let help = help_for(Locale::En);
+        #[cfg(windows)]
+        {
+            assert!(help.contains(r"\\server\share"), "{help}");
+            assert!(help.contains("EcoQoS"), "{help}");
+            assert!(help.contains("OneDrive"), "{help}");
+            assert!(!help.contains("--nice"), "{help}");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(help.contains("~/Library"), "{help}");
+            assert!(help.contains("network mounts"), "{help}");
+            assert!(help.contains("not supported on macOS"), "{help}");
+            assert!(help.contains("--nice"), "{help}");
+            assert!(!help.contains("OneDrive"), "{help}");
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            assert!(help.contains("/mnt/nas"), "{help}");
+            assert!(help.contains("ioprio"), "{help}");
+            assert!(help.contains("nice"), "{help}");
+            assert!(!help.contains("OneDrive"), "{help}");
+        }
+    }
+
+    #[test]
+    fn japanese_help_stays_as_derived_help() {
+        // 日本語は derive の doc comment が正本。差し替えないことを固定する。
+        let ja = help_for(Locale::Ja);
+        assert_eq!(ja, help());
+        assert!(ja.contains("表示言語"), "{ja}");
+        assert!(has_japanese(&ja));
+    }
+
+    #[test]
+    fn lang_values_are_en_and_ja() {
+        let mut cmd = command_for(Locale::Ja);
+        cmd.build();
+        let lang = cmd
+            .get_arguments()
+            .find(|arg| arg.get_id() == "lang")
+            .expect("--lang を定義している");
+        let values: Vec<String> = lang
+            .get_value_parser()
+            .possible_values()
+            .expect("ValueEnum の選択肢を持つ")
+            .map(|value| value.get_name().to_owned())
+            .collect();
+        assert_eq!(values, vec!["en", "ja"]);
+    }
+
+    #[test]
+    fn lang_arg_converts_to_locale() {
+        assert_eq!(Locale::from(LangArg::Ja), Locale::Ja);
+        assert_eq!(Locale::from(LangArg::En), Locale::En);
+        assert_eq!(locale::DEFAULT_LOCALE, Locale::En);
     }
 
     #[test]

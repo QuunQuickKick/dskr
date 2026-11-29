@@ -50,7 +50,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: dskr-linux
-          path: dist/*
+          path: |
+            dist/dskr-*
+            dist/dskr_*
 
   macos-packages:
     runs-on: macos-latest
@@ -81,7 +83,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: dskr-macos
-          path: dist/*
+          path: |
+            dist/dskr-*
+            dist/dskr_*
 
   windows-zip:
     runs-on: windows-latest
@@ -139,7 +143,7 @@ jobs:
           if ($top.Count -ne 1 -or -not $top[0].PSIsContainer) {
             throw 'zip 直下はパッケージフォルダ 1 つである必要があります'
           }
-          $expectedFiles = @('dskr.exe', 'README.md', 'USAGE.md', 'ACCURACY.md', 'LICENSE', 'LICENSE-RUST-MIT', 'LICENSE-RUST-APACHE', 'THIRD-PARTY-LICENSES.md', 'SHA256SUMS.txt') | Sort-Object
+          $expectedFiles = @('dskr.exe', 'README.md', 'README.ja.md', 'USAGE.md', 'USAGE.ja.md', 'ACCURACY.md', 'ACCURACY.ja.md', 'LICENSE', 'LICENSE-RUST-MIT', 'LICENSE-RUST-APACHE', 'THIRD-PARTY-LICENSES.md', 'SHA256SUMS.txt') | Sort-Object
           $actualFiles = @(Get-ChildItem $top[0].FullName | Select-Object -ExpandProperty Name) | Sort-Object
           $diff = Compare-Object -ReferenceObject $expectedFiles -DifferenceObject $actualFiles
           if ($diff) {

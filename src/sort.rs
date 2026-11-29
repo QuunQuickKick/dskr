@@ -1,7 +1,50 @@
 use std::cmp::Ordering;
+use std::fmt;
 use std::str::FromStr;
 
 use crate::scan::node::Tree;
+
+/// ソート指定のエラー。
+///
+/// reason code とパラメータだけを持ち、正本 (日本語) の文言は `message()` が
+/// 生成する。Locale 別の表示は l10n (`crate::l10n`) が担当する。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SortError {
+    /// 未知のソートキー。
+    UnknownKey { input: String },
+    /// 未知のソート方向。
+    UnknownDirection { input: String },
+}
+
+impl SortError {
+    /// 安定した reason code (英語のスネークケース)。
+    pub fn code(&self) -> &'static str {
+        match self {
+            SortError::UnknownKey { .. } => "unknown_sort_key",
+            SortError::UnknownDirection { .. } => "unknown_sort_direction",
+        }
+    }
+
+    /// 正本 (日本語) の文言。Locale に依存しない固定文言。
+    pub fn message(&self) -> String {
+        match self {
+            SortError::UnknownKey { input } => {
+                format!("未知のソートキーです: {input} (size|name|count|mtime)")
+            }
+            SortError::UnknownDirection { input } => {
+                format!("未知のソート方向です: {input} (asc|desc)")
+            }
+        }
+    }
+}
+
+impl fmt::Display for SortError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for SortError {}
 
 /// 並び替えのキー。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +87,7 @@ impl SortField {
 }
 
 impl FromStr for SortField {
-    type Err = String;
+    type Err = SortError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_ascii_lowercase().as_str() {
@@ -52,7 +95,9 @@ impl FromStr for SortField {
             "name" => Ok(SortField::Name),
             "count" | "files" => Ok(SortField::Count),
             "mtime" | "time" => Ok(SortField::Mtime),
-            _ => Err(format!("未知のソートキーです: {s} (size|name|count|mtime)")),
+            _ => Err(SortError::UnknownKey {
+                input: s.to_owned(),
+            }),
         }
     }
 }
@@ -88,13 +133,15 @@ impl SortDir {
 }
 
 impl FromStr for SortDir {
-    type Err = String;
+    type Err = SortError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_ascii_lowercase().as_str() {
             "asc" | "ascending" => Ok(SortDir::Asc),
             "desc" | "descending" => Ok(SortDir::Desc),
-            _ => Err(format!("未知のソート方向です: {s} (asc|desc)")),
+            _ => Err(SortError::UnknownDirection {
+                input: s.to_owned(),
+            }),
         }
     }
 }
@@ -107,7 +154,7 @@ pub struct SortSpec {
 }
 
 impl FromStr for SortSpec {
-    type Err = String;
+    type Err = SortError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut parts = s.splitn(2, ':');

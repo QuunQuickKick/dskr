@@ -10,6 +10,7 @@ use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
 use crate::format::{human_count, pct, sanitize_display, SizeFormat};
+use crate::locale::Locale;
 use crate::report::ReportMeta;
 use crate::scan::engine::ScanOutcome;
 use crate::scan::node::{NodeKind, Tree};
@@ -95,6 +96,8 @@ pub struct OutputOptions {
     pub ascii: bool,
     pub color: bool,
     pub metric_alloc: bool,
+    /// 人間向け表示 (text / Markdown / HTML) の言語。JSON / CSV には使わない。
+    pub locale: Locale,
 }
 
 impl OutputOptions {
@@ -106,12 +109,9 @@ impl OutputOptions {
         }
     }
 
+    /// サイズの種類の表示名。機械処理用の値 (`allocated` / `logical`) とは別物。
     pub fn metric_label(&self) -> &'static str {
-        if self.metric_alloc {
-            "ディスク使用量"
-        } else {
-            "見かけのサイズ"
-        }
+        crate::l10n::metric_label(self.locale, self.metric_alloc)
     }
 }
 
@@ -476,15 +476,6 @@ pub(crate) fn md_code(s: &str) -> String {
     out
 }
 
-fn root_kind_display(kind: &str) -> &str {
-    match kind {
-        "local" => "ローカル",
-        "unc" => "ネットワーク (UNC)",
-        "mapped_network" => "ネットワークドライブ",
-        other => other,
-    }
-}
-
 pub(crate) fn count(n: u64) -> String {
     human_count(n)
 }
@@ -509,11 +500,31 @@ pub(crate) fn sort_children_for(tree: &Tree, parent: u32, opts: &OutputOptions) 
 mod tests {
     use super::text::{write_flat, write_report};
     use super::*;
-    use crate::scan::engine::ScanOutcome;
+    use crate::oserror::OsError;
+    use crate::scan::engine::{ScanError, ScanErrorKind, ScanOutcome};
     use crate::scan::node::{Node, Tree};
     use std::io::Write;
     use std::path::PathBuf;
     use std::time::Duration;
+
+    /// 指定した生メッセージを持つ走査エラー。JSON (schema 2) は `code` のみを
+    /// 出力するため、`message` は人間向け出力 (text 等) とエスケープ等の
+    /// 検証に使う。
+    fn scan_error(path: &str, message: &str) -> ScanError {
+        ScanError {
+            path: path.into(),
+            kind: ScanErrorKind::ReadDirFailed {
+                source: OsError::new(None, message),
+            },
+        }
+    }
+
+    fn scan_error_kind_helper(path: &str, kind: ScanErrorKind) -> ScanError {
+        ScanError {
+            path: path.into(),
+            kind,
+        }
+    }
 
     fn fixture() -> (ScanOutcome, ReportMeta) {
         let mut tree = Tree::with_root("/root".into(), 0);
@@ -585,6 +596,7 @@ mod tests {
             ascii: false,
             color: false,
             metric_alloc: true,
+            locale: Locale::Ja,
         }
     }
 
@@ -680,7 +692,7 @@ mod tests {
     #[derive(serde::Deserialize)]
     struct JsonError {
         path: String,
-        message: String,
+        code: String,
     }
 
     #[derive(serde::Deserialize)]
@@ -986,10 +998,9 @@ mod tests {
     fn incomplete_scan_is_announced_in_all_formats() {
         let (mut outcome, mut meta) = fixture();
         outcome.error_count = 1;
-        outcome.errors.push(crate::scan::engine::ScanError {
-            path: "/root/denied".into(),
-            message: "permission denied".into(),
-        });
+        outcome
+            .errors
+            .push(scan_error("/root/denied", "permission denied"));
         meta.errors = 1;
 
         for format in [
@@ -1013,10 +1024,9 @@ mod tests {
     fn truncated_error_list_is_announced() {
         let (mut outcome, mut meta) = fixture();
         for i in 0..2 {
-            outcome.errors.push(crate::scan::engine::ScanError {
-                path: format!("/root/denied{i}"),
-                message: "permission denied".into(),
-            });
+            outcome
+                .errors
+                .push(scan_error(&format!("/root/denied{i}"), "permission denied"));
         }
         outcome.error_count = 1005;
         meta.errors = 1005;
@@ -1052,7 +1062,7 @@ mod tests {
             "{s}"
         );
         let root = lines.next().unwrap();
-        assert!(root.ends_with(",false,true,true,2,true,0,1"), "{root}");
+        assert!(root.ends_with(",false,true,true,2,true,0,2"), "{root}");
     }
 
     #[test]
@@ -1171,18 +1181,41 @@ mod tests {
         assert!(s.contains("\\u0001"), "制御文字をエスケープする: {s}");
     }
 
+    /// JSON (schema 2) の `errors[].code` の値域を固定する。
+    /// code は dskr の reason code (スネークケース) で、OS のエラーコードとは別物。
+    #[test]
+    fn json_error_codes_are_stable_reason_codes() {
+        let (mut outcome, mut meta) = fixture();
+        outcome.errors = vec![
+            scan_error("/root/a", "read_dir failed"),
+            scan_error_kind_helper(
+                "/root/b",
+                ScanErrorKind::ReaddirIterFailed {
+                    source: OsError::new(Some(13), "permission denied"),
+                },
+            ),
+            scan_error_kind_helper("/root/c", ScanErrorKind::AllocatedUnavailable),
+        ];
+        meta.errors = 3;
+
+        let mut json = Vec::new();
+        crate::report::write_json(&mut json, &outcome, &meta).unwrap();
+        let s = String::from_utf8(json).unwrap();
+        // OS の生文字列が JSON に混ざらないこと (B-06)。
+        assert!(!s.contains("permission denied"), "{s}");
+        assert!(s.contains("\"code\":\"read_dir_failed\""), "{s}");
+        assert!(s.contains("\"code\":\"readdir_iter_failed\""), "{s}");
+        assert!(s.contains("\"code\":\"allocated_unavailable\""), "{s}");
+    }
+
     #[test]
     fn json_round_trip_reports_incomplete_and_truncated_errors() {
         let (mut outcome, mut meta) = fixture();
         outcome.error_count = 1005;
-        outcome.errors.push(crate::scan::engine::ScanError {
-            path: "/root/a\nb".into(),
-            message: "quote\"\\".into(),
-        });
-        outcome.errors.push(crate::scan::engine::ScanError {
-            path: "/root/denied".into(),
-            message: "permission denied".into(),
-        });
+        outcome.errors.push(scan_error("/root/a\nb", "quote\"\\"));
+        outcome
+            .errors
+            .push(scan_error("/root/denied", "permission denied"));
         meta.errors = 1005;
         meta.truncated = true;
         meta.cancelled = true;
@@ -1199,8 +1232,48 @@ mod tests {
         assert_eq!(report.stats.errors, 1005);
         assert_eq!(report.errors.len(), 2);
         assert_eq!(report.errors[0].path, "/root/a\nb");
-        assert_eq!(report.errors[0].message, "quote\"\\");
+        assert_eq!(report.errors[0].code, "read_dir_failed");
         assert_eq!(report.errors[1].path, "/root/denied");
+    }
+
+    /// エラーを含む人間向け出力 (text / Markdown / HTML) が、Locale に応じた
+    /// メッセージを使うことを確認する。en の生成文字列に CJK が混ざらない。
+    #[test]
+    fn human_output_renders_scan_errors_per_locale() {
+        let (mut outcome, mut meta) = fixture();
+        outcome
+            .errors
+            .push(scan_error("/root/denied", "permission denied"));
+        meta.errors = 1;
+
+        for format in [
+            OutputFormat::Report,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+        ] {
+            let mut buf = Vec::new();
+            let mut options = opts(format);
+            options.locale = Locale::En;
+            output_for_test(&mut buf, &outcome, &meta, &options).unwrap();
+            let s = String::from_utf8(buf).unwrap();
+            assert!(s.contains("permission denied"), "{format:?}: {s}");
+
+            let has_japanese = s.chars().any(|c| {
+                matches!(c as u32,
+                    0x3040..=0x30FF | 0x31F0..=0x31FF | 0x4E00..=0x9FFF | 0xFF01..=0xFF60
+                )
+            });
+            assert!(!has_japanese, "{format:?}: {s}");
+        }
+
+        // ja は正本の文言 (OS 由来の生メッセージ) を使う。
+        let mut buf = Vec::new();
+        let mut options = opts(OutputFormat::Report);
+        options.locale = Locale::Ja;
+        output_for_test(&mut buf, &outcome, &meta, &options).unwrap();
+        let s = String::from_utf8(buf).unwrap();
+        assert!(s.contains("エラー"), "{s}");
+        assert!(s.contains("permission denied"), "{s}");
     }
 
     #[test]

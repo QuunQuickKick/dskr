@@ -6,6 +6,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::delete;
 use crate::format::SizeFormat;
+use crate::l10n::{app_message, AppMsg};
+use crate::locale::Locale;
 use crate::output::{self, OutputFormat, OutputOptions};
 use crate::path::RootKind;
 use crate::report;
@@ -54,8 +56,8 @@ pub struct DeleteTarget {
     pub files: u64,
     pub dirs: u64,
     pub truncated: bool,
-    /// ネットワーク等の理由で削除できない場合の説明。
-    pub blocked_reason: Option<String>,
+    /// ネットワーク等の理由で該当項目を削除できない (`DeleteBlockReason`)。
+    pub blocked_reason: Option<crate::delete::DeleteBlockReason>,
     /// フォルダ削除時に「yes」と入力させるためのバッファ。
     pub input: String,
     pub error: Option<String>,
@@ -82,8 +84,10 @@ pub struct App {
     /// Windows のネットワークプロファイルでは取得しないことがある。
     pub alloc_collected: bool,
     pub allow_delete: bool,
-    /// ネットワーク等の理由で削除処理全体を使用できない場合の説明。
-    pub delete_blocked_reason: Option<String>,
+    /// 人間向け表示 (エラーメッセージ、export) の言語。判定ロジックには使わない。
+    pub locale: Locale,
+    /// ネットワーク等の理由で削除処理全体を使用できない (`DeleteBlockReason`)。
+    pub delete_blocked_reason: Option<crate::delete::DeleteBlockReason>,
     pub delete_target: Option<DeleteTarget>,
     pub outcome: Option<ScanOutcome>,
     pub stack: Vec<u32>,
@@ -94,6 +98,9 @@ pub struct App {
     pub size_format: SizeFormat,
     pub help_scroll: u16,
     pub help_max_scroll: u16,
+    /// 削除確認ダイアログのスクロール位置と上限。描画ごとに上限が更新される。
+    pub delete_scroll: u16,
+    pub delete_scroll_max: u16,
     pub filter: String,
     pub mode: Mode,
     pub err_sel: usize,
@@ -148,16 +155,18 @@ fn has_link_ancestor(tree: &Tree, idx: u32) -> bool {
 ///
 /// 走査時点のリンク祖先は `has_link_ancestor` で判定する。こちらは確認
 /// ダイアログを開いてから削除するまでの置き換えを検出するための検査。
-fn has_current_link_ancestor(root: &Path, path: &Path) -> Result<bool, String> {
+fn has_current_link_ancestor(root: &Path, path: &Path) -> Result<bool, crate::l10n::AppMsg> {
     let relative = path
         .strip_prefix(root)
-        .map_err(|_| "削除対象が走査ルートの外にあります (削除を中止しました)".to_string())?;
+        .map_err(|_| AppMsg::DeleteOutsideRoot)?;
     let components: Vec<_> = relative.components().collect();
     let mut current = root.to_path_buf();
     for component in components.iter().take(components.len().saturating_sub(1)) {
         current.push(component.as_os_str());
-        let md = std::fs::symlink_metadata(&current)
-            .map_err(|e| format!("削除対象の祖先を確認できないため、削除を中止しました: {e}"))?;
+        let md =
+            std::fs::symlink_metadata(&current).map_err(|e| AppMsg::DeleteAncestorCheckFailed {
+                source: crate::oserror::OsError::from_io(&e).message().to_string(),
+            })?;
         if md.file_type().is_symlink() || crate::scan::platform::is_reparse_point(&md) {
             return Ok(true);
         }
@@ -165,30 +174,9 @@ fn has_current_link_ancestor(root: &Path, path: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
-fn delete_error_message(path: &Path, err: &delete::DeleteError) -> String {
-    match err {
-        delete::DeleteError::Refused(_) => {
-            format!("削除しませんでした: {}: {err}", path.display())
-        }
-        delete::DeleteError::Failed(_) => {
-            format!(
-                "削除に失敗しました (削除されていません): {}: {err}",
-                path.display()
-            )
-        }
-        delete::DeleteError::Partial(_) => {
-            format!(
-                "一部のみ削除されました。再走査してください: {}: {err}",
-                path.display()
-            )
-        }
-        delete::DeleteError::Unknown(_) => {
-            format!(
-                "削除の最終状態を確認できません。再走査してください: {}: {err}",
-                path.display()
-            )
-        }
-    }
+/// 削除結果のメッセージ。l10n (`crate::l10n`) の表示変換へ委譲する。
+fn delete_error_message(locale: Locale, path: &Path, err: &delete::DeleteError) -> String {
+    crate::l10n::delete_error_message(locale, path, err)
 }
 
 impl App {
@@ -203,6 +191,7 @@ impl App {
         control: Arc<Control>,
         threads: usize,
         engine_options: String,
+        locale: Locale,
     ) -> Self {
         let root_display = root.to_string_lossy().into_owned();
         // Windows ネットワークでは、明示的に --metric allocated を選んだ場合を
@@ -216,6 +205,7 @@ impl App {
             show_allocated,
             alloc_collected,
             allow_delete,
+            locale,
             delete_blocked_reason: None,
             delete_target: None,
             outcome: None,
@@ -227,6 +217,8 @@ impl App {
             size_format: SizeFormat::default(),
             help_scroll: 0,
             help_max_scroll: 0,
+            delete_scroll: 0,
+            delete_scroll_max: 0,
             filter: String::new(),
             mode: Mode::Normal,
             err_sel: 0,
@@ -259,7 +251,7 @@ impl App {
         self.sel = 0;
         self.rebuild();
         if cancelled {
-            self.message = Some("走査を中止しました (入手できた部分結果を表示中)".into());
+            self.message = Some(app_message(self.locale, &AppMsg::ScanCancelledPartial));
         }
     }
 
@@ -290,11 +282,7 @@ impl App {
 
     /// 画面表示用の指標名。
     pub fn metric_display_label(&self) -> &'static str {
-        if self.show_allocated {
-            "ディスク使用量"
-        } else {
-            "見かけのサイズ"
-        }
+        crate::l10n::metric_label(self.locale, self.show_allocated)
     }
 
     pub fn current_path(&self) -> String {
@@ -332,7 +320,11 @@ impl App {
     }
 
     pub fn sort_label(&self) -> String {
-        format!("{}{}", self.sort_field.label(), self.sort_dir.arrow())
+        format!(
+            "{}{}",
+            crate::l10n::tui::sort_field_label(self.locale, self.sort_field),
+            self.sort_dir.arrow()
+        )
     }
 
     fn enter(&mut self) {
@@ -349,7 +341,7 @@ impl App {
             self.sel = 0;
             self.rebuild();
         } else {
-            self.message = Some("フォルダではありません".into());
+            self.message = Some(app_message(self.locale, &AppMsg::NotFolder));
         }
     }
 
@@ -362,7 +354,7 @@ impl App {
             self.sel = 0;
             self.rebuild();
         } else {
-            self.message = Some("これ以上上へは移動できません".into());
+            self.message = Some(app_message(self.locale, &AppMsg::CannotGoUp));
         }
     }
 
@@ -395,19 +387,19 @@ impl App {
     /// 選択項目の削除確認を開く。
     fn begin_delete(&mut self) {
         if !self.allow_delete {
-            self.message = Some("削除するには起動時に --allow-delete を指定してください".into());
+            self.message = Some(app_message(self.locale, &AppMsg::DeleteRequiresOption));
             return;
         }
         if self.scanning {
-            self.message = Some("走査中は削除できません".into());
+            self.message = Some(app_message(self.locale, &AppMsg::DeleteWhileScanning));
             return;
         }
         let Some(&idx) = self.listing.get(self.sel) else {
-            self.message = Some("削除する項目がありません".into());
+            self.message = Some(app_message(self.locale, &AppMsg::DeleteNoItem));
             return;
         };
         let Some(t) = self.tree() else {
-            self.message = Some("削除する結果がありません".into());
+            self.message = Some(app_message(self.locale, &AppMsg::DeleteNoResult));
             return;
         };
         if idx == t.root {
@@ -430,7 +422,7 @@ impl App {
         let expected_link_like = t.id_link_like(idx);
         #[cfg(not(windows))]
         let has_children = !n.children.is_empty();
-        if let Some(reason) = self.delete_blocked_reason.clone() {
+        if let Some(reason) = self.delete_blocked_reason {
             // ネットワーク等では走査時に ID を収集していない。削除確認を開いて
             // 理由を示し、確定操作は受け付けない。
             self.delete_target = Some(DeleteTarget {
@@ -447,6 +439,8 @@ impl App {
                 input: String::new(),
                 error: None,
             });
+            self.delete_scroll = 0;
+            self.delete_scroll_max = 0;
             self.mode = Mode::ConfirmDelete;
             return;
         }
@@ -454,15 +448,17 @@ impl App {
             || match has_current_link_ancestor(&self.root, &path) {
                 Ok(found) => found,
                 Err(e) => {
-                    self.message = Some(format!("削除しませんでした: {e}"));
+                    self.message = Some(app_message(
+                        self.locale,
+                        &AppMsg::DeleteRefused {
+                            detail: app_message(self.locale, &e),
+                        },
+                    ));
                     return;
                 }
             };
         if through_link {
-            self.message = Some(
-                "削除しませんでした: リンク経由で到達した項目は削除できません (リンク先を直接開いてください)"
-                    .into(),
-            );
+            self.message = Some(app_message(self.locale, &AppMsg::DeleteRefusedViaLink));
             return;
         }
         let kind = match delete::check_target(
@@ -474,7 +470,7 @@ impl App {
         ) {
             Ok(kind) => kind,
             Err(e) => {
-                self.message = Some(format!("削除しませんでした: {e}"));
+                self.message = Some(delete_error_message(self.locale, &path, &e));
                 return;
             }
         };
@@ -484,10 +480,7 @@ impl App {
         // それ以外の環境では、従来どおり集計ずれを避けるため拒否する。
         #[cfg(not(windows))]
         if kind == NodeKind::Other && has_children {
-            self.message = Some(
-                "--follow-links で辿ったリンクは削除できません (リンク先を直接開いてください)"
-                    .into(),
-            );
+            self.message = Some(app_message(self.locale, &AppMsg::FollowedLinkNotDeletable));
             return;
         }
         self.delete_target = Some(DeleteTarget {
@@ -504,25 +497,54 @@ impl App {
             input: String::new(),
             error: None,
         });
+        self.delete_scroll = 0;
+        self.delete_scroll_max = 0;
         self.mode = Mode::ConfirmDelete;
     }
 
     fn on_key_confirm_delete(&mut self, key: KeyEvent) {
         use KeyCode::*;
-        if let Some(reason) = self
-            .delete_target
-            .as_ref()
-            .and_then(|t| t.blocked_reason.clone())
-        {
+        // スクロールキー。ブロック中でも安全注意を読めるようにする。
+        match key.code {
+            Up => {
+                self.delete_scroll = self.delete_scroll.saturating_sub(1);
+                return;
+            }
+            Down => {
+                self.delete_scroll = (self.delete_scroll + 1).min(self.delete_scroll_max);
+                return;
+            }
+            PageUp => {
+                self.delete_scroll = self.delete_scroll.saturating_sub(10);
+                return;
+            }
+            PageDown => {
+                self.delete_scroll = (self.delete_scroll + 10).min(self.delete_scroll_max);
+                return;
+            }
+            Home => {
+                self.delete_scroll = 0;
+                return;
+            }
+            End => {
+                self.delete_scroll = self.delete_scroll_max;
+                return;
+            }
+            _ => {}
+        }
+        if let Some(reason) = self.delete_target.as_ref().and_then(|t| t.blocked_reason) {
             match key.code {
                 Esc => {
                     self.delete_target = None;
                     self.mode = Mode::Normal;
-                    self.message = Some("削除をキャンセルしました".into());
+                    self.message = Some(app_message(self.locale, &AppMsg::DeleteCancelled));
                 }
                 _ => {
                     if let Some(t) = self.delete_target.as_mut() {
-                        t.error = Some(reason);
+                        t.error = Some(
+                            crate::l10n::delete_block_reason_message(self.locale, &reason)
+                                .to_string(),
+                        );
                     }
                 }
             }
@@ -536,7 +558,7 @@ impl App {
             Esc => {
                 self.delete_target = None;
                 self.mode = Mode::Normal;
-                self.message = Some("削除をキャンセルしました".into());
+                self.message = Some(app_message(self.locale, &AppMsg::DeleteCancelled));
             }
             Char('y') | Char('Y') if !is_dir => self.perform_delete(),
             Enter if is_dir => {
@@ -547,7 +569,7 @@ impl App {
                 if confirmed {
                     self.perform_delete();
                 } else if let Some(t) = self.delete_target.as_mut() {
-                    t.error = Some("確認のため yes と入力してください".into());
+                    t.error = Some(app_message(self.locale, &AppMsg::ConfirmYesRequired));
                 }
             }
             Backspace if is_dir => {
@@ -569,13 +591,11 @@ impl App {
     }
 
     fn perform_delete(&mut self) {
-        if let Some(reason) = self
-            .delete_target
-            .as_ref()
-            .and_then(|t| t.blocked_reason.clone())
-        {
+        if let Some(reason) = self.delete_target.as_ref().and_then(|t| t.blocked_reason) {
             if let Some(t) = self.delete_target.as_mut() {
-                t.error = Some(reason);
+                t.error = Some(
+                    crate::l10n::delete_block_reason_message(self.locale, &reason).to_string(),
+                );
             }
             return;
         }
@@ -592,17 +612,19 @@ impl App {
             Ok(found) => found,
             Err(e) => {
                 self.mode = Mode::Normal;
-                self.message = Some(format!("削除しませんでした: {e}"));
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::DeleteRefused {
+                        detail: app_message(self.locale, &e),
+                    },
+                ));
                 return;
             }
         };
         let through_link = tree_through || current_through;
         if through_link {
             self.mode = Mode::Normal;
-            self.message = Some(
-                "削除しませんでした: リンク経由で到達した項目は削除できません (リンク先を直接開いてください)"
-                    .into(),
-            );
+            self.message = Some(app_message(self.locale, &AppMsg::DeleteRefusedViaLink));
             return;
         }
         match delete::remove_target(
@@ -645,15 +667,17 @@ impl App {
                 }
                 self.rebuild();
                 self.mode = Mode::Normal;
-                self.message = Some(format!(
-                    "削除しました: {} ({})",
-                    target.path.display(),
-                    self.size_format.format(target.bytes)
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::DeleteDone {
+                        path: target.path.display().to_string(),
+                        bytes: self.size_format.format(target.bytes),
+                    },
                 ));
             }
             Err(e) => {
                 self.mode = Mode::Normal;
-                self.message = Some(delete_error_message(&target.path, &e));
+                self.message = Some(delete_error_message(self.locale, &target.path, &e));
             }
         }
     }
@@ -661,7 +685,7 @@ impl App {
     /// 保存設定フォームを開く。
     fn begin_export(&mut self) {
         if self.outcome.is_none() {
-            self.message = Some("保存する結果がありません".into());
+            self.message = Some(app_message(self.locale, &AppMsg::SaveNoResult));
             return;
         }
         self.export_sel = 0;
@@ -803,16 +827,24 @@ impl App {
     fn build_export_request(&self) -> Result<ExportRequest, String> {
         let format = self.current_export_format();
         let top = if format.uses_top() {
-            parse_export_number(&self.export_top, "件数")?
+            parse_export_number(
+                &self.export_top,
+                crate::l10n::tui::export_field_name(self.locale, true),
+                self.locale,
+            )?
         } else {
             0
         };
         let depth = if format.uses_depth() {
-            parse_export_number(&self.export_depth, "深さ")?
+            parse_export_number(
+                &self.export_depth,
+                crate::l10n::tui::export_field_name(self.locale, false),
+                self.locale,
+            )?
         } else {
             0
         };
-        let path = unique_export_path(&self.export_dir, &self.export_ts, format)?;
+        let path = unique_export_path(&self.export_dir, &self.export_ts, format, self.locale)?;
         Ok(ExportRequest {
             format,
             top,
@@ -833,14 +865,21 @@ impl App {
             Ok(()) => {
                 self.mode = Mode::Normal;
                 self.export_error = None;
-                self.message = Some(format!(
-                    "保存しました: {} ({})",
-                    req.path.display(),
-                    req.format.label()
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::SaveDone {
+                        path: req.path.display().to_string(),
+                        format: crate::l10n::tui::export_format_label(
+                            self.locale,
+                            req.format.label(),
+                            super::ui::export_machine_name(req.format),
+                        ),
+                    },
                 ));
             }
             Err(e) => {
-                self.export_error = Some(format!("保存に失敗: {e}"));
+                self.export_error =
+                    Some(app_message(self.locale, &AppMsg::SaveFailed { detail: e }));
             }
         }
     }
@@ -848,16 +887,21 @@ impl App {
     fn cancel_export(&mut self) {
         self.mode = Mode::Normal;
         self.export_error = None;
-        self.message = Some("保存をキャンセルしました".into());
+        self.message = Some(app_message(self.locale, &AppMsg::SaveCancelled));
     }
 
     fn write_export(&mut self, req: &ExportRequest) -> Result<(), String> {
         let Some(out) = self.outcome.as_ref() else {
-            return Err("保存する結果がありません".into());
+            return Err(app_message(self.locale, &AppMsg::SaveNoResult));
         };
         let file = report::create_private(&req.path, true).map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
-                format!("既に存在します: {}", req.path.display())
+                app_message(
+                    self.locale,
+                    &AppMsg::SaveAlreadyExists {
+                        path: req.path.display().to_string(),
+                    },
+                )
             } else {
                 e.to_string()
             }
@@ -882,6 +926,7 @@ impl App {
             ascii: false,
             color: false,
             metric_alloc: self.show_allocated,
+            locale: self.locale,
         };
         let mut w = std::io::BufWriter::new(file);
         output::write_output(&mut w, out, &meta, &opts).map_err(|e| e.to_string())?;
@@ -927,10 +972,12 @@ impl App {
                 self.mode = Mode::Normal;
                 self.sel = 0;
                 self.rebuild();
-                self.message = Some(format!(
-                    "絞込: \"{}\" ({} 件表示)",
-                    self.filter,
-                    self.listing.len()
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::FilterApplied {
+                        filter: self.filter.clone(),
+                        count: self.listing.len(),
+                    },
                 ));
             }
             KeyCode::Esc => {
@@ -969,19 +1016,18 @@ impl App {
                     ControlState::Paused => {
                         self.control.resume();
                         self.paused = false;
-                        self.message = Some("再開しました".into());
+                        self.message = Some(app_message(self.locale, &AppMsg::Resumed));
                     }
                     _ => {
                         self.control.pause();
                         self.paused = true;
-                        self.message = Some("一時停止しました".into());
+                        self.message = Some(app_message(self.locale, &AppMsg::Paused));
                     }
                 },
                 Esc => {
                     self.control.cancel();
                     self.cancel_requested = true;
-                    self.message =
-                        Some("中止要求を送信しました (完了後も部分結果を表示できます)".into());
+                    self.message = Some(app_message(self.locale, &AppMsg::CancelRequested));
                 }
                 Char('q') => {
                     if !self.cancel_requested {
@@ -1009,36 +1055,60 @@ impl App {
             Char('s') => {
                 self.sort_field = self.sort_field.next();
                 self.rebuild();
-                self.message = Some(format!("並び順: {} (S で昇順/降順)", self.sort_label()));
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::SortChanged {
+                        label: self.sort_label(),
+                        hint: true,
+                    },
+                ));
             }
             Char('S') => {
                 self.sort_dir = self.sort_dir.toggled();
                 self.rebuild();
-                self.message = Some(format!("並び順: {}", self.sort_label()));
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::SortChanged {
+                        label: self.sort_label(),
+                        hint: false,
+                    },
+                ));
             }
             Char('u') => {
                 self.size_format.cycle_fixed();
-                self.message = Some(format!("単位: {}", self.size_format.display_label()));
+                let label = crate::l10n::tui::size_display_label(
+                    self.locale,
+                    self.size_format.is_auto(),
+                    &self.size_format.display_label(),
+                );
+                self.message = Some(app_message(self.locale, &AppMsg::UnitChanged { label }));
             }
             Char('U') => {
                 self.size_format.toggle_system();
-                self.message = Some(format!(
-                    "単位系: {} ({})",
-                    self.size_format.system_label(),
-                    self.size_format.system_description()
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::UnitSystemChanged {
+                        base: self.size_format.system_label(),
+                        description: crate::l10n::tui::system_description(
+                            self.locale,
+                            self.size_format.is_iec(),
+                        ),
+                    },
                 ));
             }
             Char('a') => {
                 if !self.show_allocated && !self.alloc_collected {
-                    self.message = Some(
-                        "このプロファイルではディスク使用量を取得していません (見かけのサイズのみ)"
-                            .into(),
-                    );
+                    self.message = Some(app_message(self.locale, &AppMsg::NetworkMetricNote));
                     return;
                 }
                 self.show_allocated = !self.show_allocated;
                 self.rebuild();
-                self.message = Some(format!("合計: {}", self.metric_display_label()));
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::MetricChanged {
+                        label: self.metric_display_label().to_string(),
+                    },
+                ));
             }
             Char('/') => {
                 self.filter.clear();
@@ -1059,13 +1129,20 @@ impl App {
     }
 }
 
-fn parse_export_number(value: &str, label: &str) -> Result<usize, String> {
+fn parse_export_number(
+    value: &str,
+    field: &'static str,
+    locale: crate::locale::Locale,
+) -> Result<usize, String> {
     if value.is_empty() {
-        return Err(format!("{label}を入力してください"));
+        return Err(crate::l10n::app_message(
+            locale,
+            &AppMsg::ExportInputRequired { field },
+        ));
     }
     value
         .parse::<usize>()
-        .map_err(|_| format!("{label}が大きすぎます"))
+        .map_err(|_| crate::l10n::app_message(locale, &AppMsg::ExportInputTooLarge { field }))
 }
 
 /// 既存ファイルと衝突しない保存先を決める。
@@ -1073,6 +1150,7 @@ fn unique_export_path(
     dir: &std::path::Path,
     ts: &str,
     format: OutputFormat,
+    locale: crate::locale::Locale,
 ) -> Result<PathBuf, String> {
     let ext = format.extension();
     for i in 0..100u32 {
@@ -1085,7 +1163,10 @@ fn unique_export_path(
             return Ok(candidate);
         }
     }
-    Err("出力ファイル名を決定できません".into())
+    Err(crate::l10n::app_message(
+        locale,
+        &AppMsg::ExportPathUnavailable,
+    ))
 }
 
 #[cfg(test)]
@@ -1106,6 +1187,7 @@ mod tests {
             Arc::new(Control::new()),
             2,
             "{}".to_string(),
+            Locale::Ja,
         )
     }
 
@@ -1148,6 +1230,7 @@ mod tests {
             Arc::new(Control::new()),
             2,
             "{}".to_string(),
+            Locale::Ja,
         )
     }
 
@@ -1533,6 +1616,7 @@ mod tests {
             Arc::new(Control::new()),
             2,
             "{}".to_string(),
+            Locale::Ja,
         );
         assert!(!app.alloc_collected);
         app.scanning = false;
@@ -1572,8 +1656,7 @@ mod tests {
         let mut app = test_app_at(dir.path(), true);
         finish_real_scan(&mut app, dir.path());
         select_name(&mut app, "victim.txt");
-        app.delete_blocked_reason =
-            Some("ネットワークプロファイルではファイル ID を収集しないため削除できません".into());
+        app.delete_blocked_reason = Some(crate::delete::DeleteBlockReason::NetworkProfile);
 
         app.begin_delete();
         assert_eq!(app.mode, Mode::ConfirmDelete);
@@ -1719,18 +1802,25 @@ mod tests {
     #[test]
     fn delete_error_message_distinguishes_states() {
         let path = Path::new("/tmp/victim");
-        let refused = delete::DeleteError::Refused("refused".into());
-        assert!(delete_error_message(path, &refused).contains("削除しませんでした"));
-        let failed = delete::DeleteError::Failed("failed".into());
-        assert!(delete_error_message(path, &failed).contains("削除されていません"));
-        let partial = delete::DeleteError::Partial("partial".into());
-        let message = delete_error_message(path, &partial);
+        // ペイロードの理由にかかわらず、状態の接頭辞が区別されることを確認する。
+        // ja は正本の文言 (l10n 委譲後も不変)。
+        let refused = delete::DeleteError::Refused(delete::DeleteReason::ThroughLink);
+        assert!(delete_error_message(Locale::Ja, path, &refused).contains("削除しませんでした"));
+        let failed = delete::DeleteError::Failed(delete::DeleteReason::RemoveFailed {
+            source: delete::OsError::new(None, "failed"),
+        });
+        assert!(delete_error_message(Locale::Ja, path, &failed).contains("削除されていません"));
+        let partial = delete::DeleteError::Partial(delete::DeleteReason::ThroughLink);
+        let message = delete_error_message(Locale::Ja, path, &partial);
         assert!(message.contains("一部のみ"));
         assert!(message.contains("再走査"));
-        let unknown = delete::DeleteError::Unknown("unknown".into());
-        let message = delete_error_message(path, &unknown);
+        let unknown = delete::DeleteError::Unknown(delete::DeleteReason::ThroughLink);
+        let message = delete_error_message(Locale::Ja, path, &unknown);
         assert!(message.contains("最終状態"));
         assert!(message.contains("再走査"));
+        // en は英語の接頭辞になる。
+        let message = delete_error_message(Locale::En, path, &refused);
+        assert!(message.contains("Not deleted"), "{message}");
     }
 
     #[test]
@@ -2038,7 +2128,13 @@ mod tests {
         let base = dir.path().join("dskr-20260101-000000.json");
         std::fs::write(&base, b"x").unwrap();
 
-        let path = unique_export_path(dir.path(), "20260101-000000", OutputFormat::Json).unwrap();
+        let path = unique_export_path(
+            dir.path(),
+            "20260101-000000",
+            OutputFormat::Json,
+            Locale::Ja,
+        )
+        .unwrap();
         assert_eq!(
             path.file_name().and_then(|s| s.to_str()),
             Some("dskr-20260101-000000-1.json")

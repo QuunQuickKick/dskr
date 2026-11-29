@@ -47,7 +47,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-DOCS=(README.md USAGE.md ACCURACY.md LICENSE LICENSE-MUSL LICENSE-RUST-MIT LICENSE-RUST-APACHE THIRD-PARTY-LICENSES.md)
+DOCS=(README.md README.ja.md USAGE.md USAGE.ja.md ACCURACY.md ACCURACY.ja.md LICENSE LICENSE-MUSL LICENSE-RUST-MIT LICENSE-RUST-APACHE THIRD-PARTY-LICENSES.md)
 
 # tar.gz
 tar -xzf "$TARBALL" -C "$TMP"
@@ -92,7 +92,7 @@ fi
 check_file "$RPM"
 rpm -qip "$RPM" >/dev/null 2>&1
 rpm -qlp "$RPM" 2>/dev/null | grep -qx '/usr/bin/dskr' || fail ".rpm に /usr/bin/dskr がありません"
-for doc in README.md USAGE.md ACCURACY.md; do
+for doc in README.md README.ja.md USAGE.md USAGE.ja.md ACCURACY.md ACCURACY.ja.md; do
     rpm -qlp "$RPM" 2>/dev/null | grep -qx "/usr/share/doc/dskr/$doc" \
         || fail ".rpm に /usr/share/doc/dskr/$doc がありません"
 done

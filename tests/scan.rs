@@ -625,7 +625,7 @@ fn json_and_csv_reports() {
     #[cfg(not(unix))]
     assert!(s.contains("\"allocated\":12345"));
     assert!(s.contains("\"name\":\"a.bin\""));
-    assert!(s.contains("\"schema_version\":1"));
+    assert!(s.contains("\"schema_version\":2"));
     assert!(s.contains("\"incomplete\":false"));
     assert!(s.contains("\"errors_truncated\":false"));
     assert!(s.contains("\"blocked_folders\":0"));
