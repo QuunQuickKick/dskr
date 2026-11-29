@@ -42,6 +42,8 @@ TOOLS=${BENCH_TOOLS:-""}
 GDU_CMD=${BENCH_GDU_CMD:-"gdu -n"}
 DUA_CMD=${BENCH_DUA_CMD:-"dua aggregate"}
 NCDU_CMD=${BENCH_NCDU_CMD:-"ncdu -o"}
+HIDDEN_RATIO=${BENCH_HIDDEN_RATIO:-0}
+DSKR_ARGS=${BENCH_DSKR_ARGS:-""}
 
 TMP_OUT=$(mktemp -d "${TMPDIR:-/tmp}/dskr-bench-out.XXXXXX")
 trap 'rm -rf "$TMP_OUT"' EXIT
@@ -69,6 +71,15 @@ fi
 if ! [[ "$FILE_SIZE" =~ ^[0-9]+$ ]]; then
     echo "BENCH_FILE_SIZE が不正です: $FILE_SIZE" >&2
     exit 1
+fi
+if ! [[ "$HIDDEN_RATIO" =~ ^[0-9]+$ ]] || [ "$HIDDEN_RATIO" -gt 100 ]; then
+    echo "BENCH_HIDDEN_RATIO は 0〜100 の整数で指定してください: $HIDDEN_RATIO" >&2
+    exit 1
+fi
+
+DSKR_EXTRA=()
+if [ -n "$DSKR_ARGS" ]; then
+    read -r -a DSKR_EXTRA <<<"$DSKR_ARGS"
 fi
 
 if ! command -v ps >/dev/null 2>&1; then
@@ -140,13 +151,14 @@ print_metadata() {
     printf '# storage=%s\n' "${storage:-unknown}"
     printf '# fs=%s\n' "${fs:-unknown}"
     printf '# cache=%s\n' "$cache"
-    printf '# layout=flat-dirs depth=2 files_per_dir=%s empty_ratio=%s%% hardlinks=0\n' \
-        "$FILES_PER_DIR" "$empty"
+    printf '# layout=flat-dirs depth=2 files_per_dir=%s empty_ratio=%s%% hidden_ratio=%s%% hardlinks=0\n' \
+        "$FILES_PER_DIR" "$empty" "$HIDDEN_RATIO"
     printf '# base=%s\n' "$DISPLAY_BASE"
     printf '# sizes=%s\n' "$SIZES"
     printf '# files_per_dir=%s file_size=%s repeats=%s warmup=%s\n' \
         "$FILES_PER_DIR" "$FILE_SIZE" "$REPEATS" "$WARMUP"
     printf '# dskr_format=json\n'
+    printf '# dskr_args=%s\n' "${DSKR_ARGS:-none}"
     printf '# dskr=%s\n' "$("$BIN" --version 2>/dev/null | head -1 || true)"
     printf '# commit=%s\n' "$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     for tool in $TOOLS; do
@@ -201,28 +213,35 @@ drop_caches() {
 fixture() {
     local count=$1
     local root="$BASE/files-$count"
-    local want="$count $FILES_PER_DIR $FILE_SIZE"
-    if [ -f "$root/.fixture" ] && [ "$(cat "$root/.fixture")" = "$want" ]; then
+    local marker="$BASE/files-$count.marker"
+    local want="$count $FILES_PER_DIR $FILE_SIZE $HIDDEN_RATIO"
+    if [ -f "$marker" ] && [ "$(cat "$marker")" = "$want" ]; then
         printf '%s\n' "$root"
         return
     fi
 
     echo "フィクスチャを生成: $root ($count files)" >&2
+    rm -f "$marker"
     rm -rf "$root"
     mkdir -p "$root"
     local dirs=$(( (count + FILES_PER_DIR - 1) / FILES_PER_DIR ))
-    local n=0 d i
+    local n=0 d i name
     for ((d = 0; d < dirs; d++)); do
         mkdir -p "$root/d$d"
         for ((i = 0; i < FILES_PER_DIR && n < count; i++, n++)); do
+            name="f$i"
+            if [ "$HIDDEN_RATIO" -gt 0 ] &&
+                [ $((i * 100 / FILES_PER_DIR)) -lt "$HIDDEN_RATIO" ]; then
+                name=".$name"
+            fi
             if [ "$FILE_SIZE" -eq 0 ]; then
-                : >"$root/d$d/f$i"
+                : >"$root/d$d/$name"
             else
-                head -c "$FILE_SIZE" /dev/zero >"$root/d$d/f$i"
+                head -c "$FILE_SIZE" /dev/zero >"$root/d$d/$name"
             fi
         done
     done
-    printf '%s\n' "$want" >"$root/.fixture"
+    printf '%s\n' "$want" >"$marker"
     printf '%s\n' "$root"
 }
 
@@ -318,7 +337,9 @@ run_dskr() {
     local label=$3
     local r
     for ((r = 1; r <= REPEATS; r++)); do
-        measure "$label-$r" "$BIN" "$root" --no-tui --format json
+        # bash 3.2 でも空配列を安全に展開する。
+        measure "$label-$r" "$BIN" "$root" --no-tui --format json \
+            ${DSKR_EXTRA[@]+"${DSKR_EXTRA[@]}"}
     done
 }
 
@@ -376,7 +397,8 @@ for i in "${!COUNTS[@]}"; do
 
     # ウォームアップ (ページキャッシュ・バイナリの読み込み)
     if [ "$WARMUP" -gt 0 ]; then
-        measure "dskr-$count-warmup" "$BIN" "$root" --no-tui --format json >/dev/null
+        measure "dskr-$count-warmup" "$BIN" "$root" --no-tui --format json \
+            ${DSKR_EXTRA[@]+"${DSKR_EXTRA[@]}"} >/dev/null
     fi
     run_dskr "$count" "$root" "dskr-$count"
 
@@ -392,7 +414,8 @@ for i in "${!COUNTS[@]}"; do
 
     if [ "$CANCEL_AFTER_MS" -gt 0 ]; then
         measure_cancel "dskr-$count-cancel" "$CANCEL_AFTER_MS" \
-            "$BIN" "$root" --no-tui --format json
+            "$BIN" "$root" --no-tui --format json \
+            ${DSKR_EXTRA[@]+"${DSKR_EXTRA[@]}"}
     fi
 done
 

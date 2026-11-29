@@ -16,6 +16,7 @@ declaration of a winner.
 |---|---|
 | WSL2 (ext4, 12 threads) | 30,538 files / 1.6 s (`du -s` in the same environment: 6.2 s) |
 | 1,000,000 empty files (warm cache, Linux) | dskr about 0.49 s / max RSS about 148 MiB / cancel response about 6 ms (`du -s` about 1.16 s) |
+| 100,000 hidden files (warm cache, Linux) | dskr 0.6.0 about 0.095 s / max RSS about 20.7 MiB; `--exclude-hidden` about 0.070 s / 4.0 MiB |
 | Load preset `low` | Threads reduced to CPU/4 (max 8). Rate limit is 2,000 entries/s on networks only |
 
 ## Comparison run on 2026-11-29
@@ -46,6 +47,22 @@ The dskr version at measurement was `0.5.3` (`ca58e6a`), gdu `5.25.0`, dua
 dskr cancel response (from SIGINT to exit): 10k 4 ms / 100k 3 ms / 1M 6 ms
 (SIGINT sent after 20 ms / 30 ms / 100 ms). JSON output for 1M took 478 ms and
 CSV 563 ms (median of 5 runs).
+
+## Hidden entries (0.6.0)
+
+Conditions: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
+median of 3 runs / 100,000 × 0 B / 1,000 files per directory / depth 2 /
+all files dot-prefixed / no hard links. dskr `0.6.0` (`9d806d6`).
+
+| Case | wall (ms) | max RSS (MiB) | CPU (s) |
+|---|---:|---:|---:|
+| Default (hidden entries included) | 95 | 20.7 | 0.30 |
+| `--exclude-hidden` | 70 | 4.0 | 0.17 |
+
+This is a worst-case tree where every file is hidden. Counting hidden entries
+costs about the same as counting visible entries; `--exclude-hidden` avoids
+scanning them entirely. Results depend on the environment; treat them as
+reference values.
 
 ## CSV path-building change
 
@@ -105,6 +122,10 @@ BENCH_SIZES="1000000" BENCH_CANCEL_AFTER_MS=100 scripts/bench.sh
 # Compare gdu / dua / ncdu (only those installed)
 BENCH_TOOLS="gdu dua ncdu" scripts/bench.sh
 
+# Hidden-heavy tree (compare default vs --exclude-hidden)
+BENCH_SIZES="100000" BENCH_HIDDEN_RATIO=100 scripts/bench.sh
+BENCH_SIZES="100000" BENCH_HIDDEN_RATIO=100 BENCH_DSKR_ARGS="--exclude-hidden" scripts/bench.sh
+
 # Remove fixtures / measure with cold cache
 BENCH_KEEP=0 scripts/bench.sh
 sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
@@ -124,14 +145,16 @@ Main environment variables:
 | `BENCH_DROP_CACHES` | `0` | Drop the Linux page cache (root) |
 | `BENCH_DU` | `1` | Also measure `du -s` |
 | `BENCH_CANCEL_AFTER_MS` | `0` | Send SIGINT after the given milliseconds and measure cancel response |
+| `BENCH_HIDDEN_RATIO` | `0` | Percentage of files per directory to make dot-prefixed (0-100) |
+| `BENCH_DSKR_ARGS` | empty | Extra arguments for dskr (for example `--exclude-hidden`) |
 | `BENCH_TOOLS` | empty | External tools to compare (`gdu dua ncdu`) |
 | `BENCH_GDU_CMD` | `gdu -n` | gdu command |
 | `BENCH_DUA_CMD` | `dua aggregate` | dua command |
 | `BENCH_NCDU_CMD` | `ncdu -o` | ncdu non-interactive command |
 
 Output is TSV. Leading `#` comments record OS, CPU, threads, memory, storage,
-filesystem, cache state, fixture shape (depth, empty-file ratio, hard links),
-and the dskr version and commit. On Linux, RSS and I/O are read from `/proc`;
+filesystem, cache state, fixture shape (depth, empty-file ratio, hidden ratio,
+hard links), and the dskr version, arguments, and commit. On Linux, RSS and I/O are read from `/proc`;
 on macOS, RSS/CPU come from `ps` (I/O is not supported). On Windows, run it in
 an environment with bash such as WSL. The `wall_ms` of `-cancel` rows is the
 time from sending SIGINT to exit.
@@ -151,6 +174,9 @@ declare a winner.
 - ncdu includes scan and export generation; gdu / dua include list output. dskr
   includes JSON / CSV output. Do not declare a winner; use these as reference
   values measured under the same conditions.
+- Since 0.6.0, dskr includes hidden entries by default. Set
+  `BENCH_HIDDEN_RATIO=100` to create a hidden-heavy tree, and
+  `BENCH_DSKR_ARGS="--exclude-hidden"` to measure the old behavior.
 - On native SSD environments dskr is even faster thanks to parallel `stat`. The
   bottleneck is disk metadata I/O, not CPU.
 - Results depend on the environment. When comparing, use the same hardware, the

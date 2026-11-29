@@ -15,6 +15,7 @@
 |---|---|
 | WSL2 (ext4, 12 スレッド) | 30,538 ファイル / 1.6 秒 (同一環境の `du -s` は 6.2 秒) |
 | 1,000,000 空ファイル (warm cache, Linux) | dskr 約 0.49 秒 / 最大 RSS 約 148 MiB / キャンセル応答 約 6 ms (`du -s` は約 1.16 秒) |
+| 100,000 隠しファイル (warm cache, Linux) | dskr 0.6.0 約 0.095 秒 / 最大 RSS 約 20.7 MiB、`--exclude-hidden` 約 0.070 秒 / 4.0 MiB |
 | 負荷プリセット `low` | スレッドを CPU/4（最大8）に削減。レート上限はネットワークのみ 2,000 項目/秒 |
 
 ## 2026-11-29 の比較測定
@@ -45,6 +46,21 @@ gdu `5.25.0`、dua `3.0.3`、ncdu `1.22`、du (GNU coreutils) `9.7`。
 dskr の中止応答 (SIGINT 送信から終了まで): 10k 4 ms / 100k 3 ms /
 1M 6 ms (SIGINT は 20 ms / 30 ms / 100 ms 後に送信)。1M の JSON 出力は
 478 ms、CSV 出力は 563 ms (5 回の中央値) でした。
+
+## 隠し項目 (0.6.0)
+
+条件: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
+3 回の中央値 / 100,000 × 0 B / 1 ディレクトリあたり 1,000 ファイル /
+深さ 2 / 全ファイルがドット始まり / ハードリンクなし。
+測定時点の dskr は `0.6.0` (`9d806d6`)。
+
+| ケース | wall (ms) | 最大 RSS (MiB) | CPU (s) |
+|---|---:|---:|---:|
+| 既定 (隠し項目を含む) | 95 | 20.7 | 0.30 |
+| `--exclude-hidden` | 70 | 4.0 | 0.17 |
+
+全ファイルが隠し項目の最悪ケースです。隠し項目の計上は通常ファイルと同程度の
+コストで、`--exclude-hidden` はそれらを走査しません。結果は環境依存の参考値です。
 
 ## CSV のパス構築の変更
 
@@ -102,6 +118,10 @@ BENCH_SIZES="1000000" BENCH_CANCEL_AFTER_MS=100 scripts/bench.sh
 # gdu / dua / ncdu も比較する (事前に各自インストールしたものだけを使う)
 BENCH_TOOLS="gdu dua ncdu" scripts/bench.sh
 
+# 隠し項目が多い木 (既定と --exclude-hidden を比較)
+BENCH_SIZES="100000" BENCH_HIDDEN_RATIO=100 scripts/bench.sh
+BENCH_SIZES="100000" BENCH_HIDDEN_RATIO=100 BENCH_DSKR_ARGS="--exclude-hidden" scripts/bench.sh
+
 # フィクスチャを消す / コールドキャッシュで測る
 BENCH_KEEP=0 scripts/bench.sh
 sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
@@ -121,12 +141,14 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 | `BENCH_DROP_CACHES` | `0` | Linux でページキャッシュを落とす (root) |
 | `BENCH_DU` | `1` | `du -s` も計測する |
 | `BENCH_CANCEL_AFTER_MS` | `0` | 指定ミリ秒後に SIGINT を送り、中止応答を測る |
+| `BENCH_HIDDEN_RATIO` | `0` | 1 ディレクトリあたりドット始まりにするファイルの割合 (0〜100) |
+| `BENCH_DSKR_ARGS` | 空 | dskr に渡す追加引数 (例: `--exclude-hidden`) |
 | `BENCH_TOOLS` | 空 | 比較する外部ツール (`gdu dua ncdu`) |
 | `BENCH_GDU_CMD` | `gdu -n` | gdu のコマンド |
 | `BENCH_DUA_CMD` | `dua aggregate` | dua のコマンド |
 | `BENCH_NCDU_CMD` | `ncdu -o` | ncdu の非対話コマンド |
 
-出力は TSV です。先頭に `#` コメントで OS・CPU・スレッド数・メモリ・ストレージ・ファイルシステム・キャッシュ状態・フィクスチャの形 (深さ、空ファイル比率、ハードリンク有無)・dskr のバージョンとコミットを記録します。Linux では `/proc` から RSS と I/O を取得し、macOS では `ps` から RSS/CPU を取得します (I/O は未対応)。Windows は WSL など bash が動く環境で実行してください。`-cancel` 行の `wall_ms` は、SIGINT を送ってから終了するまでの時間です。
+出力は TSV です。先頭に `#` コメントで OS・CPU・スレッド数・メモリ・ストレージ・ファイルシステム・キャッシュ状態・フィクスチャの形 (深さ、空ファイル比率、隠しファイル比率、ハードリンク有無)・dskr のバージョンと引数・コミットを記録します。Linux では `/proc` から RSS と I/O を取得し、macOS では `ps` から RSS/CPU を取得します (I/O は未対応)。Windows は WSL など bash が動く環境で実行してください。`-cancel` 行の `wall_ms` は、SIGINT を送ってから終了するまでの時間です。
 
 gdu / dua / ncdu は同梱せず、自動インストールもしません。利用者が導入した実行ファイルだけを任意で呼び出し、未導入ならスキップします。結果は同一条件での参考値として扱い、ツール間の優劣を断定しないでください。
 
@@ -135,6 +157,9 @@ gdu / dua / ncdu は同梱せず、自動インストールもしません。利
 - cold cache は root 権限が必要なため未実施です。`sudo env BENCH_DROP_CACHES=1 scripts/bench.sh` で実行できます
 - ツールごとに既定のサイズ計測方式が異なります。dskr は allocated と logical の両方を持ち、du / gdu / dua / ncdu の既定は割当サイズです。dua は `-A`、ncdu は `--apparent-size` で見かけのサイズになります
 - ncdu はスキャンと export 生成、gdu / dua は一覧出力を含む時間です。dskr は JSON / CSV の出力を含みます。ツール間の優劣を断定せず、同一条件の参考値として扱ってください
+- 0.6.0 以降、dskr は隠し項目を既定で含みます。`BENCH_HIDDEN_RATIO=100` で
+  隠し項目が多い木を作り、`BENCH_DSKR_ARGS="--exclude-hidden"` で旧挙動を
+  測定できます
 - ネイティブ SSD 環境では並列 `stat` によりさらに高速に動作します。ボトルネックはディスクのメタデータ I/O であり、CPU ではありません
 - 結果は環境依存です。比較するときは、同じハードウェア・同じファイル構成・同じキャッシュ状態で測ってください
 

@@ -8,6 +8,16 @@
 
 ## [未リリース]
 
+### ベンチマーク
+
+- `scripts/bench.sh` に `BENCH_HIDDEN_RATIO` と `BENCH_DSKR_ARGS` を追加し、
+  隠し項目を含む木を測定できるようにしました。
+- 100,000 ファイル（1 ディレクトリあたり 1,000、すべてドット始まり）で測定
+  しました。
+  - 既定: 95 ms / 最大 RSS 20.7 MiB / CPU 0.30 s
+  - `--exclude-hidden`: 70 ms / 最大 RSS 4.0 MiB / CPU 0.17 s
+  - WSL2 / ext4 / warm cache / 3 回の中央値
+
 ### 検証
 
 - macOS 実機テストハーネス `scripts/test-macos.sh` を追加しました。
