@@ -118,9 +118,9 @@ macOS と Windows のパッケージには Rust 標準ライブラリのライ�
 Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行してください。
 リリーステスト、zip の作成、同梱物（日英両方）とハッシュ、Windows の OS Locale
 （既定英語 / `--lang ja`）、JSON / CSV、長いパス、ジャンクション、UNC パスを
-検証し、PASS / FAIL / SKIP を集計します。`-Manual` を付けると、TUI の削除
-（ファイル、空フォルダ、非空フォルダ、ジャンクション、リンク先の保持）も
-手動で確認できます。
+検証し、PASS / FAIL / SKIP を集計します。`-Manual` を付けると、ハーネスが
+dskr の TUI を起動し、削除（ファイル、空フォルダ、非空フォルダ、ジャンクション、
+リンク先の保持）も手動で確認できます。
 
 ### Linux でのパッケージビルド
 

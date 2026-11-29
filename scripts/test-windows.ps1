@@ -835,19 +835,33 @@ function Test-ManualDeletion {
     }
 
     Write-Host ''
-    Write-Host '次の手順で TUI の削除を確認してください。' -ForegroundColor Cyan
-    Write-Host ('  1. 次のコマンドを実行: "' + $exe + '" "' + $manual + '" --allow-delete --lang en')
-    Write-Host '  2. file.txt を選び、d -> y'
-    Write-Host '  3. empty-dir を選び、d -> yes と入力 -> Enter'
-    Write-Host '  4. nonempty-dir を選び、d -> 削除されないことを確認 -> Esc'
+    Write-Host '次の手順で TUI の削除を確認します。' -ForegroundColor Cyan
+    Write-Host '  1. file.txt を選び、d -> y'
+    Write-Host '  2. empty-dir を選び、d -> yes と入力 -> Enter'
+    Write-Host '  3. nonempty-dir を選び、d -> 削除されないことを確認 -> Esc'
     if ($junctionCreated) {
-        Write-Host '  5. junction を選び、d -> y'
-        Write-Host '  6. q で終了'
+        Write-Host '  4. junction を選び、d -> y'
+        Write-Host '  5. q で終了'
     } else {
-        Write-Host '  5. q で終了 (ジャンクションは作成できなかったため省略)'
+        Write-Host '  4. q で終了 (ジャンクションは作成できなかったため省略)'
     }
     Write-Host ''
-    [void](Read-Host '終了したら Enter を押してください')
+    Write-Host ('  参考 (別のシェルで実行する場合): & "' + $exe + '" "' + $manual + '" --allow-delete --lang en')
+    Write-Host ''
+    [void](Read-Host '準備ができたら Enter を押すと dskr の TUI を起動します')
+
+    $tuiExit = -1
+    try {
+        & $exe $manual '--allow-delete' '--lang' 'en'
+        $tuiExit = $LASTEXITCODE
+    } catch {
+        Write-Fail ('TUI を起動できません: ' + $_.Exception.Message)
+    }
+    if ($tuiExit -eq 0) {
+        Write-Pass 'TUI を正常終了'
+    } else {
+        Write-Fail ('TUI が正常終了しませんでした (exit ' + $tuiExit + ')')
+    }
 
     if (-not (Test-Path $file)) { Write-Pass 'TUI: ファイルを削除' } else { Write-Fail 'TUI: file.txt が残っています' }
     if (-not (Test-Path $emptyDir)) { Write-Pass 'TUI: 空フォルダを削除' } else { Write-Fail 'TUI: empty-dir が残っています' }
