@@ -1,13 +1,15 @@
 //! 英語文書の翻訳監査 (B-17 / A-16)。
 //!
 //! 対象は dskr が生成・管理する英語文書 (README.md / USAGE.md /
-//! ACCURACY.md)。ユーザーのパスや OS 由来の文字列は対象外。
-//! 意味レビューはチェックリストで別途行い、ここでは機械的に検出できる
-//! 条件だけを固定する。
+//! ACCURACY.md / DEVELOPMENT.md / BENCHMARKS.md)。ユーザーのパスや OS 由来の
+//! 文字列は対象外。意味レビューはチェックリストで別途行い、ここでは機械的に
+//! 検出できる条件だけを固定する。
 
 const README: &str = include_str!("../README.md");
 const USAGE: &str = include_str!("../USAGE.md");
 const ACCURACY: &str = include_str!("../ACCURACY.md");
+const DEVELOPMENT: &str = include_str!("../DEVELOPMENT.md");
+const BENCHMARKS: &str = include_str!("../BENCHMARKS.md");
 
 fn is_cjk(c: char) -> bool {
     matches!(
@@ -27,6 +29,8 @@ fn english_docs_have_no_cjk() {
         ("README.md", README),
         ("USAGE.md", USAGE),
         ("ACCURACY.md", ACCURACY),
+        ("DEVELOPMENT.md", DEVELOPMENT),
+        ("BENCHMARKS.md", BENCHMARKS),
     ] {
         if let Some((offset, c)) = doc.char_indices().find(|(_, c)| is_cjk(*c)) {
             let context: String = doc[offset.saturating_sub(40)..].chars().take(80).collect();
@@ -75,6 +79,8 @@ fn english_docs_avoid_weakening_phrases() {
         ("README.md", README),
         ("USAGE.md", USAGE),
         ("ACCURACY.md", ACCURACY),
+        ("DEVELOPMENT.md", DEVELOPMENT),
+        ("BENCHMARKS.md", BENCHMARKS),
     ] {
         for banned in [
             "guaranteed deletion",

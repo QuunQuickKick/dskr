@@ -1,0 +1,374 @@
+# dskr 開発ガイド
+
+dskr のビルド、テスト、パッケージ作成、リリース手順をまとめます。利用者向けの
+使い方は [README.ja.md](README.ja.md) と [USAGE.ja.md](USAGE.ja.md)、サイズの
+数え方と JSON / CSV の契約は [ACCURACY.ja.md](ACCURACY.ja.md)、性能の参考値は
+[BENCHMARKS.ja.md](BENCHMARKS.ja.md) を参照してください。
+
+> English: [DEVELOPMENT.md](DEVELOPMENT.md)
+
+- 対象バージョン: 0.5.3
+- ビルド環境: Windows 10/11 (64bit)、macOS、Linux
+- MSRV: 1.85
+
+## 1. ビルドとテスト
+
+```sh
+cargo build --release
+# ./target/release/dskr
+```
+
+配布用のバイナリを作るときは、ビルド環境のローカルパスが混入しないよう
+`--remap-path-prefix` を付けます。Windows / Linux / macOS のパッケージ
+ビルドスクリプトは自動で設定します。
+
+```sh
+RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/src" cargo build --release
+```
+
+テストと静的チェック:
+
+```sh
+cargo test            # 単体 + 統合テスト
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo check --target x86_64-pc-windows-gnu   # Windows クロスコンパイル確認
+cargo check --target aarch64-apple-darwin    # macOS クロスコンパイル確認
+```
+
+MSRV は 1.85 です。CI では Rust 1.85 で
+`cargo check --locked --all-targets` も実行します。
+
+## 2. ソース構成
+
+```
+src/
+├── main.rs          # エントリ、CLI と TUI/ヘッドレスの振り分け
+├── lib.rs           # 統合テスト用の公開モジュール
+├── cli.rs           # clap による引数定義
+├── delete.rs        # 削除前の ID 検証 (Windows 11 は通常ファイル/リンクを同一ハンドルで検証)
+├── path.rs          # パス種別判定 (UNC)、glob、表示短縮
+├── format.rs        # サイズ単位 (IEC/SI・自動/固定)・件数の表記
+├── sort.rs          # ソート種類/方向の共通ロジック
+├── timefmt.rs       # 更新日時のローカル時刻表示
+├── scan/
+│   ├── engine.rs    # 並列走査、負荷制御 (一時停止/レート制限/優先度)
+│   ├── node.rs      # アリーナ型ツリーと集計
+│   └── platform.rs  # 割当サイズ、ハードリンク判定、優先度適用 (OS別)
+├── app.rs           # TUI 状態
+├── ui.rs            # TUI 描画(列ヘッダー/フッター/ヘルプ)
+├── output/          # report / tree / flat / Markdown / HTML
+└── report.rs        # JSON/CSV エクスポート
+```
+
+## 3. Windows 実機でのビルド
+
+Windows 10/11 (64bit) にプロジェクトフォルダをコピーし、次を用意します。
+
+1. **Rust (MSVC ツールチェーン)** — <https://rustup.rs> または `winget install Rustlang.Rustup`
+2. **Visual Studio Build Tools 2022** の「C++ によるデスクトップ開発」
+
+そのうえで、フォルダ直下の `build-windows.cmd` をダブルクリックするか、PowerShell から実行します。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Test -Zip
+```
+
+| オプション | 意味 |
+|---|---|
+| `-Test` | ビルド前に `cargo test --release` を実行 |
+| `-Zip` | `dskr.exe` + README + USAGE + ACCURACY + LICENSE + Rust ライセンス + ハッシュを同梱した zip を `dist\` に作成 |
+| `-Clean` | 事前に `cargo clean` |
+| `-NoSmoke` | 生成した exe の起動確認を省略 |
+| `-Offline` | `vendor/` を使ったオフラインビルド |
+| `-OutDir <path>` | 出力先 (既定: `dist`) |
+| `-Configuration Debug` | デバッグビルド |
+
+出力:
+
+```
+dist\dskr.exe
+dist\dskr-<version>-windows-x86_64.exe
+dist\dskr-<version>-windows-x86_64.zip          (-Zip 指定時)
+dist\dskr-<version>-windows-x86_64.zip.sha256   (-Zip 指定時)
+```
+
+zip の中身 (バージョン付きフォルダに同梱):
+
+```text
+dskr-<version>-windows-x86_64\
+├── dskr.exe
+├── README.md
+├── README.ja.md
+├── USAGE.md
+├── USAGE.ja.md
+├── ACCURACY.md
+├── ACCURACY.ja.md
+├── LICENSE
+├── LICENSE-RUST-MIT
+├── LICENSE-RUST-APACHE
+├── THIRD-PARTY-LICENSES.md
+└── SHA256SUMS.txt
+```
+
+`THIRD-PARTY-LICENSES.md` には依存クレートのライセンスと著作権表示を記載しています
+(`scripts/gen-licenses.sh` で生成。依存を更新したら再実行してコミットしてください)。
+Linux の静的 musl パッケージには musl libc と Rust 標準ライブラリのライセンス通知
+(`LICENSE-MUSL`、`LICENSE-RUST-MIT`、`LICENSE-RUST-APACHE`) を同梱します。
+macOS と Windows のパッケージには Rust 標準ライブラリのライセンス通知を同梱します。
+
+`SHA256SUMS.txt` は `dskr.exe` のハッシュを `sha256sum` 互換の形式で記録します。
+`-Configuration Debug` では zip 名に `-debug` が付き、中の実行ファイルは `dskr-debug.exe` になります。
+
+> パッケージには英語版 (`README.md`、`USAGE.md`、`ACCURACY.md`) と
+> 日本語版 (`README.ja.md`、`USAGE.ja.md`、`ACCURACY.ja.md`) の文書を同梱します。
+> 開発者向け文書は同梱しません。
+
+## 4. Linux でのパッケージビルド
+
+Linux 向けは静的 musl バイナリを 1 回ビルドし、tar.gz / .deb / .rpm を作成します。
+ダウンロード配布用で、ディストリビューションの公式リポジトリ向けではありません。
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+sudo apt-get install -y musl-tools rpm cpio
+bash scripts/build-linux.sh --all
+```
+
+| オプション | 意味 |
+|---|---|
+| `--tar` | tar.gz と `.sha256` を作成（指定なしの既定） |
+| `--deb` | `.deb` と `.sha256` を作成 |
+| `--rpm` | `.rpm` と `.sha256` を作成 |
+| `--all` | tar.gz / .deb / .rpm をすべて作成 |
+| `--test` | ビルド前にホストで `cargo test --release` |
+| `--clean` | 事前に `cargo clean` |
+| `--no-smoke` | 起動確認を省略 |
+| `--out-dir <path>` | 出力先（既定: `dist`） |
+| `--target <triple>` | ターゲット（既定: `x86_64-unknown-linux-musl`） |
+
+出力:
+
+```text
+dist/dskr-<version>-linux-x86_64.tar.gz
+dist/dskr-<version>-linux-x86_64.tar.gz.sha256
+dist/dskr_<version>-1_amd64.deb
+dist/dskr_<version>-1_amd64.deb.sha256
+dist/dskr-<version>-1.x86_64.rpm
+dist/dskr-<version>-1.x86_64.rpm.sha256
+```
+
+tar.gz の中身:
+
+```text
+dskr-<version>-linux-x86_64/
+├── dskr
+├── README.md
+├── README.ja.md
+├── USAGE.md
+├── USAGE.ja.md
+├── ACCURACY.md
+├── ACCURACY.ja.md
+├── LICENSE
+├── LICENSE-MUSL
+├── LICENSE-RUST-MIT
+├── LICENSE-RUST-APACHE
+├── THIRD-PARTY-LICENSES.md
+└── SHA256SUMS.txt
+```
+
+.deb は `/usr/bin/dskr` と `/usr/share/doc/dskr/`、.rpm は `/usr/bin/dskr`、
+`/usr/share/doc/dskr/`、`/usr/share/licenses/dskr/` に配置します。
+
+```sh
+sudo apt install ./dskr_0.5.3-1_amd64.deb
+sudo dnf install ./dskr-0.5.3-1.x86_64.rpm
+```
+
+静的 musl のため glibc のバージョンに依存しません。musl libc と Rust 標準
+ライブラリのライセンス通知を同梱しています。パッケージは未署名なので、
+添付の SHA-256 を確認してから導入してください。
+
+Linux パッケージの検証:
+
+```sh
+bash scripts/verify-linux-packages.sh dist
+```
+
+## 5. macOS でのパッケージビルド
+
+macOS では Apple Silicon と Intel を 1 つにまとめた universal2 の tar.gz を
+作成します。Xcode Command Line Tools が必要です。ダウンロード配布用で、
+App Store / 公証 (notarization) は行いません。
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+bash scripts/build-macos.sh --universal
+```
+
+| オプション | 意味 |
+|---|---|
+| `--universal` | aarch64 + x86_64 の universal2（既定） |
+| `--arch aarch64\|x86_64` | 単一アーキテクチャ |
+| `--test` | ビルド前に macOS 上で `cargo test --release` |
+| `--clean` | 事前に `cargo clean` |
+| `--no-smoke` | 起動確認を省略 |
+| `--out-dir <path>` | 出力先（既定: `dist`） |
+
+出力:
+
+```text
+dist/dskr-<version>-macos-universal2.tar.gz
+dist/dskr-<version>-macos-universal2.tar.gz.sha256
+```
+
+tar.gz の中身:
+
+```text
+dskr-<version>-macos-universal2/
+├── dskr
+├── README.md
+├── README.ja.md
+├── USAGE.md
+├── USAGE.ja.md
+├── ACCURACY.md
+├── ACCURACY.ja.md
+├── LICENSE
+├── LICENSE-RUST-MIT
+├── LICENSE-RUST-APACHE
+├── THIRD-PARTY-LICENSES.md
+└── SHA256SUMS.txt
+```
+
+`MACOSX_DEPLOYMENT_TARGET` の既定は `11.0` です。`lipo` で universal2 を作成し、
+ad-hoc 署名を付け直します。これは Apple Silicon で実行するためのもので、
+Gatekeeper の公証ではありません。
+
+ブラウザからダウンロードした場合、quarantine 属性で起動を止められることがあります。
+
+```sh
+xattr -d com.apple.quarantine ./dskr
+./dskr --version
+```
+
+macOS パッケージの検証:
+
+```sh
+bash scripts/verify-macos-packages.sh dist
+```
+
+## 6. GitHub Releases での配布
+
+`vX.Y.Z` のようなタグを push すると、GitHub Actions が Linux の tar.gz / .deb / .rpm、
+macOS の universal2 tar.gz、Windows の zip を作成し、**すべて成功した場合だけ**
+GitHub Releases に公開します (ワークフロー: `.github/workflows/release.yml`)。
+
+```sh
+git push origin main
+git tag vX.Y.Z        # Cargo.toml の version と一致させること
+git push origin vX.Y.Z
+```
+
+出力される成果物:
+
+```text
+dskr-<version>-linux-x86_64.tar.gz
+dskr-<version>-linux-x86_64.tar.gz.sha256
+dskr_<version>-1_amd64.deb
+dskr_<version>-1_amd64.deb.sha256
+dskr-<version>-1.x86_64.rpm
+dskr-<version>-1.x86_64.rpm.sha256
+dskr-<version>-macos-universal2.tar.gz
+dskr-<version>-macos-universal2.tar.gz.sha256
+dskr-<version>-windows-x86_64.zip
+dskr-<version>-windows-x86_64.zip.sha256
+```
+
+タグ名と `Cargo.toml` の `version` が一致しない場合は失敗します。
+再実行時は既存 Release に成果物を追加し直します。
+
+Linux のビルドスクリプトはビルド後に `dskr --version` と
+`dskr . --no-tui --max-depth 1 --top 5` で起動確認を行います。
+macOS のビルドスクリプトは universal2 の `lipo -archs` と起動確認を行います。
+Windows のスクリプトは `dskr . --no-tui --max-depth 1 --top 5` で起動確認を行い、
+SHA-256 とサイズを表示します。
+
+### リリースノート
+
+`.github/RELEASE_NOTES_TEMPLATE.md` の構成に従います。見出しは
+「対象環境 → 改善 → 安全性・対応範囲 → 検証」の順とし、先頭の「対象環境」は
+省略しません。
+
+- `CHANGELOG.md` とコミット履歴から内容を作る
+- 本文は日本語とし、末尾に英語サマリ (安全情報を含む) を置く
+- Windows のハンドルベース削除に触れる場合は、Windows 11 / ローカル NTFS 限定で
+  あること、Windows 全般ではないこと、対象外の環境を明記する
+- 未検証事項は「未検証」と書き、PASS 扱いにしない
+- タグ push 後に Release ワークフローが作成したリリースへ反映する
+
+```sh
+gh release edit vX.Y.Z \
+  --title "dskr vX.Y.Z" \
+  --notes-file release-notes.md
+```
+
+## 7. Windows 実機での検証
+
+Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行してください。
+リリーステスト、zip の作成、同梱物（日英両方）とハッシュ、Windows の OS Locale
+（既定英語 / `--lang ja`）、JSON / CSV、長いパス、ジャンクション、UNC パスを
+検証し、PASS / FAIL / SKIP を集計します。`-Manual` を付けると、ハーネスが
+dskr の TUI を起動し、削除（ファイル、空フォルダ、非空フォルダ、ジャンクション、
+リンク先の保持）も手動で確認できます。ログは `%TEMP%\dskr-harness` に出力し、
+リポジトリ内には残しません。
+
+## 8. オフラインビルド
+
+オフライン環境では、ネットワークのある環境で先に `cargo vendor vendor` を実行し、
+`.cargo\config.toml` に以下を追加してからフォルダごとコピーしてください。
+
+```toml
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+```
+
+## 9. 実機での手動確認
+
+実機では、UNC (`\\server\share`) の走査、長いパス (>260 文字)、ジャンクション、
+OneDrive プレースホルダ、NTFS 圧縮 / スパース / ハードリンク、ファイルロック中、
+読み取り専用属性・ACL、Windows Terminal での Ctrl+C / `q` 後の端末復元を確認して
+ください。配布時はコード署名 (SmartScreen 警告の低減) も検討してください。
+
+## 10. 通信コードがないことの検証
+
+通信コードが存在しないことは次のように検証できます。
+
+```sh
+# ネットワーク関連システムコールの実測 (AF_INET の socket/connect が 0 件であること)
+strace -f -e trace=%network ./target/release/dskr /path --no-tui
+# 動的インポートシンボルに通信 API がないこと
+# (socketpair/sendmsg/recvmsg は crossterm の自己パイプ用)
+objdump -T target/release/dskr | grep -E '(^|[[:space:]])(connect|getaddrinfo|sendto|bind|listen|accept|socket)$'
+```
+
+## 11. CI
+
+CI (GitHub Actions) は Linux / macOS / Windows のマトリクスでテストし、
+MSRV 1.85 のジョブも実行します。Linux の tar.gz / .deb / .rpm、macOS の
+universal2、Windows の zip も CI で作成・検証します。Windows ランナーでは
+`\\localhost\C$` を使った UNC スモークテストを任意ジョブとして実行し、
+存在しない共有のエラーハンドリングは必須ジョブとして検証します。また、
+ネットワーク対応クレートやネットワーク syscall がないこと、
+`src/` で `remove_dir_all` を使っていないことも検査します。
+
+## 関連ドキュメント
+
+- [README.ja.md](README.ja.md): 概要とクイックスタート
+- [USAGE.ja.md](USAGE.ja.md): 詳細な使い方とオプション
+- [ACCURACY.ja.md](ACCURACY.ja.md): 集計仕様と JSON / CSV スキーマ
+- [BENCHMARKS.ja.md](BENCHMARKS.ja.md): 性能の参考値
+- [AGENTS.md](AGENTS.md): コントリビューターとエージェント向けのリポジトリ規約
+- [CHANGELOG.md](CHANGELOG.md): 変更履歴

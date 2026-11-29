@@ -1,0 +1,179 @@
+//! ドキュメント内のリンク先が存在することを検査する。
+//!
+//! 対象は dskr が管理する日英の文書。相対リンクはリポジトリ内のパスとして、
+//! GitHub の blob URL は `main` 上のリポジトリ内パスとして確認する。
+//! 外部 URL、アンカーのみのリンク、コードブロック内の例は対象外。
+
+use std::path::{Path, PathBuf};
+
+const DOCS: &[&str] = &[
+    "README.md",
+    "README.ja.md",
+    "USAGE.md",
+    "USAGE.ja.md",
+    "ACCURACY.md",
+    "ACCURACY.ja.md",
+    "DEVELOPMENT.md",
+    "DEVELOPMENT.ja.md",
+    "BENCHMARKS.md",
+    "BENCHMARKS.ja.md",
+];
+
+const GITHUB_BLOB_PREFIX: &str = "https://github.com/QuunQuickKick/dskr/blob/main/";
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// コードブロック外のインラインコードを取り除く。
+///
+/// `[text](path)` の例をコードで示している箇所をリンクとして扱わないため。
+fn without_inline_code(line: &str) -> String {
+    let mut result = String::with_capacity(line.len());
+    let mut in_code = false;
+    for c in line.chars() {
+        if c == '`' {
+            in_code = !in_code;
+            result.push(' ');
+        } else if !in_code {
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn normalize_target(target: &str) -> &str {
+    let target = target.trim();
+    let target = target
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(target);
+    target.split_whitespace().next().unwrap_or("")
+}
+
+fn check_target(root: &Path, target: &str) -> Option<String> {
+    let target = normalize_target(target);
+    if target.is_empty()
+        || target.starts_with('#')
+        || target.starts_with("mailto:")
+        || target.starts_with("tel:")
+    {
+        return None;
+    }
+
+    let relative = if let Some(rest) = target.strip_prefix(GITHUB_BLOB_PREFIX) {
+        rest
+    } else if target.starts_with("http://") || target.starts_with("https://") {
+        return None;
+    } else {
+        target
+    };
+
+    let path = relative.split(['#', '?']).next().unwrap_or(relative).trim();
+    if path.is_empty() {
+        return None;
+    }
+    if root.join(path).exists() {
+        None
+    } else {
+        Some(target.to_owned())
+    }
+}
+
+/// Markdown のインラインリンク `[text](target)` を列挙する。
+fn link_targets(line: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    let mut search_from = 0;
+    while let Some(offset) = line[search_from..].find("](") {
+        let marker = search_from + offset;
+        let after = &line[marker + 2..];
+        let Some(end) = after.find(')') else {
+            break;
+        };
+        let is_image = line[..marker]
+            .rfind('[')
+            .is_some_and(|bracket| line[..bracket].ends_with('!'));
+        if !is_image {
+            targets.push(after[..end].to_owned());
+        }
+        search_from = marker + 2 + end + 1;
+    }
+    targets
+}
+
+#[test]
+fn document_links_exist() {
+    let root = repo_root();
+    let mut problems = Vec::new();
+
+    for doc in DOCS {
+        let path = root.join(doc);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{doc} を読み込めません: {error}"));
+
+        let mut in_fence = false;
+        for (index, line) in text.lines().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                in_fence = !in_fence;
+                continue;
+            }
+            if in_fence {
+                continue;
+            }
+            let line = without_inline_code(line);
+            for target in link_targets(&line) {
+                if let Some(missing) = check_target(&root, &target) {
+                    problems.push(format!("{doc}:{}: {missing}", index + 1));
+                }
+            }
+        }
+    }
+
+    assert!(
+        problems.is_empty(),
+        "存在しないリンク先があります:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_inline_links_but_skips_images_and_code() {
+        assert_eq!(
+            link_targets("[docs](USAGE.md) and [more](ACCURACY.md)"),
+            vec!["USAGE.md".to_owned(), "ACCURACY.md".to_owned()]
+        );
+        assert_eq!(
+            link_targets("![image](image.png) [docs](README.md)"),
+            vec!["README.md".to_owned()]
+        );
+        assert_eq!(
+            without_inline_code("`[x](missing.md)` [y](README.md)"),
+            "   [y](README.md)"
+        );
+    }
+
+    #[test]
+    fn detects_missing_targets_and_allows_external_urls() {
+        let root = repo_root();
+        assert!(check_target(&root, "README.md").is_none());
+        assert!(check_target(&root, "missing-document.md").is_some());
+        assert!(check_target(&root, "https://example.com/path").is_none());
+        assert!(check_target(
+            &root,
+            "https://github.com/QuunQuickKick/dskr/blob/main/DEVELOPMENT.md"
+        )
+        .is_none());
+        assert!(check_target(
+            &root,
+            "https://github.com/QuunQuickKick/dskr/blob/main/missing.md"
+        )
+        .is_some());
+        assert!(check_target(&root, "#section").is_none());
+        assert!(check_target(&root, "USAGE.md#section").is_none());
+    }
+}

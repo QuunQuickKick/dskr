@@ -163,33 +163,76 @@ Even for the same directory, the following differences can prevent matching
 When comparing `--metric logical` with `du --apparent-size`, the treatment of
 directories and hard-link logical values also differs.
 
-## 11. State fields per output
+## 11. State fields and JSON / CSV schema
 
-JSON:
+JSON example:
 
-- `schema_version`
-- `cancelled`
-- `truncated`
-- `incomplete`
-- `errors_truncated`
-- `blocked_folders`
-- `allocated_collected`
-- `mtime` (may be `null`)
-- `errors[].code` (dskr reason code; schema 2)
+```json
+{
+  "schema_version": 2,
+  "dskr_version": "0.5.3",
+  "generated_at": "2026-11-25T00:30:04.357Z",
+  "root": "\\\\fileserver\\share",
+  "root_kind": "unc",
+  "profile": "network",
+  "metric": "logical",
+  "allocated_collected": false,
+  "cancelled": false,
+  "truncated": false,
+  "incomplete": true,
+  "errors_truncated": false,
+  "blocked_folders": 0,
+  "stats": { "entries": 4, "dirs": 3, "errors": 1, "elapsed_ms": 51, "threads": 12 },
+  "options": { "load": "normal", "...": "..." },
+  "errors": [ { "path": "...", "code": "read_dir_failed" } ],
+  "tree": { "name": "…", "type": "dir", "allocated": 0, "logical": 0, "files": 0, "dirs": 0, "children": [ … ] }
+}
+```
 
-Each CSV row:
+`type` in `tree` is one of `dir` / `file` / `other` (links and special files) /
+`blocked` (a folder not scanned because of `-x` or `--local-only`; its contents
+are not counted).
 
-- `truncated` (that node)
-- `cancelled` (whole scan)
-- `scan_truncated` (whole scan)
-- `scan_errors` (whole scan)
-- `allocated_collected` (whole scan)
-- `scan_blocked` (whole scan)
-- `schema_version`
+`incomplete` means some items could not be obtained because of permission
+errors or enumeration errors. `errors_truncated` means the error list exceeded
+the limit (1,000) and was truncated. When `allocated_collected` is false,
+`allocated` is not the actual allocated size (for example, in the Windows
+network profile). `mtime` is `null` when it cannot be obtained.
+`truncated` means the node's children were omitted by limits such as `--top` or
+`--max-depth`; `cancelled` means the scan was cancelled.
+`schema_version` is the public JSON / CSV schema version, and
+`blocked_folders` is the number of folders excluded by `-x` / `--local-only`.
 
-`schema_version` is shared by JSON and CSV (B-07-share). In schema 2,
-`errors[]` changed to `path` + `code` (1 used `path` + `message`). See the README
-for the `code` value range.
+Each element of `errors[]` has `path` and `code`. `code` is a fixed reason code
+assigned by dskr (English snake_case) and is different from OS error codes and
+error messages. The schema 2 `code` values are:
+
+| code | Meaning |
+|---|---|
+| `read_dir_failed` | Could not start enumerating the directory |
+| `readdir_iter_failed` | An error occurred during directory enumeration |
+| `file_type_failed` | Could not obtain the entry type |
+| `metadata_failed` | Could not obtain entry metadata |
+| `link_target_failed` | Could not obtain the link target metadata |
+| `allocated_unavailable` | Could not obtain the allocated size; apparent size was used instead |
+| `root_volume_unavailable` | Could not obtain the root volume; the `-x` / `--local-only` boundary check could not be applied |
+| `worker_spawn_failed` | Could not create a worker thread |
+| `worker_panicked` | A scan worker terminated abnormally |
+
+Schema history: 1 (up to 0.5.x) used `path` + `message` in `errors[]`; 2 uses
+`path` + `code`. Consumers should read `schema_version` and treat unknown values
+as an unknown schema.
+
+CSV header:
+`path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version`
+
+- `scan_blocked` is the number of folders excluded from the whole scan, and
+  `schema_version` is the public schema version. JSON and CSV share the same
+  number.
+- Path separators use the native notation of the running OS.
+- Each CSV row also contains the scan-wide state: `cancelled` /
+  `scan_truncated` / `scan_errors` / `allocated_collected` / `scan_blocked` /
+  `schema_version`.
 
 ## 12. Known accuracy limitations
 

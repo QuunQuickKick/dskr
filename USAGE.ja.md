@@ -1,6 +1,6 @@
 # dskr 使い方ガイド
 
-`dskr` は、指定したディレクトリ配下のディスク使用量を高速に調べるツールです。この文書は利用者向けの詳細ガイドです。概要やビルド方法は [README.ja.md](README.ja.md)、サイズの数え方や `du` との違いは [ACCURACY.ja.md](ACCURACY.ja.md) を参照してください。
+`dskr` は、指定したディレクトリ配下のディスク使用量を高速に調べるツールです。この文書は利用者向けの詳細ガイドです。概要とクイックスタートは [README.ja.md](README.ja.md)、ビルドとリリースは [DEVELOPMENT.ja.md](https://github.com/QuunQuickKick/dskr/blob/main/DEVELOPMENT.ja.md)、サイズの数え方や `du` との違いは [ACCURACY.ja.md](ACCURACY.ja.md) を参照してください。
 
 > English: [USAGE.md](USAGE.md)
 
@@ -188,6 +188,8 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 | `?` | 全画面ヘルプ |
 | `q` | 終了 |
 
+全画面ヘルプは `j` / `k` と `PageUp` / `PageDown` でスクロールできます。
+
 ### 走査中
 
 | キー | 動作 |
@@ -203,6 +205,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - 既定は **サイズの大きい順** です
 - `s` はサイズ → 名前 → ファイル数 → 更新日時 の順に切り替えます
 - `S` で昇順 / 降順を反転します
+- 画面が十分に広いときは更新日時 (`YYYY-MM-DD HH:MM`) も表示されます
 - `/` で入力した文字列は、現在の階層の項目名に対する部分一致です
 
 ### 単位・合計の種類
@@ -225,7 +228,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - `Enter`: 次の項目へ / 保存
 - `Esc`: キャンセル
 
-保存先はカレントディレクトリです。既存ファイルは上書きしません。
+保存先はカレントディレクトリです。既存ファイルは上書きしません。形式ごとに使わない項目は自動で無効になります。
 
 ### 削除
 
@@ -240,8 +243,8 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 | `report` | 合計・容量の大きいフォルダ / ファイル・エラー | 上位10件 |
 | `tree` | フォルダ構成（ルート比 %） | 深さ2 / 各階層20件 |
 | `flat` | `サイズ 割合 パス` の一覧 | 上位50件 |
-| `markdown` | 共有用 Markdown レポート | 深さ2 / 上位10件 |
-| `html` | 単一ファイルの HTML | 深さ2 / 上位10件 |
+| `markdown` | 表と折りたたみを含む共有用 Markdown レポート | 深さ2 / 上位10件 |
+| `html` | クリックで並べ替えできる単一 HTML（外部参照なし） | 深さ2 / 上位10件 |
 | `json` | 機械処理用 JSON（ツリー全体） | 全件 |
 | `csv` | 機械処理用 CSV（フラットな行） | 全件 |
 
@@ -269,7 +272,7 @@ dskr /var --no-tui --json out.json --csv out.csv
 
 JSON はツリー全体を、CSV はフラットな行を出力します。JSON / CSV は制御文字や表計算の数式を無害化します。JSON の `incomplete` は取得できなかった項目があること、`errors_truncated` はエラー一覧が上限 (1000件) を超えて省略されていることを示します。`allocated_collected` が false のとき、`allocated` は実際の割当サイズではありません。`mtime` は取得できない場合 `null` です。`schema_version` は公開スキーマのバージョン、`blocked_folders` は対象外フォルダ数です。CSV の各行には、スキャン全体の状態として `cancelled` / `scan_truncated` / `scan_errors` / `allocated_collected` / `scan_blocked` / `schema_version` も入ります。
 
-JSON の `errors[]` の各要素は `path` と `code` を持ちます。`code` は dskr の固定 reason code (英語のスネークケース) で、OS のエラーコードやメッセージとは別物です。値域は README の「機械処理用」の節を参照してください。表示向けの説明が必要な場合は、テキスト / Markdown / HTML レポートを利用してください。
+JSON の `errors[]` の各要素は `path` と `code` を持ちます。`code` は dskr の固定 reason code (英語のスネークケース) で、OS のエラーコードやメッセージとは別物です。値域は [ACCURACY.ja.md](ACCURACY.ja.md) §11 を参照してください。表示向けの説明が必要な場合は、テキスト / Markdown / HTML レポートを利用してください。
 
 JSON / CSV は preorder (親 → 子) で出力します。深い階層でも再帰せず、明示的なスタックで処理します。CSV の `path` はルートからのフルパスです。
 
@@ -390,6 +393,7 @@ dskr /data --allow-delete
 - 走査ルートの途中に含まれるリンクは、指定したパスとして扱います。実体を確認したい場合は実パスを指定してください
 - マウントポイントやマウント境界を含むフォルダは、非再帰削除のため削除されません
 - 削除に成功すると、画面の一覧と合計を即時更新します
+- Unix でハードリンクの一方を削除した場合、割当サイズは残存リンクへ引き継ぎます
 - 削除できるのは、いま開いているフォルダの子項目だけです。走査ルート自体は削除できません
 - 走査中は削除できません
 - `--exclude` / `--min-size` / `--max-depth` / `--max-nodes` / 隠し項目 / クラウドプレースホルダなどで一覧に出ていない項目は、フォルダ削除では削除されません。フォルダが空でないため拒否されます
@@ -472,10 +476,10 @@ dskr /data --allow-delete
 
 - dskr はインターネットへ通信しません。外部への送信やテレメトリはありません
 - 外部通信が起こり得るのは、UNC パス / ネットワークドライブを指定した場合の OS の SMB アクセスのみです
-- 既定は読み取り専用です。`--allow-delete` を指定しない限り、削除・移動・属性変更は行いません
+- 既定は読み取り専用です。`--allow-delete` を指定しない限り、削除・移動・属性変更は行わず、ファイルの中身も開きません
 - 隠しファイル (`.ssh`、`.env` など) と Windows のシステムファイルは既定で一覧・合計・出力から除外されます。表示するには `--hidden` を指定してください
 - `--allow-delete` 指定時の削除は、確認ダイアログを経た完全削除です
-- ファイル名やエラーメッセージの制御文字は表示前に無害化します
+- ファイル名やエラーメッセージの制御文字は表示前に無害化します (端末制御やクリップボード操作を防ぐため)
 - Markdown / HTML はファイル名をエスケープし、HTML は外部 CSS / JS / 画像を参照しません
 - JSON / CSV は制御文字や表計算の数式を無害化します。Unix では 0600 で作成し、シンボリックリンクは辿りません
 - TUI の `e` は保存設定で内容を確認してから保存し、既存ファイルを上書きしません
@@ -563,7 +567,10 @@ Apple の公証 (notarization) を受けていません。ライセンスは `LI
 
 ## 関連ドキュメント
 
-- [README.ja.md](README.ja.md): 概要、ビルド方法、開発者向け情報
+- [README.ja.md](README.ja.md): 概要とクイックスタート
+- [ACCURACY.ja.md](ACCURACY.ja.md): 集計仕様と精度
+- [DEVELOPMENT.ja.md](https://github.com/QuunQuickKick/dskr/blob/main/DEVELOPMENT.ja.md): ビルド・パッケージ・リリース・CI
+- [BENCHMARKS.ja.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.ja.md): 性能の参考値
 - [README.md](README.md): 英語版の概要
 - [USAGE.md](USAGE.md): 英語版の使い方ガイド
 - [ACCURACY.md](ACCURACY.md): 英語版の集計仕様と精度
