@@ -18,7 +18,6 @@ environment-dependent.
 
 ## Comparison run on 2026-11-29
 
-Date: 2026-11-29.
 Conditions: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
 median of 3 runs / 100 or 1,000 files per directory / depth 2 / no hard links.
 Versions: dskr `0.5.3` (`ca58e6a`), gdu `5.25.0`, dua `3.0.3`, ncdu `1.22`,
@@ -48,7 +47,6 @@ CSV 563 ms (median of 5 runs).
 
 ## Hidden files (2026-11-29)
 
-Date: 2026-11-29.
 Conditions: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
 median of 3 runs / 100,000 × 0 B / 1,000 files per directory / depth 2 /
 all files dot-prefixed / no hard links.

@@ -25,28 +25,30 @@ Largest    : 6.8 GiB /usr/lib (93.6%), 230.2 MiB /usr/share (3.1%)
 
 ## Why dskr
 
+- **Fast**: entries are examined in parallel; file contents are not read.
 - **Accurate**: disk usage and apparent size are measured in one scan. Hard
   links are counted once per underlying file (except the Windows network
   profile), and unavailable allocated sizes are reported in the error list.
 - **Safe by default**: read-only unless `--allow-delete` is specified.
-  Deletion is fail-closed, empty directories only, and links are never
-  followed.
+  Deletion is fail-closed: only empty directories can be deleted, and deletion
+  never follows links.
 - **Scriptable and self-contained**: TUI, JSON / CSV / Markdown / HTML, a
   single binary, and no network code or telemetry.
 - **Adjustable load**: threads, nice value, I/O priority, and entries per
   second.
 
-| At a glance | dskr |
+| Capability | dskr |
 |---|---|
 | Size models | disk usage + apparent size |
 | Deletion | empty directories only, fail-closed |
 | Output | TUI, JSON, CSV, Markdown, HTML |
 | Runtime | single binary, no network code |
 
-ncdu / gdu / dua are mature interactive analyzers. dskr focuses on keeping the
-measured numbers, a conservative deletion path, and machine-readable output in
-one binary. See [BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md)
-for reference values, not a winner declaration.
+The table describes dskr's own capabilities. ncdu / gdu / dua are interactive
+analyzers. dskr focuses on keeping the measured numbers, a conservative
+deletion path, and machine-readable output in one binary. See
+[BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md)
+for conditions and tool versions.
 
 ## Usage
 
@@ -150,8 +152,8 @@ See [USAGE.md](USAGE.md) §2 for the full option matrix and per-OS support.
   OS-level SMB access when a UNC path / network drive is specified.
 - Read-only by default. Without `--allow-delete`, dskr does not delete, move,
   or change attributes, and does not open file contents.
-- Hidden files and Windows / macOS system files are included in lists, totals,
-  and output by default, as `du` does. Use `--exclude-hidden`.
+- Hidden files and folders, and Windows / macOS system files, are included in
+  lists, totals, and output by default, as `du` does. Use `--exclude-hidden`.
 - `--local-only` prevents scanning network locations and does not follow links.
 - Control characters in names and messages are sanitized before display (to
   prevent terminal control and clipboard operations). Markdown / HTML escape
