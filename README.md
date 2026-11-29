@@ -64,7 +64,8 @@ See [USAGE.md](USAGE.md) §2.3.
 
 ### Interactive use (TUI)
 
-The screenshot above shows the TUI.
+The screenshot above shows the TUI. [USAGE.md](USAGE.md) §4 shows the name
+filter, error list, export settings, and delete confirmation screens.
 
 | Key | Action |
 |---|---|

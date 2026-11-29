@@ -246,6 +246,10 @@ press `q` → `y` to force quit. The terminal is restored.
 - On sufficiently wide screens the modification time (`YYYY-MM-DD HH:MM`) is
   also shown.
 
+![Name filter in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-filter.png)
+
+*Only items whose names contain the filter string are listed.*
+
 ### Units and total kind
 
 - `a` toggles between "disk usage" and "apparent size".
@@ -256,6 +260,10 @@ press `q` → `y` to force quit. The terminal is restored.
 
 Pressing `E` shows paths that could not be scanned, such as permission errors,
 together with messages. Press `Esc` to close.
+
+![Error list in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-errors.png)
+
+*Folders that could not be read are listed with the reason.*
 
 ### Exporting results
 
@@ -270,6 +278,10 @@ Pressing `e` opens export settings.
 Files are saved in the current directory. Existing files are not overwritten.
 Options that do not apply to the selected format are disabled automatically.
 
+![Export settings in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-export.png)
+
+*Format, count, depth, and the save destination.*
+
 ### Deletion
 
 `d` is available only with `--allow-delete`. See "Deletion" for details.
@@ -278,6 +290,11 @@ If the delete confirmation dialog does not fit on the screen, scroll it with
 `↑` / `↓` / `PageUp` / `PageDown` / `Home` / `End`. The target path and the
 confirm / cancel instructions are always visible. The practical minimum
 terminal size is about 40×10.
+
+![Delete confirmation in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-delete.png)
+
+*The dialog shows the target, size, contents, and whether it is a hidden /
+system item. Only empty folders are deleted.*
 
 ## 5. Output formats
 

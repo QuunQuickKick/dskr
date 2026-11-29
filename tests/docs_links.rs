@@ -1,7 +1,7 @@
 //! ドキュメント内のリンク先が存在することを検査する。
 //!
 //! 対象は dskr が管理する日英の文書。相対リンクはリポジトリ内のパスとして、
-//! GitHub の blob URL は `main` 上のリポジトリ内パスとして確認する。
+//! GitHub の blob / raw URL は `main` 上のリポジトリ内パスとして確認する。
 //! 外部 URL、アンカーのみのリンク、コードブロック内の例は対象外。
 
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ const DOCS: &[&str] = &[
 ];
 
 const GITHUB_BLOB_PREFIX: &str = "https://github.com/QuunQuickKick/dskr/blob/main/";
+const GITHUB_RAW_PREFIX: &str = "https://raw.githubusercontent.com/QuunQuickKick/dskr/main/";
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -63,6 +64,8 @@ fn check_target(root: &Path, target: &str) -> Option<String> {
 
     let relative = if let Some(rest) = target.strip_prefix(GITHUB_BLOB_PREFIX) {
         rest
+    } else if let Some(rest) = target.strip_prefix(GITHUB_RAW_PREFIX) {
+        rest
     } else if target.starts_with("http://") || target.starts_with("https://") {
         return None;
     } else {
@@ -90,12 +93,7 @@ fn link_targets(line: &str) -> Vec<String> {
         let Some(end) = after.find(')') else {
             break;
         };
-        let is_image = line[..marker]
-            .rfind('[')
-            .is_some_and(|bracket| line[..bracket].ends_with('!'));
-        if !is_image {
-            targets.push(after[..end].to_owned());
-        }
+        targets.push(after[..end].to_owned());
         search_from = marker + 2 + end + 1;
     }
     targets
@@ -142,14 +140,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_inline_links_but_skips_images_and_code() {
+    fn extracts_inline_links_and_images_but_skips_code() {
         assert_eq!(
             link_targets("[docs](USAGE.md) and [more](ACCURACY.md)"),
             vec!["USAGE.md".to_owned(), "ACCURACY.md".to_owned()]
         );
         assert_eq!(
             link_targets("![image](image.png) [docs](README.md)"),
-            vec!["README.md".to_owned()]
+            vec!["image.png".to_owned(), "README.md".to_owned()]
         );
         assert_eq!(
             without_inline_code("`[x](missing.md)` [y](README.md)"),
@@ -171,6 +169,16 @@ mod tests {
         assert!(check_target(
             &root,
             "https://github.com/QuunQuickKick/dskr/blob/main/missing.md"
+        )
+        .is_some());
+        assert!(check_target(
+            &root,
+            "https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui.png"
+        )
+        .is_none());
+        assert!(check_target(
+            &root,
+            "https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/missing.png"
         )
         .is_some());
         assert!(check_target(&root, "#section").is_none());

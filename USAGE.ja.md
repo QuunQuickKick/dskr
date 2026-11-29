@@ -210,6 +210,10 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - 画面が十分に広いときは更新日時 (`YYYY-MM-DD HH:MM`) も表示されます
 - `/` で入力した文字列は、現在の階層の項目名に対する部分一致です
 
+![TUI の名前フィルタ](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-filter.png)
+
+*入力した文字列を含む項目だけを一覧に表示します。*
+
 ### 単位・合計の種類
 
 - `a` は「ディスク使用量」と「見かけのサイズ」を切り替えます
@@ -219,6 +223,10 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 ### エラー一覧
 
 `E` を押すと、権限不足などで走査できなかったパスとメッセージを表示します。`Esc` で閉じます。
+
+![TUI のエラー一覧](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-errors.png)
+
+*読み取れなかったフォルダと理由が表示されます。*
 
 ### 結果の保存
 
@@ -232,11 +240,19 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 
 保存先はカレントディレクトリです。既存ファイルは上書きしません。形式ごとに使わない項目は自動で無効になります。
 
+![TUI の保存設定](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-export.png)
+
+*形式・件数・深さ・保存先を指定します。*
+
 ### 削除
 
 `d` は `--allow-delete` 指定時だけ有効です。詳細は「削除機能」を参照してください。
 
 削除確認ダイアログが画面に収まらない場合は、`↑` / `↓` / `PageUp` / `PageDown` / `Home` / `End` でスクロールできます。対象パスと確定 / キャンセルの案内は常に表示されます。端末が小さい場合でも操作できますが、実用最小は 40×10 程度です。
+
+![TUI の削除確認](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-delete.png)
+
+*対象・サイズ・内容・隠し / システム項目かどうかが表示されます。削除できるのは空のフォルダだけです。*
 
 ## 5. 出力形式
 

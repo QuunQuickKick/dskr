@@ -357,9 +357,33 @@ OneDrive プレースホルダ、NTFS 圧縮 / スパース / ハードリンク
 
 ### TUI スクリーンショット
 
-`docs/tui.png` はヘッドレス X (Xvfb + xterm + ImageMagick) で実際の TUI を
-撮影したものです。`/tmp/demo` のような汎用パスを使い、個人パスやマシン名を
-写さないでください。
+`docs/*.png` はヘッドレス X で実際の TUI を撮影したものです。
+`scripts/screenshot.sh` が固定のフィクスチャを作り、Xvfb / xterm / xdotool /
+ImageMagick で操作と撮影を行います。
+
+```sh
+scripts/screenshot.sh --all                    # すべて撮り直す
+scripts/screenshot.sh --only main --only delete
+```
+
+| ファイル | 掲載先 | 状態 |
+|---|---|---|
+| `docs/tui.png` | README | メイン画面 |
+| `docs/tui-filter.png` | USAGE §4 | 名前フィルタ適用中 |
+| `docs/tui-export.png` | USAGE §4 | 保存設定 (`e`) |
+| `docs/tui-errors.png` | USAGE §4 | エラー一覧 (`E`) |
+| `docs/tui-delete.png` | USAGE §4 | 削除確認 (`--allow-delete`) |
+
+スクリプトは `Xvfb` / `xterm` / `xdotool` / ImageMagick を必要とします。
+フィクスチャは `/tmp/dskr-demo` に作成し (`--fixture` で変更可)、スクリプトが
+作ったものでないディレクトリは置き換えません。エラー一覧の撮影には権限不足の
+フォルダが必要なため、root ではなく通常ユーザーで実行してください。
+
+個人パス・ユーザー名・マシン名を写さないでください。フィクスチャは汎用名と
+固定の更新日時を使い、保存設定の画像はフィクスチャ内で起動して保存先が
+`/tmp/dskr-demo` 配下になるようにしています。画像はパッケージには同梱せず、
+README / USAGE からは絶対 URL で参照して GitHub 上で表示します。バージョンを
+上げたときは、ヘッダーの表示を合わせるために撮り直してください。
 
 ## 10. 通信コードがないことの検証
 

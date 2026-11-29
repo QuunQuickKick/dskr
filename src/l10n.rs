@@ -1079,7 +1079,7 @@ pub mod tui {
                 quit_hint: "Quit",
                 no_errors: "No errors",
                 count_unit: "",
-                shown_brief: "shown",
+                shown_brief: " shown",
                 close_hint_short: "Close",
                 confirm_title: " Confirm ",
                 help_title: " Help (close with ?/Esc/q) ",

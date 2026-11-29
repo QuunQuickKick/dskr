@@ -366,11 +366,36 @@ sparse / hard links, locked files, read-only attributes and ACLs, and terminal
 restoration after Ctrl+C / `q` in Windows Terminal. Code signing (to reduce
 SmartScreen warnings) is also worth considering for distribution.
 
-### TUI screenshot
+### TUI screenshots
 
-`docs/tui.png` is captured from a real TUI in a headless X session (Xvfb +
-xterm + ImageMagick). Use a generic fixture path such as `/tmp/demo`; do not
-capture personal paths or machine names.
+`docs/*.png` are captured from a real TUI in a headless X session. Use
+`scripts/screenshot.sh`, which builds a fixed fixture and drives the TUI with
+Xvfb, xterm, xdotool, and ImageMagick.
+
+```sh
+scripts/screenshot.sh --all                    # regenerate every screenshot
+scripts/screenshot.sh --only main --only delete
+```
+
+| File | Document | State |
+|---|---|---|
+| `docs/tui.png` | README | Main view |
+| `docs/tui-filter.png` | USAGE §4 | Name filter applied |
+| `docs/tui-export.png` | USAGE §4 | Export settings (`e`) |
+| `docs/tui-errors.png` | USAGE §4 | Error list (`E`) |
+| `docs/tui-delete.png` | USAGE §4 | Delete confirmation (`--allow-delete`) |
+
+The script requires `Xvfb`, `xterm`, `xdotool`, and ImageMagick. It writes the
+fixture to `/tmp/dskr-demo` (override with `--fixture`) and refuses to replace a
+directory that it did not create. Run it as a normal user: the error-list
+screenshot needs a permission-denied folder, which root can still read.
+
+Screenshots must not contain personal paths, user names, or machine names. The
+fixture uses generic names and fixed timestamps, and the export screenshot runs
+from the fixture so the save path stays under `/tmp/dskr-demo`. Images are not
+bundled in packages, but README / USAGE reference them by absolute URL so they
+render on GitHub. Regenerate them after a version bump so the header shows the
+current version.
 
 ## 10. No-network verification
 

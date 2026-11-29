@@ -17,6 +17,14 @@
 - README / USAGE / ACCURACY / AGENTS のネットワーク記載を修正しました。
   OS がマウントした NFS / SMB などのネットワーク I/O と、iSCSI / NBD などの
   ブロックデバイスがローカルに見えることを明記しています。
+- USAGE / USAGE.ja の TUI 操作節に、名前フィルタ・エラー一覧・保存設定・
+  削除確認のスクリーンショット (`docs/tui-*.png`) を追加しました。
+- `scripts/screenshot.sh` を追加し、スクリーンショットを再生成できるように
+  しました。DEVELOPMENT に手順と画像一覧を記載しています。
+
+### 修正
+
+- TUI のエラー一覧タイトルの英語表記を `Errors: N (N shown)` に修正しました。
 
 ### ベンチマーク
 
