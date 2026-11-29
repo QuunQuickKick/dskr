@@ -165,8 +165,7 @@ consult the OS locale. See [USAGE.md](USAGE.md) §2.3.
 - Read-only by default. Without `--allow-delete`, dskr does not delete, move,
   or change attributes, and does not open file contents.
 - Hidden files and Windows / macOS system files are included in lists, totals,
-  and output by default (the same entries `du` includes). Use
-  `--exclude-hidden` to exclude them.
+  and output by default (the same entries `du` includes). Use `--exclude-hidden`.
 - `--local-only` prevents scanning network locations and does not follow links.
 - Control characters in names and messages are sanitized before display (to
   prevent terminal control and clipboard operations). Markdown / HTML escape
