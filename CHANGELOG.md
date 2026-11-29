@@ -50,7 +50,11 @@
     長いパス、ジャンクション、UNC (`\\localhost\C$`) を確認。
   - TUI 削除で、ファイル削除、空フォルダ削除、非空フォルダの拒否、
     ジャンクション削除、リンク先の保持を確認。
-- macOS は CI で確認します。macOS 実機検証は未実施です。
+- GitHub Actions の CI (run 46235206103) で、lint / MSRV 1.85 /
+  Ubuntu・macOS・Windows のテスト、Linux・macOS パッケージ、
+  Windows UNC とビルドスクリプトの全ジョブが成功。
+- macOS は macos-latest の CI で Locale 解決と universal2 パッケージを確認。
+  macOS 実機検証は未実施です。
 
 ## [v0.5.2](https://github.com/QuunQuickKick/dskr/releases/tag/v0.5.2) (2026-11-28)
 
