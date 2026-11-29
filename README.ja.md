@@ -165,13 +165,11 @@ OS ごとの対応状況を含む全オプションは [USAGE.ja.md](USAGE.ja.md
 
 ## パフォーマンス
 
-| 環境 | 結果 |
-|---|---|
-| WSL2 (ext4, 12 スレッド) | 30,538 ファイル / 1.6 秒 (`du -s`: 6.2 秒) |
-| 1,000,000 空ファイル (warm cache, Linux) | 約 0.49 秒 / 最大 RSS 約 148 MiB / キャンセル約 6 ms |
-| 負荷プリセット `low` | スレッドを CPU/4（最大8）に削減。ネットワークのみ 2,000 項目/秒 |
+| 日付 | 環境 | 結果 |
+|---|---|---|
+| 2026-11-29 | 1,000,000 空ファイル (warm cache, Linux) | dskr 0.5.3: 約 0.49 秒 / 最大 RSS 約 148 MiB / キャンセル約 6 ms |
 
-これらは参考値です。比較測定の条件と `scripts/bench.sh` の使い方は
+測定条件・ツールのバージョン・`scripts/bench.sh` の使い方は
 [BENCHMARKS.ja.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.ja.md)
 を参照してください。
 

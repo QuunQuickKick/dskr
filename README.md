@@ -162,15 +162,12 @@ See [USAGE.md](USAGE.md) §10 for details.
 
 ## Performance
 
-| Environment | Result |
-|---|---|
-| WSL2 (ext4, 12 threads) | 30,538 files / 1.6 s (`du -s`: 6.2 s) |
-| 1,000,000 empty files (warm cache, Linux) | about 0.49 s / max RSS about 148 MiB / cancel about 6 ms |
-| Load preset `low` | Threads reduced to CPU/4 (max 8); 2,000 entries/s on networks only |
+| Date | Environment | Result |
+|---|---|---|
+| 2026-11-29 | 1,000,000 empty files (warm cache, Linux) | dskr 0.5.3: about 0.49 s / max RSS about 148 MiB / cancel about 6 ms |
 
-These are reference values. See
-[BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md)
-for the full comparison, measurement conditions, and `scripts/bench.sh` usage.
+See [BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md)
+for conditions, tool versions, and `scripts/bench.sh` usage.
 
 ## Documentation
 
