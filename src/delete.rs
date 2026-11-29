@@ -569,6 +569,20 @@ fn deletable_path(path: &Path) -> PathBuf {
     }
 }
 
+/// 削除確認で「隠し項目」と表示するための判定。
+///
+/// 走査と同じ基準 (名前のドット始まり、Windows の HIDDEN / SYSTEM 属性、
+/// macOS の UF_HIDDEN) を使う。属性を取得できない場合は false とし、
+/// 削除の可否判定には影響させない。
+pub(crate) fn is_hidden_target(path: &Path) -> bool {
+    if path.file_name().is_some_and(platform::is_hidden_name) {
+        return true;
+    }
+    fs::symlink_metadata(deletable_path(path))
+        .map(|md| platform::has_hidden_or_system_attribute(&md))
+        .unwrap_or(false)
+}
+
 /// 削除前の検証だけを行い、実際に削除する種別を返す。
 ///
 /// 走査時の ID と現在の ID が一致しない場合、どちらかが取得できない場合は
@@ -1210,6 +1224,17 @@ mod tests {
         let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
         let id = platform::file_id(&md, path, link_like).expect("ファイル ID を取得できる");
         (id, link_like)
+    }
+
+    #[test]
+    fn detects_hidden_target_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let visible = dir.path().join("visible.txt");
+        let hidden = dir.path().join(".hidden");
+        fs::write(&visible, b"x").unwrap();
+        fs::write(&hidden, b"x").unwrap();
+        assert!(!is_hidden_target(&visible));
+        assert!(is_hidden_target(&hidden));
     }
 
     #[test]

@@ -199,7 +199,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
         follow_links: cli.follow_links,
         one_file_system: cli.one_file_system,
         excludes: cli.exclude.clone(),
-        include_hidden: cli.hidden,
+        skip_hidden: cli.exclude_hidden,
         min_size,
         max_depth: cli.max_depth,
         max_nodes,
@@ -377,10 +377,10 @@ fn options_json(cli: &Cli, threads: usize, rate: u64, profile: &str) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"load\":\"{load}\",\"profile\":\"{profile}\",\"follow_links\":{},\"one_file_system\":{},\"excludes\":[{excl}],\"hidden\":{},\"min_size\":{},\"max_depth\":{},\"max_nodes\":{},\"rate_limit\":{},\"skip_cloud_placeholders\":{},\"threads\":{}}}",
+        "{{\"load\":\"{load}\",\"profile\":\"{profile}\",\"follow_links\":{},\"one_file_system\":{},\"excludes\":[{excl}],\"exclude_hidden\":{},\"min_size\":{},\"max_depth\":{},\"max_nodes\":{},\"rate_limit\":{},\"skip_cloud_placeholders\":{},\"threads\":{}}}",
         cli.follow_links,
         cli.one_file_system,
-        cli.hidden,
+        cli.exclude_hidden,
         cli.min_size.as_deref().and_then(parse_size).unwrap_or(0),
         cli.max_depth.map(|d| d.to_string()).unwrap_or_else(|| "null".into()),
         cli.max_nodes,

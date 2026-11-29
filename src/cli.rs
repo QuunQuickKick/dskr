@@ -306,9 +306,9 @@ pub struct Cli {
     #[arg(short = 'e', long)]
     pub exclude: Vec<String>,
 
-    /// 隠しファイル・システムファイルも表示する (既定: 非表示)
-    #[arg(short = 'H', long)]
-    pub hidden: bool,
+    /// 隠しファイル・システムファイルを集計から除外する (既定: 含める)
+    #[arg(long)]
+    pub exclude_hidden: bool,
 
     #[arg(long)]
     #[cfg_attr(
@@ -498,7 +498,9 @@ fn en_arg_help(id: &str) -> Option<&'static str> {
         "local_only" => Some(en_local_only_help()),
         "one_file_system" => Some("Do not cross filesystem boundaries (-x)"),
         "exclude" => Some("Exclude patterns (globs against file names, only * and ?)"),
-        "hidden" => Some("Also show hidden and system files (default: hidden)"),
+        "exclude_hidden" => {
+            Some("Exclude hidden and system files from the scan (default: included)")
+        }
         "skip_cloud_placeholders" => {
             Some("Exclude cloud placeholders (OneDrive etc.) from aggregation")
         }
@@ -888,10 +890,45 @@ mod tests {
     #[test]
     fn short_flags_parse() {
         let cli = Cli::try_parse_from([
-            "dskr", ".", "-l", "low", "-p", "network", "-j", "4", "-m", "10M", "-D", "3", "-L",
-            "-x", "-e", "*.tmp", "-H", "-f", "tree", "-o", "out.txt", "-d", "2", "-s", "name:asc",
-            "-u", "si", "-U", "mib", "-a", "-C", "never", "-J", "out.json", "-c", "out.csv", "-t",
-            "50", "-n",
+            "dskr",
+            ".",
+            "-l",
+            "low",
+            "-p",
+            "network",
+            "-j",
+            "4",
+            "-m",
+            "10M",
+            "-D",
+            "3",
+            "-L",
+            "-x",
+            "-e",
+            "*.tmp",
+            "--exclude-hidden",
+            "-f",
+            "tree",
+            "-o",
+            "out.txt",
+            "-d",
+            "2",
+            "-s",
+            "name:asc",
+            "-u",
+            "si",
+            "-U",
+            "mib",
+            "-a",
+            "-C",
+            "never",
+            "-J",
+            "out.json",
+            "-c",
+            "out.csv",
+            "-t",
+            "50",
+            "-n",
         ])
         .unwrap();
 
@@ -903,7 +940,7 @@ mod tests {
         assert!(cli.follow_links);
         assert!(cli.one_file_system);
         assert_eq!(cli.exclude, vec!["*.tmp"]);
-        assert!(cli.hidden);
+        assert!(cli.exclude_hidden);
         assert_eq!(cli.format, Some(OutputFormatArg::Tree));
         assert_eq!(cli.output.as_deref(), Some(std::path::Path::new("out.txt")));
         assert_eq!(cli.depth, Some(2));
@@ -916,6 +953,13 @@ mod tests {
         assert_eq!(cli.csv.as_deref(), Some(std::path::Path::new("out.csv")));
         assert_eq!(cli.top, Some(50));
         assert!(cli.no_tui);
+    }
+
+    #[test]
+    fn removed_hidden_flag_is_rejected() {
+        // 隠し項目は既定で含めるため、旧オプションは受け付けない。
+        assert!(Cli::try_parse_from(["dskr", ".", "--hidden"]).is_err());
+        assert!(Cli::try_parse_from(["dskr", ".", "-H"]).is_err());
     }
 
     #[cfg(windows)]

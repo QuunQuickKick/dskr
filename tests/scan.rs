@@ -15,7 +15,7 @@ fn cfg(root: &Path) -> EngineConfig {
         follow_links: false,
         one_file_system: false,
         excludes: Vec::new(),
-        include_hidden: false,
+        skip_hidden: false,
         min_size: 0,
         max_depth: None,
         max_nodes: MAX_NODES_DEFAULT,
@@ -437,7 +437,7 @@ fn exclude_glob() {
 }
 
 #[test]
-fn hidden_entries_are_skipped_by_default() {
+fn hidden_entries_are_included_by_default() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("visible.txt"), vec![0u8; 10]).unwrap();
     fs::write(dir.path().join(".hidden.txt"), vec![0u8; 20]).unwrap();
@@ -447,30 +447,30 @@ fn hidden_entries_are_skipped_by_default() {
 
     let out = scan(dir.path(), cfg(dir.path()));
     let root = out.tree.node(out.tree.root);
-    assert_eq!(root.file_count, 1);
-    assert_eq!(root.dir_count, 0);
-    assert_eq!(root.total_logical, 10);
-    assert!(child(&out, ".hidden.txt").is_none());
-    assert!(child(&out, ".hidden-dir").is_none());
+    assert_eq!(root.file_count, 3);
+    assert_eq!(root.dir_count, 1);
+    assert_eq!(root.total_logical, 60);
+    assert!(child(&out, ".hidden.txt").is_some());
+    assert!(child(&out, ".hidden-dir").is_some());
 
     // ルート自身が隠しディレクトリでも、その中は走査する。
     let out = scan(&hidden_dir, cfg(&hidden_dir));
     assert_eq!(out.tree.node(out.tree.root).file_count, 1);
 
     let mut c = cfg(dir.path());
-    c.include_hidden = true;
+    c.skip_hidden = true;
     let out = scan(dir.path(), c);
     let root = out.tree.node(out.tree.root);
-    assert_eq!(root.file_count, 3);
-    assert_eq!(root.dir_count, 1);
-    assert_eq!(root.total_logical, 60);
-    assert!(child(&out, ".hidden.txt").is_some());
-    assert!(child(&out, ".hidden-dir").is_some());
+    assert_eq!(root.file_count, 1);
+    assert_eq!(root.dir_count, 0);
+    assert_eq!(root.total_logical, 10);
+    assert!(child(&out, ".hidden.txt").is_none());
+    assert!(child(&out, ".hidden-dir").is_none());
 }
 
 #[cfg(windows)]
 #[test]
-fn windows_hidden_and_system_attributes_are_skipped_by_default() {
+fn windows_hidden_and_system_attributes_are_included_by_default() {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
@@ -490,19 +490,21 @@ fn windows_hidden_and_system_attributes_are_skipped_by_default() {
     fs::write(dir.path().join("visible.bin"), vec![0u8; 10]).unwrap();
 
     let out = scan(dir.path(), cfg(dir.path()));
+    assert_eq!(out.tree.node(out.tree.root).file_count, 3);
+    assert!(child(&out, "hidden.bin").is_some());
+    assert!(child(&out, "system.bin").is_some());
+
+    let mut c = cfg(dir.path());
+    c.skip_hidden = true;
+    let out = scan(dir.path(), c);
     assert_eq!(out.tree.node(out.tree.root).file_count, 1);
     assert!(child(&out, "hidden.bin").is_none());
     assert!(child(&out, "system.bin").is_none());
-
-    let mut c = cfg(dir.path());
-    c.include_hidden = true;
-    let out = scan(dir.path(), c);
-    assert_eq!(out.tree.node(out.tree.root).file_count, 3);
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_hidden_flag_is_skipped_by_default() {
+fn macos_hidden_flag_is_included_by_default() {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
@@ -515,13 +517,14 @@ fn macos_hidden_flag_is_skipped_by_default() {
     assert_eq!(rc, 0, "chflags(UF_HIDDEN) failed");
 
     let out = scan(dir.path(), cfg(dir.path()));
-    assert_eq!(out.tree.node(out.tree.root).file_count, 1);
-    assert!(child(&out, "flagged.bin").is_none());
+    assert_eq!(out.tree.node(out.tree.root).file_count, 2);
+    assert!(child(&out, "flagged.bin").is_some());
 
     let mut c = cfg(dir.path());
-    c.include_hidden = true;
+    c.skip_hidden = true;
     let out = scan(dir.path(), c);
-    assert_eq!(out.tree.node(out.tree.root).file_count, 2);
+    assert_eq!(out.tree.node(out.tree.root).file_count, 1);
+    assert!(child(&out, "flagged.bin").is_none());
 }
 
 #[cfg(unix)]

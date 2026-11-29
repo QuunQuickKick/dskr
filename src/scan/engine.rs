@@ -168,9 +168,9 @@ pub struct EngineConfig {
     pub follow_links: bool,
     pub one_file_system: bool,
     pub excludes: Vec<String>,
-    /// 隠しファイル・システムファイルも走査対象にする (--hidden)。
-    /// false のときは一覧・集計の両方から除外する。
-    pub include_hidden: bool,
+    /// 隠しファイル・システムファイルを走査・集計から除外する
+    /// (--exclude-hidden)。既定は false で、隠し項目も含める。
+    pub skip_hidden: bool,
     pub min_size: u64,
     pub max_depth: Option<u16>,
     pub max_nodes: u64,
@@ -780,7 +780,7 @@ fn process_dir(
         sh.progress.entries.fetch_add(1, Ordering::Relaxed);
 
         let name = entry.file_name();
-        if !sh.cfg.include_hidden && platform::is_hidden_name(&name) {
+        if sh.cfg.skip_hidden && platform::is_hidden_name(&name) {
             continue;
         }
         if is_excluded(&sh.cfg.excludes, &name) {
@@ -820,7 +820,7 @@ fn process_dir(
                 continue;
             }
         };
-        if !sh.cfg.include_hidden && platform::has_hidden_or_system_attribute(&md) {
+        if sh.cfg.skip_hidden && platform::has_hidden_or_system_attribute(&md) {
             continue;
         }
         let is_reparse = platform::is_reparse_point(&md);
@@ -1403,7 +1403,7 @@ mod tests {
             follow_links: false,
             one_file_system: false,
             excludes: Vec::new(),
-            include_hidden: false,
+            skip_hidden: false,
             min_size: 0,
             max_depth: None,
             max_nodes: MAX_NODES_DEFAULT,

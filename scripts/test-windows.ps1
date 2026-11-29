@@ -85,6 +85,7 @@ $script:LogIsDefault = $false
 $script:WindowsBuild = 0
 $script:IsNtfs = $false
 $script:HiddenAttrSet = $false
+$script:SystemAttrSet = $false
 
 # ログ・コンソールにローカルのユーザー名・PC 名・絶対パスを残さない。
 function Protect-Text {
@@ -637,6 +638,15 @@ function New-TestTree {
         $script:HiddenAttrSet = $false
         Write-Skip '隠し属性を設定できません'
     }
+    $system = Join-Path $sandbox 'system-attr.txt'
+    Set-Content -Path $system -Value 's' -NoNewline
+    try {
+        [System.IO.File]::SetAttributes($system, [System.IO.FileAttributes]::System)
+        $script:SystemAttrSet = $true
+    } catch {
+        $script:SystemAttrSet = $false
+        Write-Skip 'システム属性を設定できません'
+    }
     return $sandbox
 }
 
@@ -685,12 +695,16 @@ function Test-Functional {
             }
 
             $names = @(Get-TreeNodeNames $doc.tree)
-            if (-not $script:HiddenAttrSet) {
-                Write-Skip '隠し属性の既定除外 (属性を設定できないため)'
-            } elseif ($names -contains 'hidden-attr.txt') {
-                Write-Fail '隠し属性のファイルが既定の JSON に含まれています'
+            if (-not $script:HiddenAttrSet -and -not $script:SystemAttrSet) {
+                Write-Skip '隠し / システム属性の既定包含 (属性を設定できないため)'
             } else {
-                Write-Pass '隠し属性は既定で除外'
+                $hiddenOk = (-not $script:HiddenAttrSet) -or ($names -contains 'hidden-attr.txt')
+                $systemOk = (-not $script:SystemAttrSet) -or ($names -contains 'system-attr.txt')
+                if ($hiddenOk -and $systemOk) {
+                    Write-Pass '隠し / システム属性は既定で含まれる'
+                } else {
+                    Write-Fail '隠し / システム属性が既定の JSON に含まれていません'
+                }
             }
         }
     } else {
@@ -698,26 +712,28 @@ function Test-Functional {
         Show-Tail ($result.StdOut + "`n" + $result.StdErr)
     }
 
-    if (-not $script:HiddenAttrSet) {
-        Write-Skip '--hidden の検証 (属性を設定できないため)'
+    if (-not $script:HiddenAttrSet -and -not $script:SystemAttrSet) {
+        Write-Skip '--exclude-hidden の検証 (属性を設定できないため)'
     } else {
-    $jsonHidden = Join-Path $script:TempRoot 'out-hidden.json'
-    $result = Invoke-Process -FilePath $exe -Arguments @($sandbox, '--format', 'json', '--output', $jsonHidden, '--hidden', '--threads', '1')
-    if ($result.ExitCode -eq 0 -and (Test-Path $jsonHidden)) {
-        try {
-            $docHidden = Get-Content -Path $jsonHidden -Raw -Encoding UTF8 | ConvertFrom-Json
-            $namesHidden = @(Get-TreeNodeNames $docHidden.tree)
-            if ($namesHidden -contains 'hidden-attr.txt') {
-                Write-Pass '--hidden で隠し属性を表示'
-            } else {
-                Write-Fail '--hidden でも隠し属性が JSON に含まれません'
+        $jsonExcluded = Join-Path $script:TempRoot 'out-excluded.json'
+        $result = Invoke-Process -FilePath $exe -Arguments @($sandbox, '--format', 'json', '--output', $jsonExcluded, '--exclude-hidden', '--threads', '1')
+        if ($result.ExitCode -eq 0 -and (Test-Path $jsonExcluded)) {
+            try {
+                $docExcluded = Get-Content -Path $jsonExcluded -Raw -Encoding UTF8 | ConvertFrom-Json
+                $namesExcluded = @(Get-TreeNodeNames $docExcluded.tree)
+                $hiddenGone = (-not $script:HiddenAttrSet) -or (-not ($namesExcluded -contains 'hidden-attr.txt'))
+                $systemGone = (-not $script:SystemAttrSet) -or (-not ($namesExcluded -contains 'system-attr.txt'))
+                if ($hiddenGone -and $systemGone) {
+                    Write-Pass '--exclude-hidden で隠し / システム属性を除外'
+                } else {
+                    Write-Fail '--exclude-hidden でも隠し / システム属性が JSON に含まれています'
+                }
+            } catch {
+                Write-Fail ('--exclude-hidden の JSON を解析できません: ' + $_.Exception.Message)
             }
-        } catch {
-            Write-Fail ('--hidden の JSON を解析できません: ' + $_.Exception.Message)
+        } else {
+            Write-Fail '--exclude-hidden の JSON 出力が失敗しました'
         }
-    } else {
-        Write-Fail '--hidden の JSON 出力が失敗しました'
-    }
     }
 
     $csv = Join-Path $script:TempRoot 'out.csv'

@@ -74,7 +74,7 @@ Meaning of the symbols:
 | `--local-only` | Do not scan networks | ○ | ○ | △ | Windows: UNC / network drives / other volumes. Linux supports major network filesystems |
 | `-x`, `--one-file-system` | Do not cross filesystem boundaries | ○ | ○ | ○ | |
 | `-e`, `--exclude` | Exclude pattern | ○ | ○ | ○ | `*` / `?` against file names |
-| `-H`, `--hidden` | Show hidden and system files | ○ | ○ | ○ | Hidden by default. Windows: HIDDEN/SYSTEM attributes, macOS: UF_HIDDEN, Unix: dotfiles |
+| `--exclude-hidden` | Exclude hidden and system files | ○ | ○ | ○ | Included by default. Windows: HIDDEN/SYSTEM attributes, macOS: UF_HIDDEN, Unix: dotfiles |
 | `--skip-cloud-placeholders` | Exclude cloud placeholders | ○ | — | — | Windows only (hidden from help and warns on other OSes) |
 
 ### 2.2 Output options
@@ -151,8 +151,8 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 - `--profile auto` automatically detects UNC / network drives.
 - Junctions / symbolic links are not followed by default. With
   `--follow-links`, only within the same volume.
-- Hidden files and system files (HIDDEN / SYSTEM attributes) are excluded from
-  lists and totals by default. Use `--hidden` to show them.
+- Hidden files and system files (HIDDEN / SYSTEM attributes) are included in
+  lists and totals by default. Use `--exclude-hidden` to exclude them.
 - `--local-only` also avoids volumes other than the root, in addition to UNC /
   network drives.
 - OneDrive and similar placeholders can be excluded with
@@ -169,8 +169,8 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 
 - `--profile auto` normally treats paths as local. For network mounts such as
   `/Volumes`, specify `--profile network`.
-- Dotfiles and items with the `UF_HIDDEN` flag are excluded from lists and
-  totals by default. Use `--hidden` to show them.
+- Dotfiles and items with the `UF_HIDDEN` flag are included in lists and totals
+  by default. Use `--exclude-hidden` to exclude them.
 - `--local-only` avoids network mounts such as NFS / SMB / WebDAV / AFP / FTP.
 - `--io-priority` is unsupported on macOS. A warning is shown and only nice is
   applied.
@@ -189,8 +189,8 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
   priority may be limited.
 - `--profile auto` normally treats paths as local. For network mounts, specify
   `--profile network`.
-- Hidden files and folders starting with a dot are excluded from lists and
-  totals by default. Use `--hidden` to show them.
+- Hidden files and folders starting with a dot are included in lists and totals
+  by default. Use `--exclude-hidden` to exclude them.
 - Linux / Unix has no equivalent of the Windows SYSTEM attribute, so system
   files are not detected.
 - `--skip-cloud-placeholders` is Windows-only in this implementation and is not
@@ -310,7 +310,7 @@ dskr /var --no-tui --json out.json --csv out.csv
 - `--ascii` makes tree borders ASCII.
 - `--color auto|always|never` controls coloring.
 - The "Scan: N entries" count includes entries that were excluded from totals by
-  hidden-item exclusion, `--min-size`, `--exclude`, or `--max-depth`; it is the
+  `--exclude-hidden`, `--min-size`, `--exclude`, or `--max-depth`; it is the
   number of entries examined.
 
 JSON outputs the whole tree; CSV outputs flat rows. JSON / CSV sanitize control
@@ -452,7 +452,8 @@ dskr /data --allow-delete
 
 - Deletion is **permanent, not a move to the trash**. It cannot be undone.
 - Folders can be deleted **only when empty**. Folders with contents are not
-  deleted. Hidden or excluded items that are not shown also prevent deletion.
+  deleted. Excluded items that are not shown (for example with
+  `--exclude-hidden`) also prevent deletion.
 - Symbolic links / junctions are not followed; only the link itself is deleted.
 - Immediately before deletion, dskr re-reads the file identity recorded during
   the scan (Unix: device / inode, Windows: volume serial / file index) and the
@@ -517,8 +518,8 @@ dskr /data --allow-delete
 - Only children of the currently open folder can be deleted. The scan root
   itself cannot be deleted.
 - Items cannot be deleted while scanning.
-- Items not shown in the list (`--exclude` / `--min-size` / `--max-depth` /
-  `--max-nodes` / hidden items / cloud placeholders, etc.) are not deleted by
+- Items not shown in the list (`--exclude` / `--exclude-hidden` / `--min-size` /
+  `--max-depth` / `--max-nodes` / cloud placeholders, etc.) are not deleted by
   folder deletion; the folder is not empty, so deletion is refused.
 - If deletion fails, dskr shows "not deleted". If the final state cannot be
   confirmed, it shows "rescan" and does not retry automatically. The tree is not
@@ -553,7 +554,8 @@ dskr /data --allow-delete
 - If permissions are insufficient, check the error list with `E`.
 - Files whose allocated size cannot be obtained use apparent size and are
   recorded in the error list.
-- Hidden and system files are hidden by default. Use `--hidden` if needed.
+- Hidden and system files are included by default. Use `--exclude-hidden` if they
+  are not wanted.
 - Check whether `--min-size` is excluding small files.
 - Check whether `--max-depth` is cutting off deep levels.
 - When the `--max-nodes` limit is reached, children are omitted and `truncated`
@@ -599,8 +601,8 @@ dskr /data --allow-delete
 - Filesystems such as FUSE / 9p / autofs treated as `Unknown` cannot be deleted.
 - If a file was replaced after the scan, or its identity cannot be obtained,
   deletion is refused for safety. Restart dskr to check the latest state.
-- Non-empty folders are not deleted. The same applies when there are hidden or
-  excluded items that are not shown.
+- Non-empty folders are not deleted. The same applies when there are excluded
+  items that are not shown (for example with `--exclude-hidden`).
 - Check the Windows read-only attribute, permissions, and network share
   permissions.
 - If the final state of a deletion is unknown, restart dskr to check the latest
@@ -626,8 +628,8 @@ dskr /data --allow-delete
   path / network drive is specified.
 - Read-only by default. Unless `--allow-delete` is specified, dskr does not
   delete, move, or change attributes, and does not open file contents.
-- Hidden files (`.ssh`, `.env`, etc.) and Windows system files are excluded from
-  lists, totals, and output by default. Use `--hidden` to show them.
+- Hidden files (`.ssh`, `.env`, etc.) and Windows system files are included in
+  lists, totals, and output by default. Use `--exclude-hidden` to exclude them.
 - With `--allow-delete`, deletion goes through a confirmation dialog and is
   permanent.
 - Control characters in file names and error messages are sanitized before
@@ -656,7 +658,7 @@ dskr /data --allow-delete
 | `--local-only` | disabled |
 | `-x`, `--one-file-system` | disabled |
 | `--exclude` | none |
-| `--hidden` | disabled (hidden and system files are hidden) |
+| `--exclude-hidden` | disabled (hidden and system files are included) |
 | `--skip-cloud-placeholders` | disabled (shown on Windows only) |
 | `--metric` | `auto` |
 | `--format` | none (TUI; `report` when headless) |

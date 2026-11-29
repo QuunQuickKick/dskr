@@ -131,7 +131,7 @@ fn tree_and_flat_formats() {
 }
 
 #[test]
-fn hidden_entries_are_not_output_by_default() {
+fn hidden_entries_are_output_by_default() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("visible.txt"), vec![0u8; 10]).unwrap();
     fs::write(dir.path().join(".secret.txt"), vec![0u8; 10]).unwrap();
@@ -145,18 +145,26 @@ fn hidden_entries_are_not_output_by_default() {
     );
     let text = stdout(&out);
     assert!(text.contains("visible.txt"), "{text}");
-    assert!(!text.contains(".secret.txt"), "{text}");
+    assert!(text.contains(".secret.txt"), "{text}");
 
-    let out = run(&[&root, "--format", "flat", "--hidden", "--color", "never"]);
+    let out = run(&[
+        &root,
+        "--format",
+        "flat",
+        "--exclude-hidden",
+        "--color",
+        "never",
+    ]);
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let text = stdout(&out);
-    assert!(text.contains(".secret.txt"), "{text}");
+    assert!(text.contains("visible.txt"), "{text}");
+    assert!(!text.contains(".secret.txt"), "{text}");
 
-    // JSON にも名前が漏れないこと。
+    // JSON にも既定で含まれ、--exclude-hidden で外れること。
     let json = dir.path().join("out.json");
     let out = run(&[&root, "--json", json.to_str().unwrap()]);
     assert!(
@@ -165,6 +173,21 @@ fn hidden_entries_are_not_output_by_default() {
         String::from_utf8_lossy(&out.stderr)
     );
     let data = fs::read_to_string(&json).unwrap();
+    assert!(data.contains(".secret.txt"), "{data}");
+
+    let json_excluded = dir.path().join("out-excluded.json");
+    let out = run(&[
+        &root,
+        "--json",
+        json_excluded.to_str().unwrap(),
+        "--exclude-hidden",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let data = fs::read_to_string(&json_excluded).unwrap();
     assert!(!data.contains(".secret.txt"), "{data}");
 }
 

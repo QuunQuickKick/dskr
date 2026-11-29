@@ -56,6 +56,8 @@ pub struct DeleteTarget {
     pub files: u64,
     pub dirs: u64,
     pub truncated: bool,
+    /// 削除確認で「隠し項目」と注記するか。
+    pub hidden: bool,
     /// ネットワーク等の理由で該当項目を削除できない (`DeleteBlockReason`)。
     pub blocked_reason: Option<crate::delete::DeleteBlockReason>,
     /// フォルダ削除時に「yes」と入力させるためのバッファ。
@@ -435,6 +437,8 @@ impl App {
                 files,
                 dirs,
                 truncated,
+                // ネットワーク等では削除確認を開くだけで追加の stat を行わない。
+                hidden: false,
                 blocked_reason: Some(reason),
                 input: String::new(),
                 error: None,
@@ -483,6 +487,7 @@ impl App {
             self.message = Some(app_message(self.locale, &AppMsg::FollowedLinkNotDeletable));
             return;
         }
+        let hidden = crate::delete::is_hidden_target(&path);
         self.delete_target = Some(DeleteTarget {
             node: idx,
             path,
@@ -493,6 +498,7 @@ impl App {
             files,
             dirs,
             truncated,
+            hidden,
             blocked_reason: None,
             input: String::new(),
             error: None,
@@ -1588,6 +1594,7 @@ mod tests {
             files: 1,
             dirs: 0,
             truncated: false,
+            hidden: false,
             blocked_reason: None,
             input: String::new(),
             error: None,

@@ -700,6 +700,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     let files = target.files;
     let dirs = target.dirs;
     let truncated = target.truncated;
+    let hidden = target.hidden;
 
     // 幅は現行の 76 桁 (端末幅でクランプ)。折り返しはクランプ後の内側幅で行う。
     let inner_w = 76u16.min(area.width).saturating_sub(2) as usize;
@@ -754,6 +755,10 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
         ]));
     }
     body.push(Line::from(""));
+
+    if hidden {
+        push_wrapped(&mut body, labels.hidden_item_note, yellow, inner_w);
+    }
 
     if let Some(reason) = blocked_reason {
         push_wrapped(
@@ -1207,6 +1212,7 @@ mod tests {
             files: 2,
             dirs: 1,
             truncated,
+            hidden: false,
             blocked_reason: blocked,
             input: String::new(),
             error: None,
@@ -1556,6 +1562,7 @@ mod tests {
             files: 0,
             dirs: 0,
             truncated: false,
+            hidden: false,
             blocked_reason: None,
             input: String::new(),
             error: None,
@@ -1613,6 +1620,7 @@ mod tests {
             files: 3,
             dirs: 1,
             truncated: true,
+            hidden: false,
             blocked_reason: None,
             input: "ye".to_string(),
             error: Some("確認のため yes と入力してください".to_string()),
@@ -1627,6 +1635,30 @@ mod tests {
         assert!(compact.contains("中身は削除しません"), "{text}");
         assert!(compact.contains("表示されていない項目"), "{text}");
         assert!(compact.contains("yes"), "{text}");
+    }
+
+    #[test]
+    fn delete_dialog_marks_hidden_target() {
+        for (locale, needle) in [
+            (crate::locale::Locale::Ja, "隠し項目"),
+            (crate::locale::Locale::En, "Hiddenitem"),
+        ] {
+            let mut app = if locale == crate::locale::Locale::En {
+                en_app()
+            } else {
+                test_app()
+            };
+            app.allow_delete = true;
+            app.scanning = false;
+            app.mode = Mode::ConfirmDelete;
+            let mut target = delete_target(NodeKind::File, false, None);
+            target.hidden = true;
+            app.delete_target = Some(target);
+
+            let text = render(&mut app, 100, 30);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(compact.contains(needle), "{text}");
+        }
     }
 
     #[test]
@@ -1645,6 +1677,7 @@ mod tests {
             files: 0,
             dirs: 0,
             truncated: false,
+            hidden: false,
             blocked_reason: Some(crate::delete::DeleteBlockReason::NetworkProfile),
             input: String::new(),
             error: None,
