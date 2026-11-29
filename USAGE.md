@@ -2,6 +2,8 @@
 
 `dskr` は、指定したディレクトリ配下のディスク使用量を高速に調べるツールです。この文書は利用者向けの詳細ガイドです。概要やビルド方法は [README.md](README.md)、サイズの数え方や `du` との違いは [ACCURACY.md](ACCURACY.md) を参照してください。
 
+> English: [USAGE.en.md](USAGE.en.md)
+
 - 対象バージョン: 0.5.2
 - 対象 OS: Windows / macOS / Linux
 - `dskr --help` は、実行する OS に合わせた説明と例を表示します
@@ -549,4 +551,7 @@ Apple の公証 (notarization) を受けていません。ライセンスは `LI
 ## 関連ドキュメント
 
 - [README.md](README.md): 概要、ビルド方法、開発者向け情報
+- [README.en.md](README.en.md): 英語版の概要
+- [USAGE.en.md](USAGE.en.md): 英語版の使い方ガイド
+- [ACCURACY.en.md](ACCURACY.en.md): 英語版の集計仕様と精度
 - `dskr --help`: 実行中の OS に合わせたオプション一覧

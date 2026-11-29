@@ -1,8 +1,6 @@
 use clap::CommandFactory;
 
-#[test]
-fn usage_documents_all_options() {
-    let doc = include_str!("../USAGE.md");
+fn assert_usage_documents_all_options(path: &str, doc: &str) {
     let cmd = dskr::cli::Cli::command();
 
     for arg in cmd.get_arguments() {
@@ -10,9 +8,15 @@ fn usage_documents_all_options() {
             let needle = format!("--{long}");
             assert!(
                 doc.contains(&needle),
-                "USAGE.md に {needle} の記載がありません"
+                "{path} に {needle} の記載がありません"
             );
         }
     }
-    assert!(doc.contains("PATH"), "USAGE.md に PATH の記載がありません");
+    assert!(doc.contains("PATH"), "{path} に PATH の記載がありません");
+}
+
+#[test]
+fn usage_documents_all_options() {
+    assert_usage_documents_all_options("USAGE.md", include_str!("../USAGE.md"));
+    assert_usage_documents_all_options("USAGE.en.md", include_str!("../USAGE.en.md"));
 }

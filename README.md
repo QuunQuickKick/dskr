@@ -7,6 +7,8 @@
 
 > 詳細な使い方、OS ごとの対応表、トラブルシューティングは [USAGE.md](USAGE.md) を参照してください。サイズの数え方や `du` との違いは [ACCURACY.md](ACCURACY.md) にまとめています。変更履歴は [CHANGELOG.md](CHANGELOG.md) にあります。`dskr --help` は実行する OS に合わせた内容を表示します。
 
+> English: [README.en.md](README.en.md)
+
 ```text
 dskr レポート
 対象       : /usr
@@ -272,6 +274,7 @@ dskr-<version>-windows-x86_64.zip.sha256
 省略しません。
 
 - `CHANGELOG.md` とコミット履歴から内容を作る
+- 本文は日本語とし、末尾に英語サマリ (安全情報を含む) を置く
 - Windows のハンドルベース削除に触れる場合は、Windows 11 / ローカル NTFS 限定で
   あること、Windows 全般ではないこと、対象外の環境を明記する
 - 未検証事項は「未検証」と書き、PASS 扱いにしない
@@ -462,6 +465,7 @@ OS ごとの対応状況や詳しい制限は [USAGE.md](USAGE.md) のマトリ�
 | `-J, --json FILE` / `-c, --csv FILE` | JSON / CSV の追加出力 |
 | `--pause-on-start` | 一時停止状態で開始 |
 | `--allow-delete` | TUI で選択項目の削除を許可 (確認付きの完全削除。既定は無効) |
+| `--lang en\|ja` | 表示言語 |
 
 主要なオプションには短縮形があります。例: `dskr /var -n -f tree -d 2`、`dskr /data -l low -p network`。
 
