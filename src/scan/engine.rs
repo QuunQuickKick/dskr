@@ -169,7 +169,7 @@ pub struct EngineConfig {
     pub one_file_system: bool,
     pub excludes: Vec<String>,
     /// 隠しファイル・システムファイルを走査・集計から除外する
-    /// (--exclude-hidden)。既定は false で、隠し項目も含める。
+    /// (--exclude-hidden)。既定は false で、隠しファイル / フォルダも含める。
     pub skip_hidden: bool,
     pub min_size: u64,
     pub max_depth: Option<u16>,

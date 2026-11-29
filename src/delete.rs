@@ -569,7 +569,7 @@ fn deletable_path(path: &Path) -> PathBuf {
     }
 }
 
-/// 削除確認で「隠し項目」と表示するための判定。
+/// 削除確認で「隠しファイル / フォルダ」と表示するための判定。
 ///
 /// 走査と同じ基準 (名前のドット始まり、Windows の HIDDEN / SYSTEM 属性、
 /// macOS の UF_HIDDEN) を使う。属性を取得できない場合は false とし、
@@ -1330,7 +1330,7 @@ mod tests {
 
     #[test]
     fn refuses_directory_with_hidden_child_not_in_tree() {
-        // 走査ツリーに出ていない隠し項目も、rmdir が拒否する。
+        // 走査ツリーに出ていない隠しファイル / フォルダも、rmdir が拒否する。
         let dir = tempfile::tempdir().unwrap();
         let victim = dir.path().join("victim");
         fs::create_dir_all(&victim).unwrap();

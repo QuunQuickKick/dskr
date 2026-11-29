@@ -56,7 +56,7 @@ pub struct DeleteTarget {
     pub files: u64,
     pub dirs: u64,
     pub truncated: bool,
-    /// 削除確認で「隠し項目」と注記するか。
+    /// 削除確認で「隠しファイル / フォルダ」と注記するか。
     pub hidden: bool,
     /// ネットワーク等の理由で該当項目を削除できない (`DeleteBlockReason`)。
     pub blocked_reason: Option<crate::delete::DeleteBlockReason>,

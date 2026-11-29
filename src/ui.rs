@@ -757,7 +757,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     body.push(Line::from(""));
 
     if hidden {
-        push_wrapped(&mut body, labels.hidden_item_note, yellow, inner_w);
+        push_wrapped(&mut body, labels.hidden_target_note, yellow, inner_w);
     }
 
     if let Some(reason) = blocked_reason {
@@ -1640,8 +1640,8 @@ mod tests {
     #[test]
     fn delete_dialog_marks_hidden_target() {
         for (locale, needle) in [
-            (crate::locale::Locale::Ja, "隠し項目"),
-            (crate::locale::Locale::En, "Hiddenorsystemitem"),
+            (crate::locale::Locale::Ja, "隠しファイル"),
+            (crate::locale::Locale::En, "Hiddenfile,folder"),
         ] {
             let mut app = if locale == crate::locale::Locale::En {
                 en_app()

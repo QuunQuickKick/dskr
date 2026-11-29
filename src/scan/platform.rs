@@ -599,7 +599,7 @@ pub fn link_leaves_volume(_link: &Path, _root_drive: Option<u8>) -> bool {
 }
 
 /// 名前ベースの隠し判定。Unix のドットファイルに加え、Windows 上でも
-/// `.env` のようなドット始まりを隠し項目として扱う。
+/// `.env` のようなドット始まりを隠しファイル / フォルダとして扱う。
 pub fn is_hidden_name(name: &OsStr) -> bool {
     name.as_encoded_bytes().first() == Some(&b'.')
 }

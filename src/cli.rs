@@ -957,7 +957,7 @@ mod tests {
 
     #[test]
     fn removed_hidden_flag_is_rejected() {
-        // 隠し項目は既定で含めるため、旧オプションは受け付けない。
+        // 隠しファイルは既定で含めるため、旧オプションは受け付けない。
         assert!(Cli::try_parse_from(["dskr", ".", "--hidden"]).is_err());
         assert!(Cli::try_parse_from(["dskr", ".", "-H"]).is_err());
     }
