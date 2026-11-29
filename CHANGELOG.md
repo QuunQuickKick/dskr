@@ -18,6 +18,9 @@
   Windows はユーザーの既定ロケール (`GetUserDefaultLocaleName`) を参照します。
 - 英語版の README / USAGE / ACCURACY を追加し、配布パッケージには英語版と
   日本語版の両方を同梱するようにしました。
+- README を初見向けに再編し、ビルド・リリース手順を DEVELOPMENT、性能測定を
+  BENCHMARKS に分離しました。詳細な使い方と JSON / CSV スキーマは
+  USAGE / ACCURACY に集約しました。
 - リリースノートは日本語本文＋英語サマリの方針にしました。
 
 ### 互換性

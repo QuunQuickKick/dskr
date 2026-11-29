@@ -2,8 +2,9 @@
 
 `dskr` is a tool that quickly measures disk usage under a given directory. This
 document is the detailed user guide. See [README.md](README.md) for an
-overview and build instructions, and [ACCURACY.md](ACCURACY.md) for how
-sizes are counted and how dskr differs from `du`.
+overview and quick start, [DEVELOPMENT.md](https://github.com/QuunQuickKick/dskr/blob/main/DEVELOPMENT.md)
+for build and release, and [ACCURACY.md](ACCURACY.md) for how sizes are counted
+and how dskr differs from `du`.
 
 - Target version: 0.5.3
 - Supported OS: Windows / macOS / Linux
@@ -217,6 +218,8 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 | `?` | Full-screen help |
 | `q` | Quit |
 
+The full-screen help scrolls with `j` / `k` and `PageUp` / `PageDown`.
+
 ### While scanning
 
 | Key | Action |
@@ -235,6 +238,8 @@ press `q` → `y` to force quit. The terminal is restored.
 - `S` reverses ascending / descending.
 - The string entered with `/` is matched as a substring of item names in the
   current level.
+- On sufficiently wide screens the modification time (`YYYY-MM-DD HH:MM`) is
+  also shown.
 
 ### Units and total kind
 
@@ -258,6 +263,7 @@ Pressing `e` opens export settings.
 - `Esc`: cancel
 
 Files are saved in the current directory. Existing files are not overwritten.
+Options that do not apply to the selected format are disabled automatically.
 
 ### Deletion
 
@@ -275,8 +281,8 @@ terminal size is about 40×10.
 | `report` | Totals, largest folders / files, errors | Top 10 |
 | `tree` | Folder structure (share of root %) | Depth 2 / 20 per level |
 | `flat` | List of `size share path` | Top 50 |
-| `markdown` | Shareable Markdown report | Depth 2 / top 10 |
-| `html` | Single-file HTML | Depth 2 / top 10 |
+| `markdown` | Shareable Markdown report (tables and collapsible folders) | Depth 2 / top 10 |
+| `html` | Single-file HTML (sortable tables, no external references) | Depth 2 / top 10 |
 | `json` | Machine-readable JSON (whole tree) | All items |
 | `csv` | Machine-readable CSV (flat rows) | All items |
 
@@ -319,7 +325,7 @@ number of excluded folders. Each CSV row also contains the scan-wide state:
 
 Each element of JSON `errors[]` has `path` and `code`. `code` is dskr's fixed
 reason code (English snake_case), different from OS error codes and messages.
-See the "Machine-readable" section of the README for the value range. If you need
+See [ACCURACY.md](ACCURACY.md) §11 for the value range. If you need
 human-readable explanations, use the text / Markdown / HTML reports.
 
 JSON / CSV are output in preorder (parent → child). Deep hierarchies are handled
@@ -506,6 +512,8 @@ dskr /data --allow-delete
   deletion is non-recursive.
 - After a successful deletion, the list and totals on screen are updated
   immediately.
+- On Unix, when one side of a hard link is deleted, the allocated size is
+  transferred to the remaining link.
 - Only children of the currently open folder can be deleted. The scan root
   itself cannot be deleted.
 - Items cannot be deleted while scanning.
@@ -617,13 +625,13 @@ dskr /data --allow-delete
 - External communication can occur only through OS-level SMB access when a UNC
   path / network drive is specified.
 - Read-only by default. Unless `--allow-delete` is specified, dskr does not
-  delete, move, or change attributes.
+  delete, move, or change attributes, and does not open file contents.
 - Hidden files (`.ssh`, `.env`, etc.) and Windows system files are excluded from
   lists, totals, and output by default. Use `--hidden` to show them.
 - With `--allow-delete`, deletion goes through a confirmation dialog and is
   permanent.
 - Control characters in file names and error messages are sanitized before
-  display.
+  display (to prevent terminal control and clipboard operations).
 - Markdown / HTML escape file names; HTML does not reference external CSS / JS /
   images.
 - JSON / CSV sanitize control characters and spreadsheet formulas. On Unix,
@@ -717,8 +725,10 @@ The packages bundle both the English documents (`README.md`, `USAGE.md`,
 
 ## Related documents
 
-- [README.md](README.md): overview, build instructions, developer information
+- [README.md](README.md): overview and quick start
 - [ACCURACY.md](ACCURACY.md): measurement specification and accuracy
+- [DEVELOPMENT.md](https://github.com/QuunQuickKick/dskr/blob/main/DEVELOPMENT.md): build, packaging, release, and CI
+- [BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md): performance reference data
 - [README.ja.md](README.ja.md) / [USAGE.ja.md](USAGE.ja.md) / [ACCURACY.ja.md](ACCURACY.ja.md):
   Japanese documents
 - `dskr --help`: option list for the running OS

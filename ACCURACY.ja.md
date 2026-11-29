@@ -155,33 +155,75 @@ APFS のクローンや Btrfs / XFS の reflink は、複数ファイルが同�
 `--metric logical` と `du --apparent-size` を比較する場合も、
 ディレクトリの扱いとハードリンクの logical の扱いが異なります。
 
-## 11. 出力ごとの状態フィールド
+## 11. 出力ごとの状態フィールドと JSON / CSV スキーマ
 
-JSON:
+JSON の例:
 
-- `schema_version`
-- `cancelled`
-- `truncated`
-- `incomplete`
-- `errors_truncated`
-- `blocked_folders`
-- `allocated_collected`
-- `mtime` (`null` 可)
-- `errors[].code` (dskr の reason code。schema 2)
+```json
+{
+  "schema_version": 2,
+  "dskr_version": "0.5.3",
+  "generated_at": "2026-11-25T00:30:04.357Z",
+  "root": "\\\\fileserver\\share",
+  "root_kind": "unc",
+  "profile": "network",
+  "metric": "logical",
+  "allocated_collected": false,
+  "cancelled": false,
+  "truncated": false,
+  "incomplete": true,
+  "errors_truncated": false,
+  "blocked_folders": 0,
+  "stats": { "entries": 4, "dirs": 3, "errors": 1, "elapsed_ms": 51, "threads": 12 },
+  "options": { "load": "normal", "...": "..." },
+  "errors": [ { "path": "...", "code": "read_dir_failed" } ],
+  "tree": { "name": "…", "type": "dir", "allocated": 0, "logical": 0, "files": 0, "dirs": 0, "children": [ … ] }
+}
+```
 
-CSV の各行:
+`tree` の `type` は `dir` / `file` / `other` (リンク・特殊ファイル) /
+`blocked` (`-x` や `--local-only` で走査しないフォルダ。中身は集計されない)
+のいずれかです。
 
-- `truncated` (そのノード)
-- `cancelled` (スキャン全体)
-- `scan_truncated` (スキャン全体)
-- `scan_errors` (スキャン全体)
-- `allocated_collected` (スキャン全体)
-- `scan_blocked` (スキャン全体)
-- `schema_version`
+`incomplete` は、権限不足や列挙中エラーなどで取得できなかった項目があること
+を示します。`errors_truncated` は、エラー一覧が上限 (1000件) を超えて省略
+されていることを示します。`allocated_collected` が false のとき、`allocated`
+は実際の割当サイズではありません (Windows のネットワークプロファイルなど)。
+`mtime` は取得できない場合 `null` になります。`truncated` は `--top` や
+`--max-depth` などの上限でノードの子が省略されたこと、`cancelled` は走査が
+中止されたことを示します。`schema_version` は JSON / CSV
+の公開スキーマのバージョン、`blocked_folders` は `-x` / `--local-only` で
+対象外にしたフォルダ数です。
 
-`schema_version` は JSON と CSV で同じ番号を共有します (B-07-share)。schema 2
-では `errors[]` が `path` + `code` に変わりました (1 は `path` + `message`)。
-`code` の値域は README を参照してください。
+`errors[]` の各要素は `path` と `code` を持ちます。`code` は dskr が割り当てた
+固定の reason code (英語のスネークケース) で、OS のエラーコードやエラーメッセージ
+とは別物です。スキーマ 2 の `code` の値域は次のとおりです。
+
+| code | 意味 |
+|---|---|
+| `read_dir_failed` | ディレクトリの列挙を開始できなかった |
+| `readdir_iter_failed` | ディレクトリ列挙中にエラーが発生した |
+| `file_type_failed` | エントリの種別を取得できなかった |
+| `metadata_failed` | エントリのメタデータを取得できなかった |
+| `link_target_failed` | リンク先のメタデータを取得できなかった |
+| `allocated_unavailable` | 割当サイズを取得できず、見かけのサイズで代替した |
+| `root_volume_unavailable` | ルートのボリュームを取得できず、`-x` / `--local-only` の境界判定を適用できない |
+| `worker_spawn_failed` | ワーカースレッドを作成できなかった |
+| `worker_panicked` | 走査ワーカーが異常終了した |
+
+スキーマ履歴: 1 (0.5.x まで) は `errors[]` が `path` + `message`、2 からは
+`path` + `code` です。消費者は `schema_version` を読んで未知の値を未知の
+schema として扱ってください。
+
+CSV ヘッダ:
+`path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version`
+
+- `scan_blocked` はスキャン全体の対象外フォルダ数、`schema_version` は公開
+  スキーマのバージョンです。JSON と CSV で同じ番号を共有します
+- パス区切りは実行 OS のネイティブ表記です
+- 各 CSV 行には、スキャン全体の状態として `cancelled` / `scan_truncated` /
+  `scan_errors` / `allocated_collected` / `scan_blocked` / `schema_version`
+  も入ります
 
 ## 12. 精度に関する既知の制約
 

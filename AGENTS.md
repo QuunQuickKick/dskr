@@ -51,8 +51,16 @@ aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
   該当する `cfg_attr` のヘルプを更新する。
 - **利用者向け文字列は日本語を正本とし、英語版を併設する。** 実行時文言は
   `src/l10n.rs` で en/ja を切り替える。コメントは日本語。README / USAGE /
-  ACCURACY は英語を既定名 (`README.md` 等)、日本語を `README.ja.md` 等として
-  両方を維持し、相互リンクを更新する。
+  ACCURACY / DEVELOPMENT / BENCHMARKS は英語を既定名 (`README.md` 等)、
+  日本語を `README.ja.md` 等として両方を維持し、相互リンクを更新する。
+- **README は入口として簡潔に保つ。** 目安 180〜220 行。詳細な使い方は
+  USAGE、計測仕様と JSON / CSV スキーマは ACCURACY、ビルド・リリース・CI は
+  DEVELOPMENT、性能測定は BENCHMARKS に置く。DEVELOPMENT / BENCHMARKS は
+  パッケージに同梱せず、README / USAGE からは GitHub の絶対 URL (`main`) で
+  参照する。
+- **パッケージ同梱文書:** Linux / macOS / Windows のパッケージには
+  README / USAGE / ACCURACY の日英6文書のみを同梱する。開発者向け文書を
+  同梱リストへ追加しない。
 - **既定の表示言語は英語。** `DEFAULT_LOCALE = En`。`--lang ja`、`DSKR_LANG`、
   `LC_ALL` / `LC_MESSAGES` / `LANG`、macOS / Windows の OS Locale の順で
   日本語を選択できる。既定を変える場合は `src/locale.rs` とテストを更新する。
