@@ -282,7 +282,7 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
     } else {
         $env:RUSTFLAGS = $remapText
     }
-    Write-Info ("RUSTFLAGS: " + $env:RUSTFLAGS)
+    Write-Info 'RUSTFLAGS: path remapping enabled'
 
     Write-Step ("ビルドしています (" + $Configuration + ")")
     $buildArgs = @('build', '--locked')
@@ -413,9 +413,9 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
             }
         }
 
-        Write-Info ("zip: " + $zipPath)
+        Write-Info ("zip: " + (Split-Path -Leaf $zipPath))
         Write-Info ("zip SHA-256 : " + $zipHash)
-        Write-Info ("ハッシュファイル: " + $zipHashPath)
+        Write-Info ("ハッシュファイル: " + (Split-Path -Leaf $zipHashPath))
         Write-Info '同梱ファイル:'
         $packageFiles = @($plainName) + $documents + @('SHA256SUMS.txt')
         foreach ($name in $packageFiles) {
@@ -428,10 +428,10 @@ Rust (cargo) が見つかりません。次のいずれかで導入してくだ�
     # ------------------------------------------------------------------
     Write-Step '完了'
     $sizeMB = [math]::Round(((Get-Item $plainExe).Length / 1MB), 2)
-    Write-Host ("  実行ファイル : " + $plainExe + " (" + $sizeMB + " MB)")
-    Write-Host ("  バージョン付 : " + $versionedExe)
+    Write-Host ("  実行ファイル : " + (Split-Path -Leaf $plainExe) + " (" + $sizeMB + " MB)")
+    Write-Host ("  バージョン付 : " + (Split-Path -Leaf $versionedExe))
     if ($Zip) {
-        Write-Host ("  zip          : " + $zipPath)
+        Write-Host ("  zip          : " + (Split-Path -Leaf $zipPath))
         Write-Host ("  zip SHA-256  : " + $zipHash)
     }
     Write-Host ("  SHA-256      : " + $hash)

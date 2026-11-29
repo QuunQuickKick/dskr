@@ -13,9 +13,9 @@
 /dskr-*.json
 /dskr-*.csv
 
-# 実機テストのローカルログ (ユーザー名・PC 名・絶対パスを含み得る)
-/windows-harness-*.log
-/dskr-harness-*.log
+# ローカル実行ログ・ベンチマーク生出力 (ユーザー名・PC 名・絶対パスを含み得る)
+*.log
+*.tsv
 
 # OS / エディタの一時ファイル
 .DS_Store

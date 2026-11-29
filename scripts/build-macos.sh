@@ -178,7 +178,7 @@ else
     export RUSTFLAGS="$REMAP"
 fi
 echo "==> MACOSX_DEPLOYMENT_TARGET: $MACOSX_DEPLOYMENT_TARGET"
-echo "==> RUSTFLAGS: $RUSTFLAGS"
+echo "==> RUSTFLAGS: path remapping enabled"
 
 BINARIES=()
 for target in "${TARGETS[@]}"; do
@@ -249,6 +249,6 @@ write_sha256 "$TARBALL"
 echo
 echo "==> 完了"
 echo "  バージョン: $VERSION"
-echo "  出力先    : $OUT_DIR"
+echo "  出力先    : $(basename "$OUT_DIR")"
 echo "  - $(basename "$TARBALL")"
 echo "  - $(basename "$TARBALL").sha256"

@@ -13,6 +13,22 @@ set -euo pipefail
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${DSKR_BIN:-"$ROOT_DIR/target/release/dskr"}
 BASE=${BENCH_BASE:-"${TMPDIR:-/tmp}/dskr-bench"}
+# ログ/TSV にホームディレクトリや Windows のユーザーパスを残さない。
+DISPLAY_BASE=$BASE
+if [ -n "${HOME:-}" ]; then
+    case "$BASE" in
+        "$HOME"|"$HOME"/*)
+            DISPLAY_BASE="~${BASE#"$HOME"}"
+            ;;
+        *)
+            if [ -n "${BENCH_BASE:-}" ]; then
+                DISPLAY_BASE="<custom>"
+            fi
+            ;;
+    esac
+elif [ -n "${BENCH_BASE:-}" ]; then
+    DISPLAY_BASE="<custom>"
+fi
 SIZES=${BENCH_SIZES:-"10000 100000"}
 FILES_PER_DIR=${BENCH_FILES_PER_DIR:-100}
 FILE_SIZE=${BENCH_FILE_SIZE:-1024}
@@ -83,6 +99,9 @@ print_metadata() {
         cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)
     fi
     fs=$(df -h "$BASE" 2>/dev/null | tail -1 | tr -s ' ' || true)
+    if [ -n "${HOME:-}" ]; then
+        fs=${fs//"$HOME"/\~}
+    fi
     mem="unknown"
     if [ -r /proc/meminfo ]; then
         mem=$(awk '/^MemTotal:/{printf "%.1fGiB", $2/1024/1024}' /proc/meminfo)
@@ -123,7 +142,7 @@ print_metadata() {
     printf '# cache=%s\n' "$cache"
     printf '# layout=flat-dirs depth=2 files_per_dir=%s empty_ratio=%s%% hardlinks=0\n' \
         "$FILES_PER_DIR" "$empty"
-    printf '# base=%s\n' "$BASE"
+    printf '# base=%s\n' "$DISPLAY_BASE"
     printf '# sizes=%s\n' "$SIZES"
     printf '# files_per_dir=%s file_size=%s repeats=%s warmup=%s\n' \
         "$FILES_PER_DIR" "$FILE_SIZE" "$REPEATS" "$WARMUP"
@@ -380,5 +399,5 @@ done
 if [ "$KEEP" != "1" ]; then
     rm -rf "$BASE"
 else
-    echo "フィクスチャ: $BASE (BENCH_KEEP=0 で終了時に削除)" >&2
+    echo "フィクスチャ: $DISPLAY_BASE (BENCH_KEEP=0 で終了時に削除)" >&2
 fi

@@ -190,7 +190,7 @@ if [ -n "${RUSTFLAGS:-}" ]; then
 else
     export RUSTFLAGS="$REMAP"
 fi
-echo "==> RUSTFLAGS: $RUSTFLAGS"
+echo "==> RUSTFLAGS: path remapping enabled"
 echo "==> cargo build --release --locked --target $TARGET"
 cargo build --release --locked --target "$TARGET"
 
@@ -348,7 +348,7 @@ fi
 echo
 echo "==> 完了"
 echo "  バージョン: $VERSION"
-echo "  出力先    : $OUT_DIR"
+echo "  出力先    : $(basename "$OUT_DIR")"
 for file in "$OUT_DIR"/*; do
     case "$file" in
         *.tar.gz|*.deb|*.rpm)

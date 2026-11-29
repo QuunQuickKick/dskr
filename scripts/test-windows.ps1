@@ -81,38 +81,78 @@ $script:PassCount = 0
 $script:FailCount = 0
 $script:SkipCount = 0
 $script:LogPath = $LogPath
-$script:Transcript = $false
+$script:LogIsDefault = $false
 $script:WindowsBuild = 0
 $script:IsNtfs = $false
 $script:HiddenAttrSet = $false
 
+# ログ・コンソールにローカルのユーザー名・PC 名・絶対パスを残さない。
+function Protect-Text {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $value = $Text
+    $replacements = @(
+        @($script:RepoRoot, '<repo>'),
+        @($env:USERPROFILE, '<profile>'),
+        @($env:HOME, '<home>'),
+        @($env:TEMP, '<temp>'),
+        @($env:COMPUTERNAME, '<computer>'),
+        @($env:USERNAME, '<user>')
+    )
+    foreach ($pair in $replacements) {
+        $needle = [string]$pair[0]
+        if (-not [string]::IsNullOrEmpty($needle)) {
+            $value = $value.Replace($needle, [string]$pair[1])
+        }
+    }
+    return $value
+}
+
+function Write-LogLine {
+    param([string]$Message)
+    if ([string]::IsNullOrEmpty($script:LogPath)) { return }
+    try {
+        Add-Content -Path $script:LogPath -Value (Protect-Text $Message) -Encoding UTF8
+    } catch { }
+}
+
 function Write-Step {
     param([string]$Message)
+    $safe = Protect-Text $Message
     Write-Host ''
-    Write-Host "==> $Message" -ForegroundColor Cyan
+    Write-Host "==> $safe" -ForegroundColor Cyan
+    Write-LogLine "==> $safe"
 }
 
 function Write-Info {
     param([string]$Message)
-    Write-Host "    $Message"
+    $safe = Protect-Text $Message
+    Write-Host "    $safe"
+    Write-LogLine "    $safe"
 }
 
 function Write-Pass {
     param([string]$Message)
     $script:PassCount++
-    Write-Host "PASS $Message" -ForegroundColor Green
+    $safe = Protect-Text $Message
+    Write-Host "PASS $safe" -ForegroundColor Green
+    Write-LogLine "PASS $safe"
 }
 
 function Write-Fail {
     param([string]$Message)
     $script:FailCount++
-    Write-Host "FAIL $Message" -ForegroundColor Red
+    $safe = Protect-Text $Message
+    Write-Host "FAIL $safe" -ForegroundColor Red
+    Write-LogLine "FAIL $safe"
 }
 
 function Write-Skip {
     param([string]$Message)
     $script:SkipCount++
-    Write-Host "SKIP $Message" -ForegroundColor Yellow
+    $safe = Protect-Text $Message
+    Write-Host "SKIP $safe" -ForegroundColor Yellow
+    Write-LogLine "SKIP $safe"
 }
 
 function Show-Tail {
@@ -252,33 +292,38 @@ function Initialize-Harness {
     }
     Set-Location $script:RepoRoot
 
-    if ([string]::IsNullOrEmpty($script:LogPath)) {
-        $logDir = Join-Path ([System.IO.Path]::GetTempPath()) 'dskr-harness'
-        New-Item -ItemType Directory -Path $logDir -Force | Out-Null
-        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-        $script:LogPath = Join-Path $logDir ('windows-harness-' + $stamp + '.log')
-    }
-    try {
-        Start-Transcript -Path $script:LogPath -Force | Out-Null
-        $script:Transcript = $true
-    } catch {
-        Write-Warning ('ログを開始できませんでした: ' + $_.Exception.Message)
-        $script:LogPath = ''
-    }
-
-    $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dskr-harness-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $script:TempRoot -Force | Out-Null
-
     $cargoToml = Get-Content -Path (Join-Path $script:RepoRoot 'Cargo.toml') -Raw -Encoding UTF8
     if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
         throw 'Cargo.toml から version を読み取れません'
     }
     $script:Version = $Matches[1]
+
+    if ([string]::IsNullOrEmpty($script:LogPath)) {
+        $script:LogIsDefault = $true
+        $logDir = Join-Path ([System.IO.Path]::GetTempPath()) 'dskr-harness'
+        New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $script:LogPath = Join-Path $logDir ('windows-harness-' + $stamp + '.log')
+    }
+    $logDir = Split-Path -Parent $script:LogPath
+    if (-not [string]::IsNullOrEmpty($logDir)) {
+        New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    }
+    try {
+        Set-Content -Path $script:LogPath -Value '' -Encoding UTF8
+    } catch {
+        Write-Warning ('ログを作成できませんでした: ' + (Protect-Text $_.Exception.Message))
+        $script:LogPath = ''
+    }
+    Write-LogLine ('dskr Windows harness v' + $script:Version)
+    Write-LogLine ('Started: ' + (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss'))
+
+    $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dskr-harness-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $script:TempRoot -Force | Out-Null
 }
 
 function Test-Environment {
     Write-Step '環境情報'
-    Write-Info ('Repository : ' + $script:RepoRoot)
     Write-Info ('Version    : ' + $script:Version)
     Write-Info ('PowerShell : ' + $PSVersionTable.PSVersion.ToString())
     Write-Info ('OS         : ' + [System.Environment]::OSVersion.VersionString)
@@ -381,7 +426,7 @@ function Invoke-BuildPackage {
         return
     }
     $script:ZipPath = $zip
-    Write-Pass ('zip: ' + $zip)
+    Write-Pass ('zip: ' + (Split-Path -Leaf $zip))
 }
 
 function Expand-Package {
@@ -847,7 +892,7 @@ function Test-ManualDeletion {
         Write-Host '  4. q で終了 (ジャンクションは作成できなかったため省略)'
     }
     Write-Host ''
-    Write-Host ('  参考 (別のシェルで実行する場合): & "' + $exe + '" "' + $manual + '" --allow-delete --lang en')
+    Write-Host '  参考 (別のシェルで実行する場合): & "<package>\dskr.exe" "<manual>" --allow-delete --lang en'
     Write-Host ''
     [void](Read-Host '準備ができたら Enter を押すと dskr の TUI を起動します')
 
@@ -927,18 +972,22 @@ try {
     }
 } finally {
     Write-Step '結果'
-    Write-Host ("PASS: {0}  FAIL: {1}  SKIP: {2}" -f $script:PassCount, $script:FailCount, $script:SkipCount)
+    $summary = ("PASS: {0}  FAIL: {1}  SKIP: {2}" -f $script:PassCount, $script:FailCount, $script:SkipCount)
+    Write-Host $summary
+    Write-LogLine $summary
     if ($script:FailCount -gt 0) { $exitCode = 1 }
-    if ($script:Transcript) {
-        try { Stop-Transcript | Out-Null } catch { }
-    }
     if (-not [string]::IsNullOrEmpty($script:LogPath)) {
-        Write-Host ('ログ: ' + $script:LogPath)
+        $leaf = Split-Path -Leaf $script:LogPath
+        if ($script:LogIsDefault) {
+            Write-Host ('ログ: %TEMP%\dskr-harness\' + $leaf)
+        } else {
+            Write-Host ('ログ: ' + $leaf + ' (指定した出力先)')
+        }
     }
     if (-not $KeepTemp) {
         Remove-TempDirectory
     } elseif ($null -ne $script:TempRoot) {
-        Write-Host ('一時ディレクトリ: ' + $script:TempRoot)
+        Write-Host ('一時ディレクトリ: ' + (Split-Path -Leaf $script:TempRoot) + ' (%TEMP% 配下)')
     }
 }
 exit $exitCode
