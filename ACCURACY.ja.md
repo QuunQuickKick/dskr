@@ -3,7 +3,8 @@
 この文書は、dskr が「サイズ」をどう数えているか、どのような場合に `du` などの
 ツールと一致しないかを説明します。
 
-> English: [ACCURACY.md](ACCURACY.md)
+> English: [ACCURACY.md](ACCURACY.md) · 概要: [README.ja.md](README.ja.md) ·
+> 使い方: [USAGE.ja.md](USAGE.ja.md)
 
 対象バージョン: 0.5.3
 

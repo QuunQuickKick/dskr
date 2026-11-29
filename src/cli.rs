@@ -378,8 +378,7 @@ pub struct Cli {
     #[arg(long)]
     pub pause_on_start: bool,
 
-    /// 表示言語 (既定: 環境変数と OS 情報から決定し、決まらない場合は日本語)
-    // TODO(L5): 既定英語化 (B-15 / A-Q8) の際に、決まらない場合の既定を「英語」へ変更する。
+    /// 表示言語 (既定: 環境変数と OS 情報から決定し、決まらない場合は英語)
     #[arg(long, value_enum)]
     pub lang: Option<LangArg>,
 

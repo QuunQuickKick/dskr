@@ -664,7 +664,7 @@ dskr /data --allow-delete
 | `--no-tui` | disabled |
 | `--pause-on-start` | disabled |
 | `--allow-delete` | disabled |
-| `--lang` | resolved from the environment / OS (Japanese if unresolved) |
+| `--lang` | resolved from the environment / OS (English if unresolved) |
 
 ## 12. Installing Linux packages
 

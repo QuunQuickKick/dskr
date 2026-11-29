@@ -352,6 +352,8 @@ dskr /data --load low --max-entries-per-sec 500
 
 既定では削除できません。起動時に `--allow-delete` を指定したときだけ、TUI で `d` による削除が使えます。
 
+`--allow-delete` は削除の意思を示すだけで、削除を保証するものではありません。安全性の検証に失敗した対象は削除しません (fail-closed)。`--allow-delete` は TUI 専用で、画面なし出力 (`--json` / `--format` / レポート) が削除を行うことはありません。
+
 ```sh
 dskr /data --allow-delete
 ```
@@ -511,6 +513,7 @@ dskr /data --allow-delete
 | `--no-tui` | 無効 |
 | `--pause-on-start` | 無効 |
 | `--allow-delete` | 無効 |
+| `--lang` | 環境変数 / OS の設定から解決（解決できなければ英語） |
 
 ## 12. Linux パッケージの導入
 
