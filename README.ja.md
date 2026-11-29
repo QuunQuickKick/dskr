@@ -120,7 +120,8 @@ Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行して
 （既定英語 / `--lang ja`）、JSON / CSV、長いパス、ジャンクション、UNC パスを
 検証し、PASS / FAIL / SKIP を集計します。`-Manual` を付けると、ハーネスが
 dskr の TUI を起動し、削除（ファイル、空フォルダ、非空フォルダ、ジャンクション、
-リンク先の保持）も手動で確認できます。
+リンク先の保持）も手動で確認できます。ログは `%TEMP%\dskr-harness` に出力し、
+リポジトリ内には残しません。
 
 ### Linux でのパッケージビルド
 

@@ -138,7 +138,8 @@ hashes, checks the Windows OS locale (default English / `--lang ja`), JSON/CSV,
 long paths, junctions, and UNC paths, and reports PASS / FAIL / SKIP. Add
 `-Manual` to include the interactive TUI deletion checks (the harness launches
 dskr for you; file, empty folder, non-empty folder, junction, and link-target
-preservation).
+preservation). The harness writes its transcript under `%TEMP%\dskr-harness`
+(outside the repository).
 
 ### Building Linux packages
 

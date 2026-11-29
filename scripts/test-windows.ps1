@@ -44,7 +44,8 @@
     パッケージの出力先 (既定: dist)。
 
 .PARAMETER LogPath
-    ログファイルの出力先。省略時は dist\windows-harness-<timestamp>.log を作成する。
+    ログファイルの出力先。省略時は %TEMP%\dskr-harness\windows-harness-<timestamp>.log
+    を作成する (リポジトリ外)。
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows.ps1
@@ -252,7 +253,7 @@ function Initialize-Harness {
     Set-Location $script:RepoRoot
 
     if ([string]::IsNullOrEmpty($script:LogPath)) {
-        $logDir = Join-Path $script:RepoRoot 'dist'
+        $logDir = Join-Path ([System.IO.Path]::GetTempPath()) 'dskr-harness'
         New-Item -ItemType Directory -Path $logDir -Force | Out-Null
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
         $script:LogPath = Join-Path $logDir ('windows-harness-' + $stamp + '.log')
