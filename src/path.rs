@@ -85,15 +85,6 @@ impl RootKind {
     pub fn is_network(self) -> bool {
         matches!(self, RootKind::Unc | RootKind::MappedNetwork)
     }
-
-    /// 画面表示用のやさしいラベル。
-    pub fn display_label(self) -> &'static str {
-        match self {
-            RootKind::Local => "ローカル",
-            RootKind::Unc => "ネットワーク (UNC)",
-            RootKind::MappedNetwork => "ネットワークドライブ",
-        }
-    }
 }
 
 /// ルートパスを分類する。Windows 以外で UNC 風の入力は明示的に拒否する。

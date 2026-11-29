@@ -1232,6 +1232,7 @@ pub mod tui {
                 "  削除は確認ダイアログで確定します (ファイルは y、空のフォルダは yes 入力)",
                 "  削除は完全削除で、フォルダは空のときだけ削除されます",
                 "  削除できるのは現在のフォルダの子項目だけです (走査中は不可)",
+                "  削除確認が画面に収まらないときは ↑↓/PgUp/PgDn/Home/End でスクロールできます",
                 "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
                 "  既定の並び順: サイズの大きい順",
                 "  隠しファイル・システムファイルは既定で非表示です (--hidden で表示)",
@@ -1263,6 +1264,7 @@ pub mod tui {
                 "  Deletion is confirmed in a dialog (files: y, empty folders: type yes)",
                 "  Deletion is permanent; folders are deleted only when empty",
                 "  Only children of the current folder can be deleted (not while scanning)",
+                "  If the confirmation does not fit, ↑↓/PgUp/PgDn/Home/End scroll it",
                 "  Scanning: Space=pause/resume, Esc=cancel (shows partial results), q=cancel and quit",
                 "  Default order: largest first",
                 "  Hidden and system files are hidden by default (--hidden to show)",
@@ -1597,6 +1599,7 @@ mod tui_tests {
             labels.count_unit,
             labels.shown_brief,
             labels.close_hint_short,
+            labels.help_title,
         ];
         for f in fields {
             assert!(!has_cjk(f), "en ラベルに CJK: {f}");
@@ -1604,6 +1607,13 @@ mod tui_tests {
         for line in tui::help_lines(Locale::En) {
             assert!(!has_cjk(line), "en ヘルプに CJK: {line}");
         }
+        // 削除確認のスクロールキーがヘルプに記載されていること。
+        assert!(tui::help_lines(Locale::Ja)
+            .iter()
+            .any(|l| l.contains("↑↓") && l.contains("スクロール")));
+        assert!(tui::help_lines(Locale::En)
+            .iter()
+            .any(|l| l.contains("↑↓") && l.contains("scroll")));
     }
 
     #[test]
@@ -1693,10 +1703,19 @@ mod tui_tests {
             );
         }
 
-        // ルート種別。
-        for kind in [RootKind::Local, RootKind::Unc, RootKind::MappedNetwork] {
-            assert!(!has_cjk(tui::root_kind_label(Locale::En, kind)));
-            assert_eq!(tui::root_kind_label(Locale::Ja, kind), kind.display_label());
+        // ルート種別。ja/en とも既知の表示名と一致することを固定する。
+        let cases = [
+            (RootKind::Local, "ローカル", "Local"),
+            (RootKind::Unc, "ネットワーク (UNC)", "Network (UNC)"),
+            (
+                RootKind::MappedNetwork,
+                "ネットワークドライブ",
+                "Network drive",
+            ),
+        ];
+        for (kind, ja, en) in cases {
+            assert_eq!(tui::root_kind_label(Locale::Ja, kind), ja);
+            assert_eq!(tui::root_kind_label(Locale::En, kind), en);
         }
     }
 }
