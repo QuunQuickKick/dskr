@@ -187,7 +187,8 @@ fi
 
 if [ "$DO_TEST" -eq 1 ]; then
     echo "==> cargo test --release --locked"
-    cargo test --release --locked
+    # cargo は再コンパイル時にパッケージの絶対パスを表示するため --quiet を使う。
+    cargo test --release --locked --quiet
 fi
 
 # 配布バイナリにビルド環境のローカルパスを残さない。
@@ -199,7 +200,7 @@ else
 fi
 echo "==> RUSTFLAGS: path remapping enabled"
 echo "==> cargo build --release --locked --target $TARGET"
-cargo build --release --locked --target "$TARGET"
+cargo build --release --locked --target "$TARGET" --quiet
 
 [ -x "$BIN" ] || fail "生成物が見つかりません: $BIN"
 
@@ -272,7 +273,12 @@ EOF
     chmod 0644 "$DEB_ROOT/DEBIAN/control"
     DEB_FILE="$OUT_DIR/dskr_${VERSION}-1_${DEB_ARCH}.deb"
     rm -f "$DEB_FILE" "$DEB_FILE.sha256"
-    dpkg-deb --build --root-owner-group "$DEB_ROOT" "$DEB_FILE"
+    # dpkg-deb は --quiet を持たないため、出力先ディレクトリへ移動して
+    # 相対パスで実行し、ログにリポジトリの絶対パスを残さない。
+    (
+        cd "$OUT_DIR"
+        dpkg-deb --build --root-owner-group "$(basename "$DEB_ROOT")" "$(basename "$DEB_FILE")"
+    )
     write_sha256 "$DEB_FILE"
 fi
 
@@ -336,7 +342,9 @@ EOF
     for doc in "${DOCS[@]}"; do
         cp "$ROOT_DIR/$doc" "$RPM_TOP/SOURCES/$doc"
     done
-    rpmbuild -bb \
+    # rpmbuild は --quiet でも実行コマンドを出さない。絶対パスの露出を避ける。
+    rpmbuild --quiet -bb \
+        --define "_buildhost localhost" \
         --define "_topdir $RPM_TOP" \
         --define "_sourcedir $RPM_TOP/SOURCES" \
         --define "_builddir $RPM_TOP/BUILD" \

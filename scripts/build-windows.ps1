@@ -65,30 +65,48 @@ $script:Started = Get-Date
 $script:LastCargoOutput = ''
 $script:CapturedOutput = ''
 
+# コンソール出力にローカルのユーザー名・PC 名・絶対パスを残さない。
+function Protect-Text {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $value = $Text
+    $replacements = @(
+        @($RepoRoot, '<repo>'),
+        @($env:USERPROFILE, '<profile>'),
+        @($env:HOME, '<home>'),
+        @($env:TEMP, '<temp>'),
+        @($env:COMPUTERNAME, '<computer>'),
+        @($env:USERNAME, '<user>')
+    )
+    foreach ($pair in $replacements) {
+        $needle = [string]$pair[0]
+        if (-not [string]::IsNullOrEmpty($needle)) {
+            $value = $value.Replace($needle, [string]$pair[1])
+        }
+    }
+    return $value
+}
+
 function Write-Step {
     param([string]$Message)
     Write-Host ''
-    Write-Host "==> $Message" -ForegroundColor Cyan
+    Write-Host ("==> " + (Protect-Text $Message)) -ForegroundColor Cyan
 }
 
 function Write-Info {
     param([string]$Message)
-    Write-Host "    $Message"
+    Write-Host ("    " + (Protect-Text $Message))
 }
 
 function Write-Warn {
     param([string]$Message)
-    Write-Host "警告: $Message" -ForegroundColor Yellow
+    Write-Host ("警告: " + (Protect-Text $Message)) -ForegroundColor Yellow
 }
 
 function Fail {
     param([string]$Message)
-    $safe = $Message
-    if ($RepoRoot) { $safe = $safe.Replace($RepoRoot, '<repo>') }
-    if ($env:USERPROFILE) { $safe = $safe.Replace($env:USERPROFILE, '<profile>') }
-    if ($env:TEMP) { $safe = $safe.Replace($env:TEMP, '<temp>') }
     Write-Host ''
-    Write-Host "エラー: $safe" -ForegroundColor Red
+    Write-Host ("エラー: " + (Protect-Text $Message)) -ForegroundColor Red
     exit 1
 }
 
@@ -117,7 +135,7 @@ function Invoke-Native {
                 $text = ''
             }
             if (-not $Quiet) {
-                Write-Host $text
+                Write-Host (Protect-Text $text)
             }
         }
         $code = $LASTEXITCODE
@@ -453,7 +471,7 @@ catch {
     $message = $_.Exception.Message
     $detail = $script:LastCargoOutput
     Write-Host ''
-    Write-Host ("エラー: " + $message) -ForegroundColor Red
+    Write-Host ("エラー: " + (Protect-Text $message)) -ForegroundColor Red
 
     if ($message -match 'link|linker|LNK[0-9]+' -or $detail -match 'link\.exe|LNK[0-9]{4}|linker') {
         Write-Host ''

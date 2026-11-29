@@ -61,6 +61,8 @@ aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
   リポジトリ外 (`%TEMP%` / `$TMPDIR`) に置き、`*.log` / `*.tsv` は gitignore する。
   Windows ハーネスの既定ログは `%TEMP%\dskr-harness`。パッケージスクリプトは
   RUSTFLAGS の実パスを表示せず、bench は base を `~` / `<custom>` に置換する。
+  RPM の `Build Host` は `localhost` に固定し、パッケージメタデータに実機名を
+  残さない。
   追跡ファイルは `tests/privacy.rs` で絶対ユーザーパスを検査し、違反時も内容は
   CI ログに出さない。CI の artifact は `dist/dskr*` に限定する。共有時はパスを
   プレースホルダに置き換える。

@@ -174,7 +174,8 @@ fi
 
 if [ "$DO_TEST" -eq 1 ]; then
     echo "==> cargo test --release --locked"
-    cargo test --release --locked
+    # cargo は再コンパイル時にパッケージの絶対パスを表示するため --quiet を使う。
+    cargo test --release --locked --quiet
 fi
 
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
@@ -190,7 +191,7 @@ echo "==> RUSTFLAGS: path remapping enabled"
 BINARIES=()
 for target in "${TARGETS[@]}"; do
     echo "==> cargo build --release --locked --target $target"
-    cargo build --release --locked --target "$target"
+    cargo build --release --locked --target "$target" --quiet
     target_bin="$ROOT_DIR/target/$target/release/dskr"
     [ -x "$target_bin" ] || fail "生成物が見つかりません: $target_bin"
     BINARIES+=("$target_bin")
