@@ -39,8 +39,8 @@
 
 ### 検証
 
-- ローカルで `cargo fmt` / `cargo clippy` / `cargo test` / MSRV 1.85 /
-  4 ターゲットのクロス check を確認。
+- ローカルで `cargo fmt` / `cargo clippy` / `cargo test --locked` (263 件) /
+  MSRV 1.85 / 4 ターゲットのクロス check を確認。
 - Linux: `scripts/build-linux.sh --all` と
   `scripts/verify-linux-packages.sh dist` を実行。tar.gz / .deb / .rpm に
   日英 6 文書を同梱し、静的 musl、既定 en / `--lang ja` を確認。
@@ -53,9 +53,10 @@
     長いパス、ジャンクション、UNC (`\\localhost\C$`) を確認。
   - TUI 削除で、ファイル削除、空フォルダ削除、非空フォルダの拒否、
     ジャンクション削除、リンク先の保持を確認。
-- GitHub Actions の CI (run 46235206103) で、lint / MSRV 1.85 /
+- GitHub Actions の CI (run 46240765536) で、lint / MSRV 1.85 /
   Ubuntu・macOS・Windows のテスト、Linux・macOS パッケージ、
   Windows UNC とビルドスクリプトの全ジョブが成功。
+- 日英文書のリンク切れ検査と翻訳監査を追加し、CI で実行。
 - macOS は macos-latest の CI で Locale 解決と universal2 パッケージを確認。
   macOS 実機検証は未実施です。
 
