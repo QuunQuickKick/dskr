@@ -439,9 +439,9 @@ dskr /data --allow-delete
   local are treated as `Unknown` and deletion is refused.
 - Deletion is also unavailable on special filesystems that do not provide
   identities.
-- Folder deletion is non-recursive. Only empty folders are deleted; folders
-  containing contents, mount points, or mount boundaries are not deleted.
-  `remove_dir_all` is not used.
+- Folder deletion is non-recursive. In v0.5.x only empty folders are deleted;
+  folders containing contents, mount points, or mount boundaries are not
+  deleted. `remove_dir_all` is not used.
 - Link nodes reached with `--follow-links` are deleted as the link itself only
   on Windows 11. The link target's files, directories, and contents are not
   deleted. On non-Windows platforms, deletion is still refused to avoid
