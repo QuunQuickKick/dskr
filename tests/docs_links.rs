@@ -17,6 +17,7 @@ const DOCS: &[&str] = &[
     "DEVELOPMENT.ja.md",
     "BENCHMARKS.md",
     "BENCHMARKS.ja.md",
+    "docs/recursive-delete.md",
 ];
 
 const GITHUB_BLOB_PREFIX: &str = "https://github.com/QuunQuickKick/dskr/blob/main/";
@@ -52,7 +53,7 @@ fn normalize_target(target: &str) -> &str {
     target.split_whitespace().next().unwrap_or("")
 }
 
-fn check_target(root: &Path, target: &str) -> Option<String> {
+fn check_target(root: &Path, doc_dir: &Path, target: &str) -> Option<String> {
     let target = normalize_target(target);
     if target.is_empty()
         || target.starts_with('#')
@@ -62,21 +63,23 @@ fn check_target(root: &Path, target: &str) -> Option<String> {
         return None;
     }
 
-    let relative = if let Some(rest) = target.strip_prefix(GITHUB_BLOB_PREFIX) {
-        rest
+    // GitHub の絶対 URL はリポジトリ直下、相対リンクは文書のディレクトリを
+    // 基準に解決する。`docs/` 配下の文書から `../README.md` を参照できる。
+    let (base, relative) = if let Some(rest) = target.strip_prefix(GITHUB_BLOB_PREFIX) {
+        (root, rest)
     } else if let Some(rest) = target.strip_prefix(GITHUB_RAW_PREFIX) {
-        rest
+        (root, rest)
     } else if target.starts_with("http://") || target.starts_with("https://") {
         return None;
     } else {
-        target
+        (doc_dir, target)
     };
 
     let path = relative.split(['#', '?']).next().unwrap_or(relative).trim();
     if path.is_empty() {
         return None;
     }
-    if root.join(path).exists() {
+    if base.join(path).exists() {
         None
     } else {
         Some(target.to_owned())
@@ -106,6 +109,7 @@ fn document_links_exist() {
 
     for doc in DOCS {
         let path = root.join(doc);
+        let doc_dir = path.parent().unwrap_or(&root);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{doc} を読み込めません: {error}"));
 
@@ -121,7 +125,7 @@ fn document_links_exist() {
             }
             let line = without_inline_code(line);
             for target in link_targets(&line) {
-                if let Some(missing) = check_target(&root, &target) {
+                if let Some(missing) = check_target(&root, doc_dir, &target) {
                     problems.push(format!("{doc}:{}: {missing}", index + 1));
                 }
             }
@@ -158,30 +162,36 @@ mod tests {
     #[test]
     fn detects_missing_targets_and_allows_external_urls() {
         let root = repo_root();
-        assert!(check_target(&root, "README.md").is_none());
-        assert!(check_target(&root, "missing-document.md").is_some());
-        assert!(check_target(&root, "https://example.com/path").is_none());
+        assert!(check_target(&root, &root, "README.md").is_none());
+        assert!(check_target(&root, &root, "missing-document.md").is_some());
+        assert!(check_target(&root, &root, "https://example.com/path").is_none());
         assert!(check_target(
+            &root,
             &root,
             "https://github.com/QuunQuickKick/dskr/blob/main/DEVELOPMENT.md"
         )
         .is_none());
         assert!(check_target(
             &root,
+            &root,
             "https://github.com/QuunQuickKick/dskr/blob/main/missing.md"
         )
         .is_some());
         assert!(check_target(
+            &root,
             &root,
             "https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui.png"
         )
         .is_none());
         assert!(check_target(
             &root,
+            &root,
             "https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/missing.png"
         )
         .is_some());
-        assert!(check_target(&root, "#section").is_none());
-        assert!(check_target(&root, "USAGE.md#section").is_none());
+        assert!(check_target(&root, &root, "#section").is_none());
+        assert!(check_target(&root, &root, "USAGE.md#section").is_none());
+        assert!(check_target(&root, &root.join("docs"), "../README.md").is_none());
+        assert!(check_target(&root, &root.join("docs"), "../missing.md").is_some());
     }
 }

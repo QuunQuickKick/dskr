@@ -24,6 +24,7 @@ use dskr::format::{parse_size, SizeFormat, UnitDisplay, UnitSystem};
 use dskr::locale::{self, Locale};
 use dskr::output::{self, OutputFormat, OutputOptions};
 use dskr::path::{classify_root, RootKind};
+use dskr::recursive_delete::RecursiveDeleteOptions;
 use dskr::report::{self, ReportMeta};
 use dskr::scan::engine::{Control, ControlState, EngineConfig, Progress};
 use dskr::scan::run;
@@ -271,6 +272,18 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
             locale,
         )
     } else {
+        let recursive_options = RecursiveDeleteOptions {
+            filtered_scan: !cli.exclude.is_empty()
+                || cli.exclude_hidden
+                || cli.min_size.is_some()
+                || cli.max_depth.is_some()
+                || cli.follow_links
+                || cli.one_file_system
+                || cli.local_only
+                || cli.max_nodes != dskr::scan::MAX_NODES_DEFAULT
+                || cli.skip_cloud_placeholders,
+            elevated: dskr::recursive_delete::is_elevated(),
+        };
         tui(TuiParams {
             cfg,
             progress,
@@ -281,6 +294,8 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
             threads,
             show_allocated: want_allocated,
             allow_delete: cli.allow_delete,
+            allow_recursive_delete: cli.allow_recursive_delete,
+            recursive_options,
             delete_blocked_reason,
             options_json,
             sort_spec,
@@ -559,6 +574,8 @@ struct TuiParams {
     threads: usize,
     show_allocated: bool,
     allow_delete: bool,
+    allow_recursive_delete: bool,
+    recursive_options: RecursiveDeleteOptions,
     delete_blocked_reason: Option<dskr::delete::DeleteBlockReason>,
     options_json: String,
     sort_spec: SortSpec,
@@ -610,6 +627,8 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         threads,
         show_allocated,
         allow_delete,
+        allow_recursive_delete,
+        recursive_options,
         delete_blocked_reason,
         options_json,
         sort_spec,
@@ -659,6 +678,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
     app.sort_dir = sort_spec.dir;
     app.size_format = size_format;
     app.delete_blocked_reason = delete_blocked_reason;
+    app.set_recursive_delete(allow_recursive_delete, recursive_options);
 
     loop {
         app.paused = app.control.state() == ControlState::Paused;

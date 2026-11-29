@@ -20,8 +20,10 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - name: No recursive directory deletion
         run: |
-          if grep -RIn --include='*.rs' 'remove_dir_all(' src; then
-            echo "src/ では remove_dir_all を使用しません" >&2
+          # 再帰削除は OS 標準 API を使うモジュールだけに限定する。
+          if grep -RIn --include='*.rs' 'remove_dir_all(' src \
+            | grep -v '^src/recursive_delete.rs:'; then
+            echo "remove_dir_all は src/recursive_delete.rs 以外で使用しません" >&2
             exit 1
           fi
       - name: No network client crates

@@ -103,7 +103,8 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 | Option | Content | Windows | macOS | Linux / Unix | Notes |
 |---|---|:---:|:---:|:---:|---|
 | `--pause-on-start` | Start paused | ○ | ○ | ○ | TUI only |
-| `--allow-delete` | Allow deletion in the TUI | ○ | ○ | ○ | Confirmed, permanent deletion. TUI only |
+| `--allow-delete` | Allow deletion in the TUI | ○ | ○ | ○ | Confirmed, permanent deletion. Files / empty folders. TUI only |
+| `--allow-recursive-delete` | Allow recursive deletion of non-empty folders | ○ | ○ | ○ | Requires `--allow-delete`. TUI only. OS-standard recursive delete; dangerous |
 | `--lang` | Display language | ○ | ○ | ○ | `en` / `ja` |
 | `-h`, `--help` | Help | ○ | ○ | ○ | OS-specific content |
 | `-V`, `--version` | Version | ○ | ○ | ○ | |
@@ -470,7 +471,34 @@ dskr /data --allow-delete
 - Empty folders are confirmed by typing `yes` and pressing `Enter`.
 - `Esc` cancels.
 
-### Behavior and limitations
+### Recursive deletion (`--allow-recursive-delete`)
+
+`--allow-recursive-delete` requires `--allow-delete` and is TUI-only. In this
+development branch (Phase 1), the safety checks and confirmation are implemented;
+actual recursive deletion is enabled in Phase 2.
+
+- Non-empty folders use the OS recursive deletion API (`remove_dir_all`) and
+  require typing `delete`.
+- Hard refusals: root / administrator, existing protected paths (OS root,
+  system directories, home directory itself), target symlink / reparse point,
+  target mount point, and the scan root.
+- Network / `Unknown` filesystems and filtered scans are allowed with prominent
+  warnings. Counts and sizes may be lower than the actual deletion.
+- Unix may cross mount points and delete the contents of mounted filesystems,
+  even if removing the mount point itself fails.
+- Windows removes reparse links (junctions / symlinks) themselves; the target is
+  not deleted in the current implementation. Untested reparse types are not
+  guaranteed.
+- File IDs are not checked for recursive deletion; the target may be replaced
+  between confirmation and execution.
+- No progress or cancellation. If the operation hangs, terminate the process.
+  After a forced termination, run `reset` / `stty sane` (Linux / macOS) or
+  reopen the terminal (Windows).
+- After success or failure, dskr rescans. If the rescan fails, the old tree is
+  cleared and is not treated as current.
+- Partial deletion is possible; deleted items are not restored.
+
+### Behavior and limitations (normal deletion)
 
 - Deletion is **permanent, not a move to the trash**. It cannot be undone.
 - Folders can be deleted **only when empty**. Folders with contents are not
@@ -514,9 +542,9 @@ dskr /data --allow-delete
   local are treated as `Unknown` and deletion is refused.
 - Deletion is also unavailable on special filesystems that do not provide
   identities.
-- Folder deletion is non-recursive. In v0.5.x only empty folders are deleted;
-  folders containing contents, mount points, or mount boundaries are not
-  deleted. `remove_dir_all` is not used.
+- Without `--allow-recursive-delete`, folder deletion is non-recursive: only
+  empty folders are deleted, and folders containing contents, mount points, or
+  mount boundaries are not deleted.
 - Link nodes reached with `--follow-links` are deleted as the link itself only
   on Windows 11. The link target's files, directories, and contents are not
   deleted. On non-Windows platforms, deletion is still refused to avoid
@@ -531,18 +559,20 @@ dskr /data --allow-delete
   contains `..`.
 - Links in the middle of the scan root are treated as the specified path. To
   inspect the real path, specify the real path.
-- Folders containing mount points or mount boundaries are not deleted because
-  deletion is non-recursive.
-- After a successful deletion, the list and totals on screen are updated
-  immediately.
+- Without `--allow-recursive-delete`, folders containing mount points or mount
+  boundaries are not deleted. With it, Unix may cross mount points.
+- After a successful normal deletion, the list and totals on screen are updated
+  immediately. Recursive deletion always triggers a rescan.
 - On Unix, when one side of a hard link is deleted, the allocated size is
   transferred to the remaining link.
 - Only children of the currently open folder can be deleted. The scan root
   itself cannot be deleted.
 - Items cannot be deleted while scanning.
-- Items not shown in the list (`--exclude` / `--exclude-hidden` / `--min-size` /
-  `--max-depth` / `--max-nodes` / cloud placeholders, etc.) are not deleted by
-  folder deletion; the folder is not empty, so deletion is refused.
+- Without `--allow-recursive-delete`, items not shown in the list
+  (`--exclude` / `--exclude-hidden` / `--min-size` / `--max-depth` /
+  `--max-nodes` / cloud placeholders, etc.) prevent folder deletion because the
+  folder is not empty. With it, the OS recursive deletion also removes those
+  hidden items.
 - If deletion fails, dskr shows "not deleted". If the final state cannot be
   confirmed, it shows "rescan" and does not retry automatically. The tree is not
   rescanned automatically; restart dskr if needed.
@@ -562,10 +592,11 @@ dskr /data --allow-delete
   deleted.
 - If handle acquisition, verification, or the delete request fails on a Windows
   link, dskr does not fall back to path-based deletion.
-- Deletion itself is refused on the network profile or on network filesystems.
-  Deleting items on local filesystems works as before.
-- It cannot be combined with headless output such as `--no-tui` / `--format` /
-  `--json`.
+- Normal deletion is refused on the network profile or on network filesystems.
+  Recursive deletion allows network / `Unknown` targets with a prominent
+  warning.
+- Neither deletion mode can be combined with headless output such as
+  `--no-tui` / `--format` / `--json`.
 
 > **Note**: Back up important data beforehand.
 
@@ -616,8 +647,9 @@ dskr /data --allow-delete
 
 ### Cannot delete
 
-- Check that dskr was started with `--allow-delete`.
-- In the network profile or on network filesystems, deletion is unavailable
+- Check that dskr was started with `--allow-delete`. For non-empty folders,
+  also check `--allow-recursive-delete`.
+- In the network profile or on network filesystems, normal deletion is unavailable
   because file identities are not collected even with `--allow-delete`. Copy to
   a local filesystem first.
 - Filesystems such as FUSE / 9p / autofs treated as `Unknown` cannot be deleted.

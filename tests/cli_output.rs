@@ -321,8 +321,8 @@ fn english_help_has_no_japanese_text() {
     assert!(text.contains("Display language"), "{text}");
     assert!(text.contains("empty directories only"), "{text}");
     assert!(text.contains("TUI only"), "{text}");
-    // 0.5.x では再帰削除を提供しない。読める表現を含めてはいけない。
-    assert!(!text.contains("recursive"), "{text}");
+    assert!(text.contains("recursive"), "{text}");
+    assert!(text.contains("dangerous"), "{text}");
 }
 
 #[test]
@@ -852,6 +852,29 @@ fn allow_delete_requires_tui() {
     make_tree(dir.path());
     let root = dir.path().to_string_lossy().into_owned();
     let out = run(&[&root, "--no-tui", "--allow-delete"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--allow-delete"), "{stderr}");
+    assert!(stderr.contains("TUI"), "{stderr}");
+}
+
+#[test]
+fn allow_recursive_delete_requires_allow_delete_and_tui() {
+    let dir = tempdir().unwrap();
+    make_tree(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+
+    let out = run(&[&root, "--allow-recursive-delete"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--allow-delete"), "{stderr}");
+
+    let out = run(&[
+        &root,
+        "--no-tui",
+        "--allow-delete",
+        "--allow-recursive-delete",
+    ]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--allow-delete"), "{stderr}");

@@ -332,6 +332,29 @@ comparison.
 - Special filesystems that do not return identities are also treated as
   `UNKNOWN` and deletion is refused.
 
+### Recursive deletion (0.7.0)
+
+With both `--allow-delete` and `--allow-recursive-delete`, non-empty folders can
+be deleted recursively in the TUI by typing `delete`. This path delegates to the
+OS standard `std::fs::remove_dir_all`; it does not use the file-identity checks
+described above.
+
+- Unix may cross mount points and delete the contents of mounted filesystems,
+  even if removing the mount point itself fails (C).
+- Windows removes the reparse link itself in the current implementation; the
+  target volume / directory contents remain (B).
+- Root / administrator execution, existing protected paths, symlink / reparse
+  roots, mount-point roots, and the scan root are refused.
+- Network / `Unknown` filesystems and filtered scans are allowed with warnings.
+- Child file identities are not verified. The target may be replaced between
+  confirmation and deletion.
+- Partial deletion is possible. Progress and cancellation are not provided.
+- After success or failure, dskr rescans. If the rescan fails, the old tree is
+  cleared and is not treated as current.
+
+Phase 1 implements the safety checks and confirmation only; Phase 2 enables the
+actual deletion.
+
 ### Windows 11 handle-based deletion
 
 Regular files on Windows 11 / local NTFS are opened with a deletion handle via

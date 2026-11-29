@@ -19,6 +19,7 @@ use std::path::Path;
 use crate::delete::{DeleteError, DeleteReason, DeleteState, DeleteStatusDetail};
 use crate::format::human_count;
 use crate::locale::Locale;
+use crate::recursive_delete::{RecursiveDeleteBlock, RecursiveDeleteRisk};
 use crate::scan::engine::ScanErrorKind;
 use crate::scan::platform::PriorityWarning;
 use crate::startup::{PathError, RootError, SortError, StartupError, StartupWarning};
@@ -63,6 +64,147 @@ pub fn delete_error_message(locale: Locale, path: &Path, error: &DeleteError) ->
                 )
             }
         },
+    }
+}
+
+/// 再帰削除のハード拒否理由。
+pub fn recursive_delete_block_message(locale: Locale, block: &RecursiveDeleteBlock) -> String {
+    match (locale, block) {
+        (Locale::Ja, RecursiveDeleteBlock::ElevatedUser) => {
+            "root / 管理者権限では再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::ElevatedUser) => {
+            "Recursive deletion is disabled for root / administrator".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::ProtectedPath { path }) => {
+            format!("保護パスのため再帰削除できません: {}", path.display())
+        }
+        (Locale::En, RecursiveDeleteBlock::ProtectedPath { path }) => {
+            format!(
+                "Recursive deletion is refused for a protected path: {}",
+                path.display()
+            )
+        }
+        (Locale::Ja, RecursiveDeleteBlock::ProtectedHomeRoot { path }) => {
+            format!(
+                "ホームディレクトリ本体のため再帰削除できません: {}",
+                path.display()
+            )
+        }
+        (Locale::En, RecursiveDeleteBlock::ProtectedHomeRoot { path }) => {
+            format!(
+                "Recursive deletion is refused for a home directory: {}",
+                path.display()
+            )
+        }
+        (Locale::Ja, RecursiveDeleteBlock::ProtectionUnavailable) => {
+            "保護パスか確認できないため再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::ProtectionUnavailable) => {
+            "Recursive deletion is refused because protection status cannot be verified".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::SymlinkTarget) => {
+            "削除ルートがシンボリックリンクのため再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::SymlinkTarget) => {
+            "Recursive deletion is refused because the target is a symlink".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::ReparseTarget) => {
+            "削除ルートが reparse point のため再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::ReparseTarget) => {
+            "Recursive deletion is refused because the target is a reparse point".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::MountPointTarget) => {
+            "削除ルートがマウントポイントのため再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::MountPointTarget) => {
+            "Recursive deletion is refused because the target is a mount point".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::ScanRoot) => "走査ルート自体は再帰削除できません".into(),
+        (Locale::En, RecursiveDeleteBlock::ScanRoot) => {
+            "The scan root itself cannot be recursively deleted".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::ThroughLink) => {
+            "リンク経由で到達した項目は再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::ThroughLink) => {
+            "An item reached through a link cannot be recursively deleted".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::NotDirectory) => {
+            "ディレクトリではないため再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::NotDirectory) => {
+            "Recursive deletion requires a directory".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::NotFound) => "対象が存在しません".into(),
+        (Locale::En, RecursiveDeleteBlock::NotFound) => "The target does not exist".into(),
+        (Locale::Ja, RecursiveDeleteBlock::MetadataUnavailable) => {
+            "対象の状態を確認できないため再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::MetadataUnavailable) => {
+            "Recursive deletion is refused because the target state cannot be checked".into()
+        }
+        (Locale::Ja, RecursiveDeleteBlock::UnsafeScanRoot) => {
+            "走査ルートがリンク、または `..` を含むため再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::UnsafeScanRoot) => {
+            "Recursive deletion is refused because the scan root is a link or contains `..`".into()
+        }
+    }
+}
+
+/// 再帰削除の確認画面に表示するリスク。
+pub fn recursive_delete_risk_message(locale: Locale, risk: RecursiveDeleteRisk) -> &'static str {
+    match (locale, risk) {
+        (Locale::Ja, RecursiveDeleteRisk::NetworkOrUnknown) => {
+            "ネットワーク / Unknown の可能性があります。OS の I/O で停止することがあり、中止できません。"
+        }
+        (Locale::En, RecursiveDeleteRisk::NetworkOrUnknown) => {
+            "The target may be on a network / Unknown filesystem. OS I/O may hang and cannot be cancelled."
+        }
+        (Locale::Ja, RecursiveDeleteRisk::FilteredScan) => {
+            "フィルタ付きの走査です。非表示の項目も削除され、表示件数は実際より少ない可能性があります。"
+        }
+        (Locale::En, RecursiveDeleteRisk::FilteredScan) => {
+            "This is a filtered scan. Hidden/excluded items are also deleted, and displayed counts may be lower than the actual targets."
+        }
+        (Locale::Ja, RecursiveDeleteRisk::IncompleteScan) => {
+            "走査が不完全です。件数と容量が実際と異なる可能性があります。"
+        }
+        (Locale::En, RecursiveDeleteRisk::IncompleteScan) => {
+            "The scan is incomplete. Counts and sizes may be inaccurate."
+        }
+        (Locale::Ja, RecursiveDeleteRisk::UnixMountCross) => {
+            "Unix ではマウント先の内容も削除され得ます。マウントポイントの削除に失敗しても、内部データは削除済みの可能性があります。"
+        }
+        (Locale::En, RecursiveDeleteRisk::UnixMountCross) => {
+            "On Unix, contents of mounted filesystems may also be deleted. Even if removing the mount point fails, its contents may already be gone."
+        }
+        (Locale::Ja, RecursiveDeleteRisk::WindowsReparse) => {
+            "現在の Windows 実装では reparse point のリンクだけが削除され、ターゲットは残ります。"
+        }
+        (Locale::En, RecursiveDeleteRisk::WindowsReparse) => {
+            "In the current Windows implementation, only the reparse link is removed; the target remains."
+        }
+        (Locale::Ja, RecursiveDeleteRisk::PartialDeletion) => {
+            "一部削除の可能性があります。削除済みの項目は復元されません。"
+        }
+        (Locale::En, RecursiveDeleteRisk::PartialDeletion) => {
+            "Partial deletion is possible. Deleted items are not restored."
+        }
+        (Locale::Ja, RecursiveDeleteRisk::TargetReplacement) => {
+            "確認から実行までの間に対象が差し替わる可能性があります。"
+        }
+        (Locale::En, RecursiveDeleteRisk::TargetReplacement) => {
+            "The target may be replaced between confirmation and deletion."
+        }
+        (Locale::Ja, RecursiveDeleteRisk::NoCancel) => {
+            "削除は中止できません。停止した場合はプロセスを終了してください。"
+        }
+        (Locale::En, RecursiveDeleteRisk::NoCancel) => {
+            "Deletion cannot be cancelled. If it hangs, terminate the process."
+        }
     }
 }
 
@@ -911,6 +1053,9 @@ pub mod tui {
         pub confirm_quit_keys: &'static str,
         // 削除ダイアログ
         pub delete_title: &'static str,
+        pub recursive_delete_title: &'static str,
+        pub recursive_mode: &'static str,
+        pub dir_recursive_kind: &'static str,
         pub delete_no_target: &'static str,
         pub target_label: &'static str,
         pub kind_label: &'static str,
@@ -929,6 +1074,7 @@ pub mod tui {
         pub network_item: &'static str,
         pub hidden_target_note: &'static str,
         pub confirm_yes: &'static str,
+        pub confirm_delete: &'static str,
         pub enter_delete_esc_cancel: &'static str,
         pub y_delete_esc_cancel: &'static str,
         // 保存フォーム
@@ -1002,6 +1148,9 @@ pub mod tui {
                 confirm_quit_body: " 走査を中止して終了しますか?",
                 confirm_quit_keys: " [y] 終了   [n/Esc] キャンセル",
                 delete_title: " 削除の確認 ",
+                recursive_delete_title: " 再帰削除の確認 ",
+                recursive_mode: " OS 標準の再帰削除です。",
+                dir_recursive_kind: "フォルダ (再帰削除)",
                 delete_no_target: "削除対象がありません",
                 target_label: " 対象   : ",
                 kind_label: " 種類   : ",
@@ -1020,6 +1169,7 @@ pub mod tui {
                 network_item: " ネットワーク上の項目です。",
                 hidden_target_note: " 隠しファイル、隠しフォルダ、またはシステムファイルです。",
                 confirm_yes: " 確認のため yes と入力: ",
+                confirm_delete: " 確認のため delete と入力: ",
                 enter_delete_esc_cancel: " [Enter] 削除   [Esc] キャンセル",
                 y_delete_esc_cancel: " [y] 削除   [Esc] キャンセル",
                 export_title: " 保存の設定 ",
@@ -1086,6 +1236,9 @@ pub mod tui {
                 confirm_quit_body: " Cancel the scan and quit?",
                 confirm_quit_keys: " [y] Quit   [n/Esc] Cancel",
                 delete_title: " Delete Confirmation ",
+                recursive_delete_title: " Recursive Delete Confirmation ",
+                recursive_mode: " OS-standard recursive deletion.",
+                dir_recursive_kind: "Folder (recursive delete)",
                 delete_no_target: "No deletion target",
                 target_label: " Target  : ",
                 kind_label: " Kind    : ",
@@ -1104,6 +1257,7 @@ pub mod tui {
                 network_item: " This item is on a network.",
                 hidden_target_note: " Hidden file, folder, or system item.",
                 confirm_yes: " Type yes to confirm: ",
+                confirm_delete: " Type delete to confirm: ",
                 enter_delete_esc_cancel: " [Enter] Delete   [Esc] Cancel",
                 y_delete_esc_cancel: " [y] Delete   [Esc] Cancel",
                 export_title: " Export Settings ",
@@ -1334,6 +1488,12 @@ pub enum AppMsg {
     DeleteCancelled,
     /// 確認のため yes が必要。
     ConfirmYesRequired,
+    /// 再帰削除には --allow-recursive-delete が必要。
+    RecursiveDeleteRequiresOption,
+    /// 再帰削除の確認文字列が必要。
+    ConfirmDeleteRequired,
+    /// Phase 1 では再帰削除を実行しない。
+    RecursiveDeleteNotImplemented,
     /// `--follow-links` で辿ったリンクは削除できない。
     FollowedLinkNotDeletable,
     /// 保存する結果がない。
@@ -1410,6 +1570,13 @@ fn ja_app_message(msg: &AppMsg) -> String {
         AppMsg::DeleteDone { path, bytes } => format!("削除しました: {path} ({bytes})"),
         AppMsg::DeleteCancelled => "削除をキャンセルしました".into(),
         AppMsg::ConfirmYesRequired => "確認のため yes と入力してください".into(),
+        AppMsg::RecursiveDeleteRequiresOption => {
+            "非空フォルダの再帰削除には起動時に --allow-recursive-delete を指定してください".into()
+        }
+        AppMsg::ConfirmDeleteRequired => "確認のため delete と入力してください".into(),
+        AppMsg::RecursiveDeleteNotImplemented => {
+            "このビルドでは再帰削除はまだ有効になっていません".into()
+        }
         AppMsg::FollowedLinkNotDeletable => {
             "--follow-links で辿ったリンクは削除できません (リンク先を直接開いてください)".into()
         }
@@ -1472,6 +1639,13 @@ fn en_app_message(msg: &AppMsg) -> String {
         AppMsg::DeleteDone { path, bytes } => format!("Deleted: {path} ({bytes})"),
         AppMsg::DeleteCancelled => "Deletion cancelled".into(),
         AppMsg::ConfirmYesRequired => "Type yes to confirm".into(),
+        AppMsg::RecursiveDeleteRequiresOption => {
+            "Start with --allow-recursive-delete to delete non-empty folders recursively".into()
+        }
+        AppMsg::ConfirmDeleteRequired => "Type delete to confirm".into(),
+        AppMsg::RecursiveDeleteNotImplemented => {
+            "Recursive deletion is not enabled in this build".into()
+        }
         AppMsg::FollowedLinkNotDeletable => {
             "Links followed with --follow-links cannot be deleted (open the link target directly)"
                 .into()
@@ -1547,6 +1721,9 @@ mod tui_tests {
             labels.confirm_quit_body,
             labels.confirm_quit_keys,
             labels.delete_title,
+            labels.recursive_delete_title,
+            labels.recursive_mode,
+            labels.dir_recursive_kind,
             labels.target_label,
             labels.kind_label,
             labels.size_label,
@@ -1563,6 +1740,7 @@ mod tui_tests {
             labels.blocked_delete_note,
             labels.network_item,
             labels.confirm_yes,
+            labels.confirm_delete,
             labels.enter_delete_esc_cancel,
             labels.y_delete_esc_cancel,
             labels.export_title,
@@ -1644,6 +1822,9 @@ mod tui_tests {
             },
             AppMsg::DeleteCancelled,
             AppMsg::ConfirmYesRequired,
+            AppMsg::RecursiveDeleteRequiresOption,
+            AppMsg::ConfirmDeleteRequired,
+            AppMsg::RecursiveDeleteNotImplemented,
             AppMsg::FollowedLinkNotDeletable,
             AppMsg::SaveNoResult,
             AppMsg::SaveDone {

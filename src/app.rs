@@ -10,6 +10,7 @@ use crate::l10n::{app_message, AppMsg};
 use crate::locale::Locale;
 use crate::output::{self, OutputFormat, OutputOptions};
 use crate::path::RootKind;
+use crate::recursive_delete::{self, RecursiveDeleteInfo, RecursiveDeleteOptions};
 use crate::report;
 use crate::scan::engine::{Control, ControlState, Progress, ScanOutcome};
 use crate::scan::node::{FileId, NodeKind, Tree};
@@ -60,7 +61,9 @@ pub struct DeleteTarget {
     pub hidden: bool,
     /// ネットワーク等の理由で該当項目を削除できない (`DeleteBlockReason`)。
     pub blocked_reason: Option<crate::delete::DeleteBlockReason>,
-    /// フォルダ削除時に「yes」と入力させるためのバッファ。
+    /// 再帰削除の場合のリスク情報。通常削除では `None`。
+    pub recursive: Option<RecursiveDeleteInfo>,
+    /// フォルダ削除時に「yes」/「delete」と入力させるためのバッファ。
     pub input: String,
     pub error: Option<String>,
 }
@@ -86,6 +89,10 @@ pub struct App {
     /// Windows のネットワークプロファイルでは取得しないことがある。
     pub alloc_collected: bool,
     pub allow_delete: bool,
+    /// 再帰削除を許可するか (`--allow-recursive-delete`)。
+    pub allow_recursive_delete: bool,
+    /// 再帰削除の走査条件。
+    pub recursive_options: RecursiveDeleteOptions,
     /// 人間向け表示 (エラーメッセージ、export) の言語。判定ロジックには使わない。
     pub locale: Locale,
     /// ネットワーク等の理由で削除処理全体を使用できない (`DeleteBlockReason`)。
@@ -207,6 +214,8 @@ impl App {
             show_allocated,
             alloc_collected,
             allow_delete,
+            allow_recursive_delete: false,
+            recursive_options: RecursiveDeleteOptions::default(),
             locale,
             delete_blocked_reason: None,
             delete_target: None,
@@ -242,6 +251,16 @@ impl App {
             threads,
             engine_options,
         }
+    }
+
+    /// 再帰削除の設定を反映する (CLI から呼ぶ)。
+    pub fn set_recursive_delete(
+        &mut self,
+        allow_recursive_delete: bool,
+        recursive_options: RecursiveDeleteOptions,
+    ) {
+        self.allow_recursive_delete = allow_recursive_delete;
+        self.recursive_options = recursive_options;
     }
 
     pub fn finish(&mut self, outcome: ScanOutcome) {
@@ -424,6 +443,120 @@ impl App {
         let expected_link_like = t.id_link_like(idx);
         #[cfg(not(windows))]
         let has_children = !n.children.is_empty();
+
+        let through_link = has_link_ancestor(t, idx)
+            || match has_current_link_ancestor(&self.root, &path) {
+                Ok(found) => found,
+                Err(e) => {
+                    self.message = Some(app_message(
+                        self.locale,
+                        &AppMsg::DeleteRefused {
+                            detail: app_message(self.locale, &e),
+                        },
+                    ));
+                    return;
+                }
+            };
+        if through_link {
+            self.message = Some(app_message(self.locale, &AppMsg::DeleteRefusedViaLink));
+            return;
+        }
+
+        // Unix で --follow-links によりリンク先の子を持つノードは、リンク自身
+        // だけを消す既存動作の対象外。再帰フラグの有無より先に拒否する。
+        #[cfg(not(windows))]
+        if n.kind == NodeKind::Dir && !n.children.is_empty() && t.id_link_like(idx) {
+            self.message = Some(app_message(self.locale, &AppMsg::FollowedLinkNotDeletable));
+            return;
+        }
+
+        let outcome_incomplete = self
+            .outcome
+            .as_ref()
+            .is_some_and(|o| o.error_count > 0 || o.truncated || o.cancelled);
+        let needs_recursive = n.kind == NodeKind::Dir
+            && (!n.children.is_empty()
+                || n.truncated
+                || self.recursive_options.filtered_scan
+                || outcome_incomplete);
+        if needs_recursive {
+            if !self.allow_recursive_delete {
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::RecursiveDeleteRequiresOption,
+                ));
+                return;
+            }
+            if let Some(reason) = self.delete_blocked_reason {
+                match reason {
+                    crate::delete::DeleteBlockReason::RootContainsParentDir
+                    | crate::delete::DeleteBlockReason::RootIsLink => {
+                        self.message = Some(app_message(
+                            self.locale,
+                            &AppMsg::DeleteRefused {
+                                detail: crate::l10n::delete_block_reason_message(
+                                    self.locale,
+                                    &reason,
+                                )
+                                .to_string(),
+                            },
+                        ));
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            let outcome = match self.outcome.as_ref() {
+                Some(outcome) => outcome,
+                None => {
+                    self.message = Some(app_message(self.locale, &AppMsg::DeleteNoResult));
+                    return;
+                }
+            };
+            let network_profile = self.profile_label == "network" || self.root_kind.is_network();
+            let assessment = recursive_delete::assess(
+                &path,
+                idx,
+                t,
+                outcome,
+                self.recursive_options,
+                network_profile,
+                through_link,
+            );
+            if let Some(block) = assessment.block {
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::DeleteRefused {
+                        detail: crate::l10n::recursive_delete_block_message(self.locale, &block),
+                    },
+                ));
+                return;
+            }
+            let hidden = crate::delete::is_hidden_target(&path);
+            self.delete_target = Some(DeleteTarget {
+                node: idx,
+                path,
+                kind: recorded_kind,
+                expected,
+                expected_link_like,
+                bytes,
+                files,
+                dirs,
+                truncated,
+                hidden,
+                blocked_reason: None,
+                recursive: Some(RecursiveDeleteInfo {
+                    risks: assessment.risks,
+                }),
+                input: String::new(),
+                error: None,
+            });
+            self.delete_scroll = 0;
+            self.delete_scroll_max = 0;
+            self.mode = Mode::ConfirmDelete;
+            return;
+        }
+
         if let Some(reason) = self.delete_blocked_reason {
             // ネットワーク等では走査時に ID を収集していない。削除確認を開いて
             // 理由を示し、確定操作は受け付けない。
@@ -440,29 +573,13 @@ impl App {
                 // ネットワーク等では削除確認を開くだけで追加の stat を行わない。
                 hidden: false,
                 blocked_reason: Some(reason),
+                recursive: None,
                 input: String::new(),
                 error: None,
             });
             self.delete_scroll = 0;
             self.delete_scroll_max = 0;
             self.mode = Mode::ConfirmDelete;
-            return;
-        }
-        let through_link = has_link_ancestor(t, idx)
-            || match has_current_link_ancestor(&self.root, &path) {
-                Ok(found) => found,
-                Err(e) => {
-                    self.message = Some(app_message(
-                        self.locale,
-                        &AppMsg::DeleteRefused {
-                            detail: app_message(self.locale, &e),
-                        },
-                    ));
-                    return;
-                }
-            };
-        if through_link {
-            self.message = Some(app_message(self.locale, &AppMsg::DeleteRefusedViaLink));
             return;
         }
         let kind = match delete::check_target(
@@ -500,6 +617,7 @@ impl App {
             truncated,
             hidden,
             blocked_reason: None,
+            recursive: None,
             input: String::new(),
             error: None,
         });
@@ -560,6 +678,10 @@ impl App {
             .delete_target
             .as_ref()
             .is_some_and(|t| t.kind == NodeKind::Dir);
+        let is_recursive = self
+            .delete_target
+            .as_ref()
+            .is_some_and(|t| t.recursive.is_some());
         match key.code {
             Esc => {
                 self.delete_target = None;
@@ -568,14 +690,24 @@ impl App {
             }
             Char('y') | Char('Y') if !is_dir => self.perform_delete(),
             Enter if is_dir => {
-                let confirmed = self
-                    .delete_target
-                    .as_ref()
-                    .is_some_and(|t| t.input == "yes");
+                let confirmed = self.delete_target.as_ref().is_some_and(|t| {
+                    if is_recursive {
+                        t.input == "delete"
+                    } else {
+                        t.input == "yes"
+                    }
+                });
                 if confirmed {
                     self.perform_delete();
                 } else if let Some(t) = self.delete_target.as_mut() {
-                    t.error = Some(app_message(self.locale, &AppMsg::ConfirmYesRequired));
+                    t.error = Some(app_message(
+                        self.locale,
+                        if is_recursive {
+                            &AppMsg::ConfirmDeleteRequired
+                        } else {
+                            &AppMsg::ConfirmYesRequired
+                        },
+                    ));
                 }
             }
             Backspace if is_dir => {
@@ -609,6 +741,15 @@ impl App {
             self.mode = Mode::Normal;
             return;
         };
+        if target.recursive.is_some() {
+            // Phase 1 では確認 UI の検証だけを行い、再帰削除は実行しない。
+            self.mode = Mode::Normal;
+            self.message = Some(app_message(
+                self.locale,
+                &AppMsg::RecursiveDeleteNotImplemented,
+            ));
+            return;
+        }
         // 確認ダイアログを開いてから削除するまでの間に、祖先がリンクへ
         // 置き換わっていないか再確認する。走査時のリンク祖先も拒否する。
         let tree_through = self
@@ -1616,6 +1757,7 @@ mod tests {
             truncated: false,
             hidden: false,
             blocked_reason: None,
+            recursive: None,
             input: String::new(),
             error: None,
         });
@@ -1940,7 +2082,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn non_empty_directory_delete_keeps_tree() {
+    fn non_empty_directory_without_recursive_flag_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let victim = dir.path().join("victim");
         std::fs::create_dir_all(&victim).unwrap();
@@ -1951,16 +2093,16 @@ mod tests {
         select_name(&mut app, "victim");
 
         app.begin_delete();
-        app.delete_target.as_mut().unwrap().input = "yes".into();
-        app.perform_delete();
 
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.delete_target.is_none());
         assert!(victim.exists());
         assert!(child.exists());
         assert!(app
             .message
             .as_deref()
             .unwrap_or("")
-            .contains("削除しませんでした"));
+            .contains("--allow-recursive-delete"));
         assert!(app
             .tree()
             .unwrap()
@@ -2078,6 +2220,48 @@ mod tests {
         assert!(!victim.exists());
         assert_eq!(app.mode, Mode::Normal);
         assert!(app.listing.is_empty());
+    }
+
+    #[test]
+    fn recursive_delete_confirmation_requires_delete_and_is_disabled_in_phase1() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("keep"), b"x").unwrap();
+        let mut app = test_app_at(dir.path(), true);
+        app.set_recursive_delete(true, RecursiveDeleteOptions::default());
+        finish_real_scan(&mut app, dir.path());
+        select_name(&mut app, "victim");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::ConfirmDelete);
+        assert!(app
+            .delete_target
+            .as_ref()
+            .and_then(|t| t.recursive.as_ref())
+            .is_some());
+
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app
+            .delete_target
+            .as_ref()
+            .and_then(|t| t.error.as_deref())
+            .unwrap_or("")
+            .contains("delete"));
+        assert!(victim.exists());
+
+        for c in ['d', 'e', 'l', 'e', 't', 'e'] {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert!(victim.exists());
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("まだ有効になっていません"));
     }
 
     #[test]

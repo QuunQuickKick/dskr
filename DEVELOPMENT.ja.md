@@ -414,4 +414,6 @@ universal2、Windows の zip も CI で作成・検証します。Windows ラン
 - [ACCURACY.ja.md](ACCURACY.ja.md): 集計仕様と JSON / CSV スキーマ
 - [BENCHMARKS.ja.md](BENCHMARKS.ja.md): 性能の参考値
 - [AGENTS.md](AGENTS.md): コントリビューターとエージェント向けのリポジトリ規約
+- [docs/recursive-delete.md](docs/recursive-delete.md): 再帰削除の安全設計
+  (0.7.0 / R1)
 - [CHANGELOG.md](CHANGELOG.md): 変更履歴

@@ -425,4 +425,6 @@ network syscall is present, and that `remove_dir_all` is not used in `src/`.
 - [ACCURACY.md](ACCURACY.md): measurement specification and JSON / CSV schema
 - [BENCHMARKS.md](BENCHMARKS.md): performance reference data
 - [AGENTS.md](AGENTS.md): repository rules for contributors and agents
+- [docs/recursive-delete.md](docs/recursive-delete.md): recursive deletion
+  safety design (0.7.0, R1, Japanese)
 - [CHANGELOG.md](CHANGELOG.md): release history (Japanese)

@@ -8,6 +8,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::{App, ExportFocus, Mode, EXPORT_FORMATS};
 use crate::format::{human_count, pct, sanitize_display};
 use crate::path::short_path_display;
+use crate::recursive_delete::RecursiveDeleteRisk;
 use crate::scan::node::{NodeKind, Tree};
 use crate::sort::SortField;
 use crate::timefmt;
@@ -686,7 +687,9 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
 
     // 描画に使う値を先に取り出す (スクロール状態の更新と借用を分けるため)。
     let kind_node = target.kind;
+    let recursive = target.recursive.as_ref();
     let kind = match kind_node {
+        NodeKind::Dir if recursive.is_some() => labels.dir_recursive_kind,
         NodeKind::Dir => labels.dir_kind,
         NodeKind::File => labels.file_kind,
         NodeKind::Other => labels.link_kind,
@@ -756,6 +759,10 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     }
     body.push(Line::from(""));
 
+    if recursive.is_some() {
+        push_wrapped(&mut body, labels.recursive_mode, yellow, inner_w);
+    }
+
     if hidden {
         push_wrapped(&mut body, labels.hidden_target_note, yellow, inner_w);
     }
@@ -778,7 +785,25 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
             red.add_modifier(Modifier::BOLD),
             inner_w,
         );
-        if kind_node == NodeKind::Dir {
+        if let Some(info) = recursive {
+            for &risk in &info.risks {
+                let style = match risk {
+                    RecursiveDeleteRisk::UnixMountCross
+                    | RecursiveDeleteRisk::PartialDeletion
+                    | RecursiveDeleteRisk::NoCancel => red,
+                    _ => yellow,
+                };
+                push_wrapped(
+                    &mut body,
+                    &format!(
+                        " {}",
+                        crate::l10n::recursive_delete_risk_message(app.locale, risk)
+                    ),
+                    style,
+                    inner_w,
+                );
+            }
+        } else if kind_node == NodeKind::Dir {
             push_wrapped(&mut body, labels.dir_empty_only, red, inner_w);
             if truncated {
                 push_wrapped(&mut body, labels.truncated_delete_warn, red, inner_w);
@@ -803,7 +828,14 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
         )));
     } else if kind_node == NodeKind::Dir {
         bottom.push(Line::from(vec![
-            Span::styled(labels.confirm_yes.to_string(), Style::new()),
+            Span::styled(
+                if recursive.is_some() {
+                    labels.confirm_delete.to_string()
+                } else {
+                    labels.confirm_yes.to_string()
+                },
+                Style::new(),
+            ),
             Span::styled(
                 format!("[ {input} ]"),
                 Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD),
@@ -852,15 +884,20 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     app.delete_scroll = (app.delete_scroll as usize).min(scroll_max) as u16;
     let scroll = app.delete_scroll as usize;
 
+    let title_label = if recursive.is_some() {
+        labels.recursive_delete_title
+    } else {
+        labels.delete_title
+    };
     let title = if scroll_max > 0 {
         format!(
             " {} {}/{} [↑↓] ",
-            labels.delete_title.trim(),
+            title_label.trim(),
             scroll + 1,
             scroll_max + 1
         )
     } else {
-        labels.delete_title.to_string()
+        title_label.to_string()
     };
 
     let top_h = u16::from(show_top);
@@ -1214,6 +1251,7 @@ mod tests {
             truncated,
             hidden: false,
             blocked_reason: blocked,
+            recursive: None,
             input: String::new(),
             error: None,
         }
@@ -1564,6 +1602,7 @@ mod tests {
             truncated: false,
             hidden: false,
             blocked_reason: None,
+            recursive: None,
             input: String::new(),
             error: None,
         });
@@ -1622,6 +1661,7 @@ mod tests {
             truncated: true,
             hidden: false,
             blocked_reason: None,
+            recursive: None,
             input: "ye".to_string(),
             error: Some("確認のため yes と入力してください".to_string()),
         });
@@ -1635,6 +1675,35 @@ mod tests {
         assert!(compact.contains("中身は削除しません"), "{text}");
         assert!(compact.contains("表示されていない項目"), "{text}");
         assert!(compact.contains("yes"), "{text}");
+    }
+
+    #[test]
+    fn recursive_delete_dialog_shows_risks_and_delete_prompt() {
+        let mut app = test_app();
+        app.allow_delete = true;
+        app.allow_recursive_delete = true;
+        app.scanning = false;
+        app.mode = Mode::ConfirmDelete;
+        let mut target = delete_target(NodeKind::Dir, false, None);
+        target.path = std::path::PathBuf::from("/tmp/victim");
+        target.input = "delete".to_string();
+        target.recursive = Some(crate::recursive_delete::RecursiveDeleteInfo {
+            risks: vec![
+                RecursiveDeleteRisk::UnixMountCross,
+                RecursiveDeleteRisk::PartialDeletion,
+                RecursiveDeleteRisk::NoCancel,
+            ],
+        });
+        app.delete_target = Some(target);
+
+        let text = render(&mut app, 100, 40);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("再帰削除"), "{text}");
+        assert!(compact.contains("delete"), "{text}");
+        assert!(compact.contains("マウント"), "{text}");
+        assert!(compact.contains("一部削除"), "{text}");
+        assert!(compact.contains("中止"), "{text}");
+        assert!(!compact.contains("yesと入力"), "{text}");
     }
 
     #[test]
@@ -1679,6 +1748,7 @@ mod tests {
             truncated: false,
             hidden: false,
             blocked_reason: Some(crate::delete::DeleteBlockReason::NetworkProfile),
+            recursive: None,
             input: String::new(),
             error: None,
         });

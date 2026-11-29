@@ -40,7 +40,8 @@ Largest    : 6.8 GiB /usr/lib (93.6%), 230.2 MiB /usr/share (3.1%)
 - Explore folders in the TUI and inspect the largest items
 - Output reports in Markdown / HTML / JSON / CSV and other formats
 - Automate scans from the CLI with headless output
-- Safe deletion (read-only by default, explicit opt-in, folders only when empty)
+- Safe deletion (read-only by default, explicit opt-in; recursive deletion is
+  OS-native, requires a second flag and a `delete` confirmation, and is dangerous)
 - Single binary for Windows / macOS / Linux, in English or Japanese
 
 ## Usage

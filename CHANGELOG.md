@@ -8,6 +8,18 @@
 
 ## [未リリース]
 
+### 追加
+
+- TUI に `--allow-recursive-delete` を追加しました (Phase 1)。
+  `--allow-delete` との併用が必要で、非空フォルダの確認画面と安全性の判定を
+  実装しています。実際の削除は Phase 2 で有効化します。
+  - root / 管理者権限、保護パス、symlink / reparse 起点、マウントポイント
+    起点、走査ルートはハード拒否します。
+  - ネットワーク / `Unknown` とフィルタ走査は警告付きで許可します。
+  - Unix は C、Windows は B として扱い、危険性を確認画面に表示します。
+  - 削除後の再スキャンと、再スキャン失敗時の古いツリーのクリアは Phase 2
+    で実装します。
+
 ### ドキュメント
 
 - README / README.ja に TUI のスクリーンショット (`docs/tui.png`) と
@@ -21,6 +33,8 @@
   削除確認のスクリーンショット (`docs/tui-*.png`) を追加しました。
 - `scripts/screenshot.sh` を追加し、スクリーンショットを再生成できるように
   しました。DEVELOPMENT に手順と画像一覧を記載しています。
+- `docs/recursive-delete.md` を OS 標準 API 版に更新し、AGENTS / README /
+  USAGE / ACCURACY に再帰削除の危険性・制限・ハード拒否条件を反映しました。
 
 ### 修正
 

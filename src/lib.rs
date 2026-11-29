@@ -8,6 +8,7 @@ pub mod oserror;
 pub mod output;
 pub mod path;
 mod protected;
+pub mod recursive_delete;
 pub mod report;
 pub mod scan;
 pub mod sort;

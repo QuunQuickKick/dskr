@@ -385,6 +385,13 @@ pub struct Cli {
     /// TUI で選択項目の削除を許可する (確認付きの完全削除。既定は無効)
     #[arg(long)]
     pub allow_delete: bool,
+
+    /// TUI で非空フォルダの再帰削除を許可する (--allow-delete が必要)
+    ///
+    /// OS 標準の再帰削除を使う。Unix ではマウント先の内容も削除され得る。
+    /// 確認画面で危険性を表示する。既定は無効。
+    #[arg(long, requires = "allow_delete")]
+    pub allow_recursive_delete: bool,
 }
 
 /// Locale に応じたヘルプを持つ `Command` を構築する (A-07 A案 / A-07a)。
@@ -412,7 +419,7 @@ fn english_command() -> Command {
         .collect();
     for id in ids {
         if let Some(help) = en_arg_help(&id) {
-            cmd = cmd.mut_arg(&id, |arg| arg.help(help));
+            cmd = cmd.mut_arg(&id, |arg| arg.help(help).long_help(help));
         }
     }
 
@@ -521,6 +528,9 @@ fn en_arg_help(id: &str) -> Option<&'static str> {
         // 安全情報は翻訳で弱めない。「TUI 専用」「空ディレクトリのみ」を必ず含める。
         "allow_delete" => Some(
             "Allow deleting selected items in the TUI only (confirmed, permanent deletion; empty directories only; disabled by default)",
+        ),
+        "allow_recursive_delete" => Some(
+            "Allow recursive deletion of non-empty folders in the TUI only (requires --allow-delete; OS-standard recursive delete; dangerous)",
         ),
         "lang" => Some("Display language"),
         // `help` / `version` は clap 既定の英語なので差し替えない。
@@ -716,8 +726,8 @@ mod tests {
         let help = help_for(Locale::En);
         assert!(help.contains("empty directories only"), "{help}");
         assert!(help.contains("TUI only"), "{help}");
-        // 再帰削除は 0.5.x では提供しない。読める表現を含めてはいけない。
-        assert!(!help.contains("recursive"), "{help}");
+        assert!(help.contains("recursive"), "{help}");
+        assert!(help.contains("dangerous"), "{help}");
     }
 
     #[test]
@@ -974,5 +984,14 @@ mod tests {
     fn hidden_cloud_placeholder_still_parses() {
         let cli = Cli::try_parse_from(["dskr", ".", "--skip-cloud-placeholders"]).unwrap();
         assert!(cli.skip_cloud_placeholders);
+    }
+
+    #[test]
+    fn recursive_delete_requires_allow_delete() {
+        assert!(Cli::try_parse_from(["dskr", ".", "--allow-recursive-delete"]).is_err());
+        let cli = Cli::try_parse_from(["dskr", ".", "--allow-delete", "--allow-recursive-delete"])
+            .unwrap();
+        assert!(cli.allow_delete);
+        assert!(cli.allow_recursive_delete);
     }
 }
