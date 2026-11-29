@@ -1641,7 +1641,7 @@ mod tests {
     fn delete_dialog_marks_hidden_target() {
         for (locale, needle) in [
             (crate::locale::Locale::Ja, "隠し項目"),
-            (crate::locale::Locale::En, "Hiddenitem"),
+            (crate::locale::Locale::En, "Hiddenorsystemitem"),
         ] {
             let mut app = if locale == crate::locale::Locale::En {
                 en_app()
