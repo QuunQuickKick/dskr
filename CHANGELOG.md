@@ -33,6 +33,8 @@
 
 - ローカルで `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、
   `cargo test` (266 件) を確認しました。
+- CI (run `46246760733`) で lint / MSRV / Ubuntu・macOS・Windows のテスト、
+  Linux・macOS パッケージ、Windows UNC smoke が成功しました。
 - Windows 実機 / macOS 実機は未実施です。Windows ハーネスは新しい既定に
   合わせて更新しましたが、実機では実行していません。
 
