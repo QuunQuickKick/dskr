@@ -139,6 +139,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - `--profile auto` は UNC / ネットワークドライブを自動判定します
 - ジャンクション / シンボリックリンクは既定では辿りません。`--follow-links` 指定時も同一ボリューム内のみです
 - 隠しファイルとシステムファイル（HIDDEN / SYSTEM 属性）は既定で一覧・集計に含まれます。除外するには `--exclude-hidden` を指定してください
+- システムファイルを含めると `System Volume Information` などで権限エラーが増えることがあります。`--exclude-hidden` や `--exclude` で除外できます
 - `--local-only` は UNC / ネットワークドライブに加え、ルートと異なるボリュームも走査しません
 - OneDrive などのプレースホルダは、`--skip-cloud-placeholders` で集計から除外できます
 - `--nice` は効果がないためヘルプに表示されません。指定すると警告を出して無視します
@@ -163,6 +164,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - Linux 以外の Unix では、ネットワークFSの自動判定や I/O 優先度が制限される場合があります
 - `--profile auto` は通常ローカル扱いです。ネットワークマウントは `--profile network` を指定してください
 - ドット始まりの隠しファイル・フォルダは既定で一覧・集計に含まれます。除外するには `--exclude-hidden` を指定してください
+- `.cache` などの隠しキャッシュも既定で走査します。不要な場合は `--exclude-hidden` や `--exclude` で除外できます
 - Linux / Unix には Windows の SYSTEM 属性に相当する概念がないため、システムファイルの判定は行いません
 - `--skip-cloud-placeholders` はこの実装では Windows 専用のため、ヘルプに表示されません
 

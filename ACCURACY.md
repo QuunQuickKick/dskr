@@ -202,6 +202,9 @@ network profile). `mtime` is `null` when it cannot be obtained.
 `--max-depth`; `cancelled` means the scan was cancelled.
 `schema_version` is the public JSON / CSV schema version, and
 `blocked_folders` is the number of folders excluded by `-x` / `--local-only`.
+`options` is informational; its keys are not part of the stable schema. Hidden
+items are included in the tree by default, and individual nodes are not marked
+as hidden. Use `--exclude-hidden` when they must not appear at all.
 
 Each element of `errors[]` has `path` and `code`. `code` is a fixed reason code
 assigned by dskr (English snake_case) and is different from OS error codes and

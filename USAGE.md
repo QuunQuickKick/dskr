@@ -153,6 +153,9 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
   `--follow-links`, only within the same volume.
 - Hidden files and system files (HIDDEN / SYSTEM attributes) are included in
   lists and totals by default. Use `--exclude-hidden` to exclude them.
+- Including system files can add permission errors (for example
+  `System Volume Information`). Use `--exclude-hidden` or `--exclude` to reduce
+  noise.
 - `--local-only` also avoids volumes other than the root, in addition to UNC /
   network drives.
 - OneDrive and similar placeholders can be excluded with
@@ -191,6 +194,8 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
   `--profile network`.
 - Hidden files and folders starting with a dot are included in lists and totals
   by default. Use `--exclude-hidden` to exclude them.
+- Hidden caches such as `.cache` are scanned by default. Use `--exclude-hidden`
+  or `--exclude` when they are not needed.
 - Linux / Unix has no equivalent of the Windows SYSTEM attribute, so system
   files are not detected.
 - `--skip-cloud-placeholders` is Windows-only in this implementation and is not

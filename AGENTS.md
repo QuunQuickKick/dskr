@@ -86,7 +86,7 @@ aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
   リンク経由の子孫、保護パス、UNC / ネットワーク / Unknown は削除しない。
   将来の再帰削除は「将来の再帰削除（0.7.0 以降）」節に従う。
 - **既定値はテスト済みの仕様:** 隠し項目は既定で表示・集計する。
-  除外するのは `--exclude-hidden` 指定時のみ。
+  `--exclude-hidden` で除外できる（`--exclude` でも個別に除外できる）。
   ヘッドレスの既定形式は `report`。`--json` 単独でもヘッドレスになりファイル
   だけを書き出す。`--format json` と `--json` は併用不可。`--allow-delete` は
   TUI 専用。Markdown/HTML は外部参照のない単一ファイル。

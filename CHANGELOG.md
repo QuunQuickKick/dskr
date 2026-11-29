@@ -11,12 +11,12 @@
 ### 破壊的変更
 
 - 隠しファイルとシステムファイルを既定で表示・集計するようにしました。
-  Unix のドット項目、Windows の HIDDEN / SYSTEM 属性、macOS の
-  `UF_HIDDEN` が対象です。合計・TUI・JSON / CSV・各レポートは `du` と同様に
-  これらを含みます。
+  ドット項目、Windows の HIDDEN / SYSTEM 属性、macOS の `UF_HIDDEN` が
+  対象です。合計・TUI・JSON / CSV・各レポートは `du` と同様にこれらを
+  含みます。
 - `--hidden` / `-H` を削除しました。隠し項目を除外する場合は
   `--exclude-hidden` を指定してください。
-- JSON / CSV の `options.hidden` を `options.exclude_hidden` に変更しました。
+- JSON の `options.hidden` を `options.exclude_hidden` に変更しました。
 
 ### 改善
 
@@ -32,7 +32,7 @@
 ### 検証
 
 - ローカルで `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、
-  `cargo test` (266 件) を確認しました。
+  `cargo test` (267 件) を確認しました。
 - CI (run `46246760733`) で lint / MSRV / Ubuntu・macOS・Windows のテスト、
   Linux・macOS パッケージ、Windows UNC smoke が成功しました。
 - Windows 実機 / macOS 実機は未実施です。Windows ハーネスは新しい既定に

@@ -37,8 +37,9 @@ Largest folders (10):
   item is recorded in the error list.
 - **Read-only by default**: unless `--allow-delete` is specified, dskr does not
   delete, move, or change attributes.
-- **Hidden items are included**: dotfiles and Windows hidden / system files are
-  counted by default so totals match `du`; use `--exclude-hidden` to skip them.
+- **Hidden items are included**: dotfiles and Windows / macOS hidden or system
+  files are counted by default (the same entries `du` includes); use
+  `--exclude-hidden` to skip them.
 - **No external transmission**: no network code and no telemetry (OS-level SMB
   access occurs only when you specify a UNC path / network drive).
 - **Adjustable load**: limit threads, nice value, I/O priority, and entries per
@@ -122,7 +123,7 @@ See [USAGE.md](USAGE.md) §8 for the full rules.
 | `-l, --load low\|normal\|max` | Load preset (default `normal`) |
 | `-j, --threads N` | Number of concurrent worker threads |
 | `--max-entries-per-sec N` | Maximum entries per second (all workers, minimum 50) |
-| `--exclude-hidden` | Skip hidden and system files (old behavior) |
+| `--exclude-hidden` | Skip hidden and system files |
 | `-e, --exclude GLOB` | Exclude pattern (`*` / `?` against file names) |
 | `--local-only` | Never scan network locations |
 | `-n, --no-tui` | Headless output (default: summary report) |
@@ -163,8 +164,9 @@ consult the OS locale. See [USAGE.md](USAGE.md) §2.3.
   OS-level SMB access when a UNC path / network drive is specified.
 - Read-only by default. Without `--allow-delete`, dskr does not delete, move,
   or change attributes, and does not open file contents.
-- Hidden files and Windows system files are included in lists, totals, and
-  output by default (matching `du`). Use `--exclude-hidden` to exclude them.
+- Hidden files and Windows / macOS system files are included in lists, totals,
+  and output by default (the same entries `du` includes). Use
+  `--exclude-hidden` to exclude them.
 - `--local-only` prevents scanning network locations and does not follow links.
 - Control characters in names and messages are sanitized before display (to
   prevent terminal control and clipboard operations). Markdown / HTML escape
