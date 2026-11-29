@@ -12,6 +12,8 @@
 
 - README / README.ja に TUI のスクリーンショット (`docs/tui.png`) と
   「dskr の特徴」を追加しました。
+- README / README.ja の「dskr の特徴」を、価値（特徴）と主な機能に整理し、
+  能力表と外部ツール名を含む比較段落を削除しました。
 - README / USAGE / ACCURACY / AGENTS のネットワーク記載を修正しました。
   OS がマウントした NFS / SMB などのネットワーク I/O と、iSCSI / NBD などの
   ブロックデバイスがローカルに見えることを明記しています。

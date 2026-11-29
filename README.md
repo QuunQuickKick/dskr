@@ -29,30 +29,19 @@ Largest    : 6.8 GiB /usr/lib (93.6%), 230.2 MiB /usr/share (3.1%)
 - **Accurate**: disk usage and apparent size are measured in one scan. Hard
   links are counted once per underlying file (except the Windows network
   profile), and unavailable allocated sizes are reported in the error list.
-- **Safe by default**: read-only unless `--allow-delete` is specified.
-  Deletion is fail-closed: only empty directories can be deleted, and deletion
-  never follows links.
 - **No external communication**: dskr has no network client code and sends no
   telemetry. File access to an OS-mounted network filesystem is performed by
   the OS. See Privacy for NFS / SMB / iSCSI notes.
-- **Scriptable and self-contained**: TUI, JSON / CSV / Markdown / HTML, and a
-  single binary.
 - **Adjustable load**: threads, nice value, I/O priority, and entries per
   second.
 
-| Capability | dskr |
-|---|---|
-| Size models | disk usage + apparent size |
-| Deletion | empty directories only, fail-closed |
-| Output | TUI, JSON, CSV, Markdown, HTML |
-| Runtime | single binary |
-| Network | no network client code |
+### Main features
 
-The table describes dskr's own capabilities. ncdu / gdu / dua are interactive
-analyzers. dskr focuses on keeping the measured numbers, a conservative
-deletion path, and machine-readable output in one binary. See
-[BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md)
-for conditions and tool versions.
+- Explore folders in the TUI and inspect the largest items
+- Output reports in Markdown / HTML / JSON / CSV and other formats
+- Automate scans from the CLI with headless output
+- Safe deletion (read-only by default, explicit opt-in, folders only when empty)
+- Single binary for Windows / macOS / Linux, in English or Japanese
 
 ## Usage
 
