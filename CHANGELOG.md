@@ -38,8 +38,19 @@
 
 - ローカルで `cargo fmt` / `cargo clippy` / `cargo test` / MSRV 1.85 /
   4 ターゲットのクロス check を確認。
-- macOS / Windows の OS Locale 取得は CI で確認します。実機検証は別途記録し、
-  CI 検証と区別します。
+- Linux: `scripts/build-linux.sh --all` と
+  `scripts/verify-linux-packages.sh dist` を実行。tar.gz / .deb / .rpm に
+  日英 6 文書を同梱し、静的 musl、既定 en / `--lang ja` を確認。
+- Windows 11 Home (build 26200) / ローカル NTFS / PowerShell 5.1 /
+  rustc・cargo 1.100.0 の実機で `scripts/test-windows.ps1` を実行し、
+  **41 PASS / 0 FAIL / 0 SKIP**。
+  - OS Locale は `ja-JP` で既定日本語。`--lang en/ja`、`LC_ALL=C`、
+    不正な `DSKR_LANG` の警告とフォールバックを確認。
+  - 配布 zip の同梱物・SHA-256・`--version` 0.5.3、JSON schema 2、CSV、
+    長いパス、ジャンクション、UNC (`\\localhost\C$`) を確認。
+  - TUI 削除で、ファイル削除、空フォルダ削除、非空フォルダの拒否、
+    ジャンクション削除、リンク先の保持を確認。
+- macOS は CI で確認します。macOS 実機検証は未実施です。
 
 ## [v0.5.2](https://github.com/QuunQuickKick/dskr/releases/tag/v0.5.2) (2026-11-28)
 
