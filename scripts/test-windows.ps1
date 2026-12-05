@@ -1245,7 +1245,7 @@ function Test-ManualDeletion {
         Write-Host '  - NTFS 以外では reparse point はありませんが、Windows 共通の警告を確認'
     }
     Write-Host '  - 削除後の再スキャンを確認'
-    Write-Host '  - q で終了'
+    Write-Host '  - recursive-dir が消えたことを確認してから q で終了'
     Write-Host ''
     Write-Host '  参考 (別のシェルで実行する場合): & "<package>\dskr.exe" "<manual>" --allow-delete --allow-recursive-delete --lang en'
     Write-Host ''
@@ -1268,9 +1268,22 @@ function Test-ManualDeletion {
         Write-Pass 'TUI: 非空フォルダを再帰削除'
     } else {
         Write-Fail 'TUI: recursive-dir が残っています'
+        try {
+            $remaining = @(Get-ChildItem -LiteralPath $recursiveDir -Force -ErrorAction Stop)
+            if ($remaining.Count -eq 0) {
+                Write-Info '  recursive-dir は空です (ディレクトリ自体が残っています)'
+            }
+            foreach ($item in $remaining) {
+                Write-Info ('  残存: ' + $item.Name + ' [' + $item.Attributes + ']')
+            }
+        } catch {
+            Write-Info ('  recursive-dir の内容を取得できません: ' + $_.Exception.Message)
+        }
     }
     if ($recursiveReadonlySet -and -not (Test-Path $recursiveReadonly)) {
         Write-Pass 'TUI: 読み取り専用ファイルを再帰削除'
+    } elseif ($recursiveReadonlySet -and (Test-Path $recursiveReadonly)) {
+        Write-Info '  読み取り専用ファイル readonly.txt が残っています'
     }
     if ($recursiveJunctionCreated) {
         if (Test-Path (Join-Path $target 'data.txt')) {
