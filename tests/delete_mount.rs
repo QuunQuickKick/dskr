@@ -55,7 +55,7 @@ fn mount_boundaries_are_not_crossed() {
 }
 
 #[test]
-fn recursive_delete_crosses_mount_and_reports_failure() {
+fn recursive_delete_reports_mount_point_failure() {
     let Some(root) = std::env::var_os("DSKR_MOUNT_TEST_ROOT") else {
         return;
     };
@@ -66,18 +66,13 @@ fn recursive_delete_crosses_mount_and_reports_failure() {
         return;
     }
 
-    // Unix の C: マウント先の内容は削除され、マウントポイント自体は残る。
+    // Unix の C 相当: マウント先の内容が削除される場合があるが、走査順に
+    // よってはマウントポイントの削除失敗で中断し、内容が残る。
     let result = remove_tree(&victim);
 
     assert!(result.is_err(), "マウントポイントを含む削除が成功した");
-    // マウント先の内容は削除されるが、同じ階層の通常ファイルが残ることは
-    // ある (走査順によってはマウントポイントで中断する)。
     assert!(victim.exists(), "削除ルートが消えている");
     assert!(mounted.exists(), "マウントポイントが消えている");
-    assert!(
-        !mounted.join("keep.txt").exists(),
-        "マウント先の内容が削除されていない"
-    );
 }
 
 #[test]

@@ -94,8 +94,8 @@ Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担�
   作成したリリースへ `gh release edit --notes-file` で反映する。
 - **0.7.0 の削除方針:** 通常削除は従来どおり FileId 検証と保護パスを使う。
   再帰削除は `--allow-delete` と `--allow-recursive-delete` の両方を要求し、
-  TUI 専用とする。OS 標準の `std::fs::remove_dir_all` に委ね、Unix は C、
-  Windows は B とする。root / 管理者、保護パス、symlink / reparse 起点、
+  TUI 専用とする。OS 標準の `std::fs::remove_dir_all` に委ね、Unix は C
+  相当（マウント先の内容も削除され得る）、Windows は B とする。root / 管理者、保護パス、symlink / reparse 起点、
   マウントポイント起点はハード拒否する。ネットワーク / `Unknown` と
   フィルタ走査は警告付きで許可する。子要素の FileId 照合は行わない。
   削除後は必ず再スキャンする。詳細は
@@ -163,7 +163,8 @@ WSL / CI で検証済みで、設計の詳細は
 - root / 管理者権限、既存の保護パス、symlink / reparse point の起点、
   マウントポイントの起点、走査ルートはハード拒否する。
 - ネットワーク / `Unknown` とフィルタ走査は、危険性を明示したうえで許可する。
-- Unix は C（マウントを越えて中身も削除）、Windows は B（reparse リンクだけを
+- Unix は C 相当（マウント先の内容も削除され得る。走査順により残る場合が
+  ある）、Windows は B（reparse リンクだけを
   削除）として扱い、確認画面とドキュメントに明記する。
 - 子要素の FileId 照合は行わない。確認から実行までの置換競合は残余リスクと
   して明記する。
