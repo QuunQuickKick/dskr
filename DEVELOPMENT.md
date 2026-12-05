@@ -441,6 +441,8 @@ Verification on 2026-12-05 (Windows 11 Home 25H2, build 26200):
   normal and recursive deletion, and read-only files.
 - ReFS is not verified. It requires Windows 11 Pro for Workstations,
   Enterprise, or Windows Server.
+- CI run `47516689347` succeeded for lint, MSRV, Linux / macOS / Windows tests,
+  packages, the Windows harness, and UNC smoke.
 
 Limitations: a VHDX is a fixed disk, not removable media. USB / SD card quirks
 (surprise removal, write caching, dirty bit, and `chkdsk`) are not covered. Use

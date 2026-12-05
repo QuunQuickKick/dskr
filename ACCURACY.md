@@ -97,7 +97,7 @@ dskr's totals focus on file and link sizes.
 | Kind | allocated | logical | Notes |
 |---|---:|---:|---|
 | Regular file | Actual occupancy | File length | |
-| Sparse file | Occupancy excluding holes | File length | Unix `st_blocks`, Windows compressed size |
+| Sparse file | Occupancy excluding holes | File length | Unix `st_blocks`, Windows allocation size (compressed size for NTFS) |
 | NTFS compression | Post-compression occupancy | Original file length | |
 | APFS clone | Value reported per file | File length | Shared blocks are not deduplicated |
 | Btrfs / XFS reflink | Value reported per file | File length | Shared blocks are not deduplicated |
@@ -355,9 +355,10 @@ described above.
 - On Linux, mount-point roots are detected with the `statx` mount ID, falling
   back to `st_dev`.
 - Network / `Unknown` filesystems and filtered scans are allowed with warnings.
-- On Windows exFAT / FAT32, recursive deletion can fail with access denied when
-  the tree contains a read-only file. dskr does not change attributes, so the
-  read-only file may remain (known limitation).
+- On Windows, NTFS can delete read-only files through `remove_dir_all`. On
+  exFAT / FAT32, recursive deletion can fail with access denied when the tree
+  contains a read-only file. dskr does not change attributes, so the read-only
+  file may remain (known limitation).
 - Child file identities are not verified. The target may be replaced between
   confirmation and deletion.
 - Partial deletion is possible. Progress and cancellation are not provided.

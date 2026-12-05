@@ -121,8 +121,12 @@ verification are not deleted (fail-closed).
   filesystems and filtered scans are allowed with warnings.
 - Symbolic links and junctions are not followed. Only the link itself can be
   deleted; descendants reached through a link are not deleted.
-- Windows handle-based deletion is verified only on Windows 11 / local NTFS.
-  Windows 10, ReFS, FAT / exFAT, and UNC / network drives are out of scope.
+- Windows handle-based deletion (normal files / links) is verified only on
+  Windows 11 / local NTFS. Windows 10, ReFS, FAT / exFAT, and UNC / network
+  drives are out of scope for that path.
+- On Windows exFAT / FAT32, recursive deletion can fail if the tree contains a
+  read-only file; the read-only file may remain (known limitation). See
+  [USAGE.md](USAGE.md) §8.
 - Normal deletion refuses protected paths, network profiles, and unknown
   filesystems. Recursive deletion allows network / unknown targets with strong
   warnings.
