@@ -23,19 +23,9 @@
 
 ### 検証
 
-- Windows 11 Home 25H2 (build 26200) の VHDX 上で NTFS / exFAT / FAT32 を
-  検証しました。
-  - NTFS: 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP、VHD 上の Rust テスト
-    6 PASS、手動 TUI 47 PASS / 0 FAIL / 3 SKIP
-  - exFAT: 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP、VHD 上の Rust テスト
-    6 PASS、手動 TUI 40 PASS / 0 FAIL / 7 SKIP
-  - FAT32: 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP、VHD 上の Rust テスト
-    6 PASS、手動 TUI 40 PASS / 0 FAIL / 7 SKIP
-  - exFAT / FAT32 の読み取り専用ファイルを含む再帰削除は既知の制限として
-    SKIP しています。
-- CI run `47516689347` が成功しました。lint、MSRV、Ubuntu / macOS / Windows
-  のテスト、全パッケージ、Windows ハーネス、UNC smoke を含みます。
-- ReFS は未検証です。Windows 11 Home / Pro では ReFS を作成できません。
+- Windows 11 の VHDX 上で NTFS / exFAT / FAT32 を検証しました。ReFS は
+  未検証です。正確な環境・件数・ログはリポジトリ外で管理しています。
+- CI は Linux / macOS / Windows、MSRV、lint、パッケージを含めて成功しました。
 
 ## [0.7.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.0) (2026-12-05)
 

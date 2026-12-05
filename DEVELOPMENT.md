@@ -424,25 +424,10 @@ $env:DSKR_TEST_FS = "exFAT"
 cargo test --release --test windows_fs -- --nocapture
 ```
 
-Verification on 2026-12-05 (Windows 11 Home 25H2, build 26200):
-
-- exFAT (32 KiB clusters): automated harness 33 PASS / 0 FAIL / 4 SKIP;
-  VHD Rust tests 6 PASS; manual TUI 40 PASS / 0 FAIL / 7 SKIP.
-- FAT32 (4 KiB clusters): automated harness 33 PASS / 0 FAIL / 4 SKIP;
-  VHD Rust tests 6 PASS; manual TUI 40 PASS / 0 FAIL / 7 SKIP.
-- Manual TUI: normal file deletion was refused as expected. `recursive-normal`
-  (normal files only) was deleted, so normal recursive deletion works.
-  `recursive-dir` stopped on the read-only `readonly.txt`, reported partial
-  deletion, and left the read-only file behind. This is the documented OS API
-  limitation; the manual harness reports it as SKIP.
-- NTFS baseline (VHDX): automated harness 33 PASS / 0 FAIL / 4 SKIP;
-  VHD Rust tests 6 PASS; manual TUI 47 PASS / 0 FAIL / 3 SKIP. The manual
-  checks include hidden files / folders, junctions, link-target preservation,
-  normal and recursive deletion, and read-only files.
-- ReFS is not verified. It requires Windows 11 Pro for Workstations,
-  Enterprise, or Windows Server.
-- CI run `47516689347` succeeded for lint, MSRV, Linux / macOS / Windows tests,
-  packages, the Windows harness, and UNC smoke.
+Verification status: NTFS, exFAT, and FAT32 have been exercised on Windows 11
+with the VHDX harness. ReFS is not verified; Windows 11 Home and Pro cannot
+create ReFS volumes. Exact local test counts, environment details, and logs are
+kept outside the repository.
 
 Limitations: a VHDX is a fixed disk, not removable media. USB / SD card quirks
 (surprise removal, write caching, dirty bit, and `chkdsk`) are not covered. Use

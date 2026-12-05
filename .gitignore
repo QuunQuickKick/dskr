@@ -21,6 +21,12 @@
 *.vhd
 *.vhdx
 
+# ローカル専用のメモ・補助スクリプト (環境依存の検証記録など。コミットしない)
+/local/
+*.local.md
+*.local.ps1
+*.local.cmd
+
 # OS / エディタの一時ファイル
 .DS_Store
 Thumbs.db
@@ -28,3 +34,6 @@ desktop.ini
 *.swp
 *.swo
 *~
+*.bak
+*.orig
+*.tmp
