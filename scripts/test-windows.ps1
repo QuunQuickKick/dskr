@@ -886,14 +886,19 @@ function Test-ManualDeletion {
     $systemFile = Join-Path $manual 'system-attr.txt'
     $target = Join-Path $manual 'target'
     $junction = Join-Path $manual 'junction'
+    $recursiveDir = Join-Path $manual 'recursive-dir'
+    $recursiveJunction = Join-Path $recursiveDir 'junction'
+    $recursiveReadonly = Join-Path $recursiveDir 'readonly.txt'
     New-Item -ItemType Directory -Path $manual -Force | Out-Null
     New-Item -ItemType Directory -Path $emptyDir -Force | Out-Null
     New-Item -ItemType Directory -Path $nonEmpty -Force | Out-Null
     New-Item -ItemType Directory -Path $hiddenDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $recursiveDir -Force | Out-Null
     Set-Content -Path (Join-Path $nonEmpty 'child.txt') -Value 'x' -NoNewline
     Set-Content -Path $file -Value 'x' -NoNewline
     Set-Content -Path $hiddenFile -Value 'x' -NoNewline
     Set-Content -Path $systemFile -Value 'x' -NoNewline
+    Set-Content -Path $recursiveReadonly -Value 'x' -NoNewline
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     Set-Content -Path (Join-Path $target 'data.txt') -Value 'x' -NoNewline
     $hiddenSet = $false
@@ -914,6 +919,18 @@ function Test-ManualDeletion {
     $junctionCreated = ($linkResult.ExitCode -eq 0 -and (Test-Path $junction))
     if (-not $junctionCreated) {
         Write-Skip '手動テスト用のジャンクションを作成できませんでした'
+    }
+    $recursiveLinkResult = Invoke-Process -FilePath $env:ComSpec -Arguments @('/c', 'mklink', '/J', $recursiveJunction, $target)
+    $recursiveJunctionCreated = ($recursiveLinkResult.ExitCode -eq 0 -and (Test-Path $recursiveJunction))
+    if (-not $recursiveJunctionCreated) {
+        Write-Skip '再帰削除テスト用のジャンクションを作成できませんでした'
+    }
+    $recursiveReadonlySet = $false
+    try {
+        [System.IO.File]::SetAttributes($recursiveReadonly, [System.IO.FileAttributes]::ReadOnly)
+        $recursiveReadonlySet = $true
+    } catch {
+        Write-Skip '再帰削除テスト用の読み取り専用属性を設定できませんでした'
     }
 
     Write-Host ''
@@ -972,6 +989,46 @@ function Test-ManualDeletion {
             Write-Fail 'TUI: リンク先のデータが削除されました'
         }
     }
+
+    Write-Host ''
+    Write-Host '次に再帰削除を確認します。' -ForegroundColor Cyan
+    Write-Host '  - recursive-dir: d -> delete と入力 -> Enter'
+    Write-Host '  - 確認画面の Windows B 警告、部分削除、中止不可を確認'
+    Write-Host '  - 削除後の再スキャンを確認'
+    Write-Host '  - q で終了'
+    Write-Host ''
+    Write-Host '  参考 (別のシェルで実行する場合): & "<package>\dskr.exe" "<manual>" --allow-delete --allow-recursive-delete --lang en'
+    Write-Host ''
+    [void](Read-Host '準備ができたら Enter を押すと再帰削除用の TUI を起動します')
+
+    $tuiExit = -1
+    try {
+        & $exe $manual '--allow-delete' '--allow-recursive-delete' '--lang' 'en'
+        $tuiExit = $LASTEXITCODE
+    } catch {
+        Write-Fail ('再帰削除用 TUI を起動できません: ' + $_.Exception.Message)
+    }
+    if ($tuiExit -eq 0) {
+        Write-Pass 'TUI: 再帰削除を正常終了'
+    } else {
+        Write-Fail ('TUI: 再帰削除が正常終了しませんでした (exit ' + $tuiExit + ')')
+    }
+
+    if (-not (Test-Path $recursiveDir)) {
+        Write-Pass 'TUI: 非空フォルダを再帰削除'
+    } else {
+        Write-Fail 'TUI: recursive-dir が残っています'
+    }
+    if ($recursiveReadonlySet -and -not (Test-Path $recursiveReadonly)) {
+        Write-Pass 'TUI: 読み取り専用ファイルを再帰削除'
+    }
+    if ($recursiveJunctionCreated) {
+        if (Test-Path (Join-Path $target 'data.txt')) {
+            Write-Pass 'TUI: 再帰削除でリンク先を保持'
+        } else {
+            Write-Fail 'TUI: 再帰削除でリンク先のデータが削除されました'
+        }
+    }
 }
 
 function Remove-TempDirectory {
@@ -981,12 +1038,19 @@ function Remove-TempDirectory {
     # ジャンクションはリンクだけを外してから一時ディレクトリを消す。
     $junction = Join-Path $script:TempRoot 'tree\junction'
     $manualJunction = Join-Path $script:TempRoot 'manual\junction'
-    foreach ($link in @($junction, $manualJunction)) {
+    $manualRecursiveJunction = Join-Path $script:TempRoot 'manual\recursive-dir\junction'
+    foreach ($link in @($junction, $manualJunction, $manualRecursiveJunction)) {
         if (Test-Path -LiteralPath $link) {
             try {
                 [void](Invoke-Process -FilePath $env:ComSpec -Arguments @('/c', 'rmdir', $link))
             } catch { }
         }
+    }
+    $manualRecursiveReadonly = Join-Path $script:TempRoot 'manual\recursive-dir\readonly.txt'
+    if (Test-Path -LiteralPath $manualRecursiveReadonly) {
+        try {
+            [System.IO.File]::SetAttributes($manualRecursiveReadonly, [System.IO.FileAttributes]::Normal)
+        } catch { }
     }
 
     try {

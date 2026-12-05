@@ -329,8 +329,9 @@ tests, builds the zip, verifies the package contents (both languages) and
 hashes, checks the Windows OS locale (default English / `--lang ja`), JSON/CSV,
 long paths, junctions, and UNC paths, and reports PASS / FAIL / SKIP. Add
 `-Manual` to include the interactive TUI deletion checks (the harness launches
-dskr for you; file, empty folder, non-empty folder, hidden file / folder,
-SYSTEM-attribute file, junction, and link-target preservation). The harness
+dskr for you; file, empty folder, non-empty folder rejection, hidden file /
+folder, SYSTEM-attribute file, junction, link-target preservation, recursive
+deletion of a non-empty folder, and a read-only file). The harness
 writes its transcript under `%TEMP%\dskr-harness` (outside the repository).
 
 ### macOS
@@ -475,11 +476,11 @@ otherwise they are covered by CI or a real Linux machine. WSL is not a
 substitute for real Linux hardware.
 
 Windows covers the Windows-only tests (long paths, junctions, hidden / system
-attributes), non-recursive TUI deletion, the zip package, and UNC paths. The
-current `scripts\test-windows.ps1 -Manual` checks cover non-recursive deletion;
-Phase 1 recursive-deletion confirmation is a separate manual check, and the
-harness will be extended in Phase 2. Run the confirmation from a non-elevated
-terminal with `--allow-delete` and `--allow-recursive-delete`; see
+attributes), TUI deletion, the zip package, and UNC paths. The current
+`scripts\test-windows.ps1 -Manual` checks cover normal deletion and recursive
+deletion, including a non-empty folder, a read-only file, and junction-target
+preservation. Run the recursive-deletion session from a non-elevated terminal
+with `--allow-delete` and `--allow-recursive-delete`; see
 [docs/recursive-delete.md](docs/recursive-delete.md). When elevation is
 detected, recursive deletion is refused before the confirmation dialog opens.
 

@@ -320,9 +320,9 @@ Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行して
 リリーステスト、zip の作成、同梱物（日英両方）とハッシュ、Windows の OS Locale
 （既定英語 / `--lang ja`）、JSON / CSV、長いパス、ジャンクション、UNC パスを
 検証し、PASS / FAIL / SKIP を集計します。`-Manual` を付けると、ハーネスが
-dskr の TUI を起動し、削除（ファイル、空フォルダ、非空フォルダ、隠しファイル /
-フォルダ、SYSTEM 属性ファイル、ジャンクション、リンク先の保持）も手動で確認
-できます。ログは `%TEMP%\dskr-harness` に出力し、リポジトリ内には残しません。
+dskr の TUI を起動し、通常削除と再帰削除（ファイル、空フォルダ、非空フォルダの
+拒否、隠しファイル / フォルダ、SYSTEM 属性ファイル、ジャンクション、リンク先の
+保持、非空フォルダの再帰削除、読み取り専用ファイル）も手動で確認できます。ログは `%TEMP%\dskr-harness` に出力し、リポジトリ内には残しません。
 
 ### macOS
 
@@ -461,11 +461,11 @@ WSL は、必要なツールが入っていれば Linux のテスト、musl の�
 します。WSL は実機 Linux の代替ではありません。
 
 Windows は、Windows 固有のテスト (長いパス、ジャンクション、隠し / システム
-属性)、非再帰の TUI 削除、zip パッケージ、UNC パスを担当します。現在の
-`scripts\test-windows.ps1 -Manual` は非再帰の削除確認までです。Phase 1 の
-再帰削除の確認は別途手動で行い、Phase 2 でハーネスを拡張する予定です。
-確認は `--allow-delete` と `--allow-recursive-delete` を付けて、管理者権限の
-ないターミナルで実行してください。詳細は
+属性)、TUI 削除、zip パッケージ、UNC パスを担当します。現在の
+`scripts\test-windows.ps1 -Manual` は通常削除と再帰削除の確認を含み、
+非空フォルダ、読み取り専用ファイル、ジャンクションのリンク先保持も確認します。
+再帰削除の確認は `--allow-delete` と `--allow-recursive-delete` を付けて、
+管理者権限のないターミナルで実行してください。詳細は
 [docs/recursive-delete.md](docs/recursive-delete.md) を参照してください。
 管理者権限を検出した場合は、確認画面を開く前に再帰削除を拒否します。
 

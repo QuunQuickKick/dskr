@@ -25,8 +25,9 @@ Windows 向けパッケージング: `scripts/build-windows.ps1` (`build-windows
 はラッパー)。`cargo build --locked` を使うため、`Cargo.lock` は最新の状態で
 コミットされている必要がある。出力先 `dist/` は `target/` と同様に gitignore
 対象。Windows 実機の検証は `scripts/test-windows.ps1` を使う。`-Manual` を
-付けると通常削除の手動確認（ファイル、空フォルダ、非空フォルダの拒否、
-隠し / システム属性、ジャンクション、リンク先の保持）も行う。
+付けると通常削除と再帰削除の手動確認（ファイル、空フォルダ、非空フォルダの
+拒否、隠し / システム属性、ジャンクション、リンク先の保持、非空フォルダの
+再帰削除、読み取り専用ファイル）も行う。
 
 Linux 向けパッケージング: `scripts/build-linux.sh --all` で静的 musl の
 tar.gz / .deb / .rpm を作る。`rustup target add x86_64-unknown-linux-musl` と
