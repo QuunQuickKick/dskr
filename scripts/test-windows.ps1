@@ -6,7 +6,7 @@
 .DESCRIPTION
     次の順で検証し、PASS / FAIL / SKIP を集計します。
 
-    1. 環境情報 (Windows の版本、PowerShell、rustc/cargo、NTFS)
+    1. 環境情報 (Windows の版本、PowerShell、rustc/cargo、ファイルシステム)
     2. cargo test --release --locked
     3. scripts\build-windows.ps1 -Zip による配布 zip の作成
     4. zip の同梱物、SHA-256、dskr.exe --version、日英文書の内容
@@ -15,9 +15,22 @@
     7. UNC パス (\localhost\C$ など) のスモークテスト (任意)
     8. -Manual 指定時のみ、TUI 削除の手動確認
 
+    VHDX 上の非 NTFS を検証する場合は -TestRoot と -ExpectedFileSystem を
+    指定します。非 NTFS では通常ファイル削除が拒否されるため、-Manual の
+    期待値が NTFS と異なります。再帰削除は管理者権限ではハード拒否される
+    ため、-Manual は通常ユーザーのシェルで実行してください。
+
     TUI の削除は自動化しません。-Manual を指定すると、一時ディレクトリに
     ファイル・空ディレクトリ・非空ディレクトリ・ジャンクションを作成し、
     利用者が dskr の TUI で削除した後の状態を検証します。
+
+.PARAMETER TestRoot
+    テスト用の一時ディレクトリを作成する親ディレクトリ。省略時は %TEMP%。
+    VHDX のテストルートを指定すると、そのファイルシステム上で検証します。
+
+.PARAMETER ExpectedFileSystem
+    期待するファイルシステム。Auto (既定) では NTFS を PASS、それ以外を
+    SKIP として扱います。指定した場合は一致しなければ FAIL にします。
 
 .PARAMETER SkipBuild
     既存の dist の zip を使って検証する (ビルドしない)。
@@ -35,7 +48,8 @@
     長いパス (>260 文字) のスモークテストを実行しない。
 
 .PARAMETER Manual
-    TUI 削除の手動確認を行う。Windows 11 / NTFS のときだけ実行する。
+    TUI 削除の手動確認を行う。NTFS では通常削除と再帰削除、非 NTFS では
+    通常削除の拒否と再帰削除を確認する。再帰削除は管理者権限では実行できない。
 
 .PARAMETER KeepTemp
     一時ディレクトリを削除せずに残す。手動確認や調査に使う。
@@ -52,6 +66,10 @@
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows.ps1 -Manual -KeepTemp
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows.ps1 `
+      -TestRoot X:\dskr-test -ExpectedFileSystem exFAT -SkipBuild -SkipUnc
 #>
 [CmdletBinding()]
 param(
@@ -62,6 +80,9 @@ param(
     [switch]$SkipLongPath,
     [switch]$Manual,
     [switch]$KeepTemp,
+    [string]$TestRoot = '',
+    [ValidateSet('Auto', 'NTFS', 'exFAT', 'FAT32', 'ReFS', 'Other')]
+    [string]$ExpectedFileSystem = 'Auto',
     [string]$OutDir = 'dist',
     [string]$LogPath = ''
 )
@@ -84,8 +105,15 @@ $script:LogPath = $LogPath
 $script:LogIsDefault = $false
 $script:WindowsBuild = 0
 $script:IsNtfs = $false
+$script:IsElevated = $false
+$script:ActualFileSystem = ''
+$script:VolumeRoot = ''
+$script:ClusterSize = 0
+$script:TestRootProvided = $false
 $script:HiddenAttrSet = $false
 $script:SystemAttrSet = $false
+$script:UnicodeName = 'unicode-日本語.txt'
+$script:UnicodeSet = $false
 
 # ログ・コンソールにローカルのユーザー名・PC 名・絶対パスを残さない。
 function Protect-Text {
@@ -287,6 +315,12 @@ function Find-TreeNode {
     return $null
 }
 
+function Test-IsElevated {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Initialize-Harness {
     if (-not (Test-Path (Join-Path $script:RepoRoot 'Cargo.toml'))) {
         throw ('Cargo.toml が見つかりません: ' + $script:RepoRoot)
@@ -319,7 +353,20 @@ function Initialize-Harness {
     Write-LogLine ('dskr Windows harness v' + $script:Version)
     Write-LogLine ('Started: ' + (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss'))
 
-    $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dskr-harness-' + [guid]::NewGuid().ToString('N'))
+    $script:TestRootProvided = -not [string]::IsNullOrEmpty($TestRoot)
+    if ($script:TestRootProvided) {
+        if ($TestRoot.StartsWith('\\') -or $TestRoot.StartsWith('//')) {
+            throw 'TestRoot には UNC パスを指定できません。ローカルドライブを指定してください。'
+        }
+        $testRootFull = [System.IO.Path]::GetFullPath($TestRoot)
+        if (Test-Path -LiteralPath $testRootFull -PathType Leaf) {
+            throw ('TestRoot がファイルです: ' + $testRootFull)
+        }
+        New-Item -ItemType Directory -Path $testRootFull -Force | Out-Null
+        $script:TempRoot = Join-Path $testRootFull ('dskr-harness-' + [guid]::NewGuid().ToString('N'))
+    } else {
+        $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dskr-harness-' + [guid]::NewGuid().ToString('N'))
+    }
     New-Item -ItemType Directory -Path $script:TempRoot -Force | Out-Null
 }
 
@@ -329,6 +376,8 @@ function Test-Environment {
     Write-Info ('PowerShell : ' + $PSVersionTable.PSVersion.ToString())
     Write-Info ('OS         : ' + [System.Environment]::OSVersion.VersionString)
     Write-Info ('CPU arch   : ' + [string]$env:PROCESSOR_ARCHITECTURE)
+    $script:IsElevated = Test-IsElevated
+    Write-Info ('Elevated   : ' + $script:IsElevated)
 
     try {
         $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
@@ -359,16 +408,46 @@ function Test-Environment {
 
     try {
         $drive = (Get-Item $script:TempRoot).PSDrive.Name
+        if ([string]::IsNullOrEmpty($drive)) {
+            throw 'テストルートのドライブレターを取得できません'
+        }
         $volume = Get-Volume -DriveLetter $drive -ErrorAction Stop
-        Write-Info ('Temp volume: ' + $drive + ': ' + $volume.FileSystem)
-        if ($volume.FileSystem -eq 'NTFS') {
-            $script:IsNtfs = $true
-            Write-Pass '一時ディレクトリは NTFS'
+        $script:ActualFileSystem = [string]$volume.FileSystem
+        $script:IsNtfs = $script:ActualFileSystem -ieq 'NTFS'
+        $script:VolumeRoot = $drive + ':\'
+        $script:ClusterSize = [int]$volume.AllocationUnitSize
+        if ($script:ClusterSize -le 0) {
+            try {
+                $cimVolume = Get-CimInstance -ClassName Win32_Volume -Filter ("DriveLetter='" + $drive + ":'") -ErrorAction Stop
+                $script:ClusterSize = [int]$cimVolume.BlockSize
+            } catch { }
+        }
+        Write-Info ('Test volume: ' + $drive + ': ' + $script:ActualFileSystem + ' / ' + $script:ClusterSize + ' bytes/cluster')
+
+        if ($ExpectedFileSystem -eq 'Auto') {
+            if ($script:IsNtfs) {
+                Write-Pass '一時ディレクトリは NTFS'
+            } else {
+                Write-Skip ('一時ディレクトリが NTFS ではありません: ' + $script:ActualFileSystem)
+            }
         } else {
-            Write-Skip ('一時ディレクトリが NTFS ではありません: ' + $volume.FileSystem)
+            $fsMatches = if ($ExpectedFileSystem -eq 'Other') {
+                -not $script:IsNtfs
+            } else {
+                $script:ActualFileSystem -ieq $ExpectedFileSystem
+            }
+            if ($fsMatches) {
+                Write-Pass ('テストボリュームのファイルシステム: ' + $script:ActualFileSystem)
+            } else {
+                Write-Fail ('テストボリュームのファイルシステムが想定と違います: ' + $script:ActualFileSystem + ' (expected ' + $ExpectedFileSystem + ')')
+            }
         }
     } catch {
-        Write-Skip '一時ディレクトリのファイルシステムを判定できません'
+        if ($ExpectedFileSystem -eq 'Auto') {
+            Write-Skip '一時ディレクトリのファイルシステムを判定できません'
+        } else {
+            Write-Fail ('一時ディレクトリのファイルシステムを判定できません: ' + $_.Exception.Message)
+        }
     }
 }
 
@@ -629,6 +708,13 @@ function New-TestTree {
     New-Item -ItemType Directory -Path (Join-Path $sandbox 'sub') -Force | Out-Null
     Set-Content -Path (Join-Path $sandbox 'a.txt') -Value 'abc' -NoNewline
     Set-Content -Path (Join-Path $sandbox 'sub\b.txt') -Value ('x' * 100) -NoNewline
+    try {
+        [System.IO.File]::WriteAllText((Join-Path $sandbox $script:UnicodeName), 'u')
+        $script:UnicodeSet = $true
+    } catch {
+        $script:UnicodeSet = $false
+        Write-Skip ('Unicode ファイル名を作成できません: ' + $_.Exception.Message)
+    }
     $hidden = Join-Path $sandbox 'hidden-attr.txt'
     Set-Content -Path $hidden -Value 'h' -NoNewline
     try {
@@ -648,6 +734,87 @@ function New-TestTree {
         Write-Skip 'システム属性を設定できません'
     }
     return $sandbox
+}
+
+function Get-ExpectedAllocated {
+    param([uint64]$Logical, [uint64]$Cluster)
+    if ($Logical -eq 0 -or $Cluster -eq 0) { return [uint64]0 }
+    $blocks = [uint64](($Logical + $Cluster - 1) / $Cluster)
+    return [uint64]($blocks * $Cluster)
+}
+
+# 非 NTFS はスパース / 圧縮がないため、割当サイズをクラスタ単位で
+# 独立に検証できる。GetCompressedFileSizeW の戻り値が論理サイズに
+# なっている場合はここで失敗する。
+function Test-NonNtfsAllocation {
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [Parameter(Mandatory = $true)][string]$Sandbox
+    )
+    Write-Step '非 NTFS の割当サイズ'
+    if ($script:ClusterSize -le 0) {
+        Write-Skip 'クラスタサイズを取得できないため割当サイズを検証しません'
+        return
+    }
+    $cluster = [uint64]$script:ClusterSize
+    $allocDir = Join-Path $Sandbox 'alloc'
+    New-Item -ItemType Directory -Path $allocDir -Force | Out-Null
+    $cases = @(
+        @{ Name = 'empty.bin'; Size = [uint64]0 },
+        @{ Name = 'tiny.bin'; Size = [uint64]1 },
+        @{ Name = 'cluster.bin'; Size = $cluster },
+        @{ Name = 'over.bin'; Size = [uint64]($cluster + 1) }
+    )
+    foreach ($case in $cases) {
+        $path = Join-Path $allocDir $case.Name
+        if ([uint64]$case.Size -eq 0) {
+            [System.IO.File]::WriteAllBytes($path, (New-Object byte[] 0))
+        } else {
+            [System.IO.File]::WriteAllBytes($path, (New-Object byte[] ([int]$case.Size)))
+        }
+    }
+
+    $json = Join-Path $script:TempRoot 'alloc.json'
+    $result = Invoke-Process -FilePath $Exe -Arguments @($Sandbox, '--format', 'json', '--output', $json, '--threads', '1')
+    if ($result.ExitCode -ne 0 -or -not (Test-Path $json)) {
+        Write-Fail '割当サイズ検証の JSON 出力が失敗しました'
+        Show-Tail ($result.StdOut + "`n" + $result.StdErr)
+        return
+    }
+    $doc = $null
+    try {
+        $doc = Get-Content -Path $json -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Fail ('割当サイズ検証の JSON を解析できません: ' + $_.Exception.Message)
+        return
+    }
+    if (-not [bool]$doc.allocated_collected) {
+        Write-Fail 'allocated_collected が false です'
+    }
+
+    $ok = $true
+    foreach ($case in $cases) {
+        $node = Find-TreeNode $doc.tree $case.Name
+        if ($null -eq $node) {
+            Write-Fail ('割当サイズ検証: ' + $case.Name + ' が JSON にありません')
+            $ok = $false
+            continue
+        }
+        $expected = Get-ExpectedAllocated -Logical ([uint64]$case.Size) -Cluster $cluster
+        $actual = [uint64]$node.allocated
+        $logical = [uint64]$node.logical
+        if ($logical -ne [uint64]$case.Size) {
+            Write-Fail ('logical が不一致: ' + $case.Name + ' expected=' + $case.Size + ' actual=' + $logical)
+            $ok = $false
+        }
+        if ($actual -ne $expected) {
+            Write-Fail ('allocated が不一致: ' + $case.Name + ' expected=' + $expected + ' actual=' + $actual + ' (cluster=' + $cluster + ')')
+            $ok = $false
+        }
+    }
+    if ($ok) {
+        Write-Pass ('割当サイズ = クラスタ丸め (' + $cluster + ' bytes/cluster)')
+    }
 }
 
 function Test-Functional {
@@ -695,6 +862,13 @@ function Test-Functional {
             }
 
             $names = @(Get-TreeNodeNames $doc.tree)
+            if (-not $script:UnicodeSet) {
+                Write-Skip 'Unicode ファイル名 (作成できないため)'
+            } elseif ($names -contains $script:UnicodeName) {
+                Write-Pass 'Unicode ファイル名'
+            } else {
+                Write-Fail 'Unicode ファイル名が JSON に含まれていません'
+            }
             if (-not $script:HiddenAttrSet -and -not $script:SystemAttrSet) {
                 Write-Skip '隠し / システム属性の既定包含 (属性を設定できないため)'
             } else {
@@ -710,6 +884,10 @@ function Test-Functional {
     } else {
         Write-Fail 'JSON 出力が失敗しました'
         Show-Tail ($result.StdOut + "`n" + $result.StdErr)
+    }
+
+    if (-not $script:IsNtfs) {
+        Test-NonNtfsAllocation -Exe $exe -Sandbox $sandbox
     }
 
     if (-not $script:HiddenAttrSet -and -not $script:SystemAttrSet) {
@@ -867,12 +1045,16 @@ function Test-ManualDeletion {
         return
     }
     Write-Step '手動 TUI 削除テスト'
-    if (-not ($script:WindowsBuild -ge 22000 -and $script:IsNtfs)) {
-        Write-Skip '手動削除テストは Windows 11 / NTFS のみ対象です'
-        return
-    }
     if ($null -eq $script:PkgRoot) {
         Write-Skip '手動削除テスト (パッケージがないため)'
+        return
+    }
+    if ($script:IsElevated) {
+        Write-Skip '手動 TUI 削除テストは管理者権限では実行できません (再帰削除がハード拒否されます)'
+        return
+    }
+    if ($script:IsNtfs -and -not ($script:WindowsBuild -ge 22000)) {
+        Write-Skip 'NTFS の通常削除テストは Windows 11 のみ対象です'
         return
     }
 
@@ -935,18 +1117,31 @@ function Test-ManualDeletion {
 
     Write-Host ''
     Write-Host '次の手順で TUI の削除を確認します。' -ForegroundColor Cyan
-    Write-Host '  - file.txt: d -> y'
-    Write-Host '  - empty-dir: d -> yes と入力 -> Enter'
-    Write-Host '  - nonempty-dir: d -> 削除されないことを確認 -> Esc'
-    if ($hiddenSet) {
-        Write-Host '  - .hidden-file.txt: d -> 「Hidden or system item.」を確認 -> y'
-        Write-Host '  - .hidden-dir: d -> yes と入力 -> Enter'
-    }
-    if ($systemSet) {
-        Write-Host '  - system-attr.txt: d -> 「Hidden or system item.」を確認 -> y'
-    }
-    if ($junctionCreated) {
-        Write-Host '  - junction: d -> y'
+    if ($script:IsNtfs) {
+        Write-Host '  - file.txt: d -> y'
+        Write-Host '  - empty-dir: d -> yes と入力 -> Enter'
+        Write-Host '  - nonempty-dir: d -> 削除されないことを確認 -> Esc'
+        if ($hiddenSet) {
+            Write-Host '  - .hidden-file.txt: d -> 「Hidden or system item.」を確認 -> y'
+            Write-Host '  - .hidden-dir: d -> yes と入力 -> Enter'
+        }
+        if ($systemSet) {
+            Write-Host '  - system-attr.txt: d -> 「Hidden or system item.」を確認 -> y'
+        }
+        if ($junctionCreated) {
+            Write-Host '  - junction: d -> y'
+        }
+    } else {
+        Write-Host '  - file.txt: d -> y -> 削除が拒否されることを確認 -> Esc'
+        Write-Host '  - empty-dir: d -> yes と入力 -> Enter -> 結果を確認 (FileId により拒否される場合があります)'
+        Write-Host '  - nonempty-dir: d -> 削除されないことを確認 -> Esc'
+        if ($hiddenSet) {
+            Write-Host '  - .hidden-file.txt: d -> y -> 削除が拒否されることを確認 -> Esc'
+        }
+        if ($systemSet) {
+            Write-Host '  - system-attr.txt: d -> y -> 削除が拒否されることを確認 -> Esc'
+        }
+        Write-Host '  - NTFS 以外ではリンク / ジャンクションは作成しません'
     }
     Write-Host '  - q で終了'
     Write-Host ''
@@ -967,26 +1162,55 @@ function Test-ManualDeletion {
         Write-Fail ('TUI が正常終了しませんでした (exit ' + $tuiExit + ')')
     }
 
-    if (-not (Test-Path $file)) { Write-Pass 'TUI: ファイルを削除' } else { Write-Fail 'TUI: file.txt が残っています' }
-    if (-not (Test-Path $emptyDir)) { Write-Pass 'TUI: 空フォルダを削除' } else { Write-Fail 'TUI: empty-dir が残っています' }
-    if ((Test-Path $nonEmpty) -and (Test-Path (Join-Path $nonEmpty 'child.txt'))) {
-        Write-Pass 'TUI: 非空フォルダを拒否'
-    } else {
-        Write-Fail 'TUI: 非空フォルダが削除されました'
-    }
-    if ($hiddenSet) {
-        if (-not (Test-Path $hiddenFile)) { Write-Pass 'TUI: 隠しファイルを削除' } else { Write-Fail 'TUI: .hidden-file.txt が残っています' }
-        if (-not (Test-Path $hiddenDir)) { Write-Pass 'TUI: 隠しフォルダを削除' } else { Write-Fail 'TUI: .hidden-dir が残っています' }
-    }
-    if ($systemSet) {
-        if (-not (Test-Path $systemFile)) { Write-Pass 'TUI: システム属性ファイルを削除' } else { Write-Fail 'TUI: system-attr.txt が残っています' }
-    }
-    if ($junctionCreated) {
-        if (-not (Test-Path $junction)) { Write-Pass 'TUI: ジャンクションを削除' } else { Write-Fail 'TUI: junction が残っています' }
-        if (Test-Path (Join-Path $target 'data.txt')) {
-            Write-Pass 'TUI: リンク先を保持'
+    if ($script:IsNtfs) {
+        if (-not (Test-Path $file)) { Write-Pass 'TUI: ファイルを削除' } else { Write-Fail 'TUI: file.txt が残っています' }
+        if (-not (Test-Path $emptyDir)) { Write-Pass 'TUI: 空フォルダを削除' } else { Write-Fail 'TUI: empty-dir が残っています' }
+        if ((Test-Path $nonEmpty) -and (Test-Path (Join-Path $nonEmpty 'child.txt'))) {
+            Write-Pass 'TUI: 非空フォルダを拒否'
         } else {
-            Write-Fail 'TUI: リンク先のデータが削除されました'
+            Write-Fail 'TUI: 非空フォルダが削除されました'
+        }
+        if ($hiddenSet) {
+            if (-not (Test-Path $hiddenFile)) { Write-Pass 'TUI: 隠しファイルを削除' } else { Write-Fail 'TUI: .hidden-file.txt が残っています' }
+            if (-not (Test-Path $hiddenDir)) { Write-Pass 'TUI: 隠しフォルダを削除' } else { Write-Fail 'TUI: .hidden-dir が残っています' }
+        }
+        if ($systemSet) {
+            if (-not (Test-Path $systemFile)) { Write-Pass 'TUI: システム属性ファイルを削除' } else { Write-Fail 'TUI: system-attr.txt が残っています' }
+        }
+        if ($junctionCreated) {
+            if (-not (Test-Path $junction)) { Write-Pass 'TUI: ジャンクションを削除' } else { Write-Fail 'TUI: junction が残っています' }
+            if (Test-Path (Join-Path $target 'data.txt')) {
+                Write-Pass 'TUI: リンク先を保持'
+            } else {
+                Write-Fail 'TUI: リンク先のデータが削除されました'
+            }
+        }
+    } else {
+        if (Test-Path $file) {
+            Write-Pass 'TUI: 非 NTFS では通常ファイル削除を拒否'
+        } else {
+            Write-Fail 'TUI: 非 NTFS で file.txt が削除されました'
+        }
+        $emptyState = if (Test-Path $emptyDir) { '残存' } else { '削除' }
+        Write-Info ('empty-dir: ' + $emptyState + ' (非 NTFS のため自動判定しません)')
+        if ((Test-Path $nonEmpty) -and (Test-Path (Join-Path $nonEmpty 'child.txt'))) {
+            Write-Pass 'TUI: 非空フォルダを拒否'
+        } else {
+            Write-Fail 'TUI: 非空フォルダが削除されました'
+        }
+        if ($hiddenSet) {
+            if (Test-Path $hiddenFile) { Write-Pass 'TUI: 非 NTFS では隠しファイル削除を拒否' } else { Write-Fail 'TUI: 非 NTFS で .hidden-file.txt が削除されました' }
+        }
+        if ($systemSet) {
+            if (Test-Path $systemFile) { Write-Pass 'TUI: 非 NTFS ではシステム属性ファイル削除を拒否' } else { Write-Fail 'TUI: 非 NTFS で system-attr.txt が削除されました' }
+        }
+        if ($junctionCreated) {
+            if (-not (Test-Path $junction)) { Write-Pass 'TUI: ジャンクションを削除' } else { Write-Fail 'TUI: junction が残っています' }
+            if (Test-Path (Join-Path $target 'data.txt')) {
+                Write-Pass 'TUI: リンク先を保持'
+            } else {
+                Write-Fail 'TUI: リンク先のデータが削除されました'
+            }
         }
     }
 
@@ -994,6 +1218,9 @@ function Test-ManualDeletion {
     Write-Host '次に再帰削除を確認します。' -ForegroundColor Cyan
     Write-Host '  - recursive-dir: d -> delete と入力 -> Enter'
     Write-Host '  - 確認画面の Windows B 警告、部分削除、中止不可を確認'
+    if (-not $script:IsNtfs) {
+        Write-Host '  - NTFS 以外では reparse point はありませんが、Windows 共通の警告を確認'
+    }
     Write-Host '  - 削除後の再スキャンを確認'
     Write-Host '  - q で終了'
     Write-Host ''
@@ -1099,7 +1326,11 @@ try {
     if (-not $KeepTemp) {
         Remove-TempDirectory
     } elseif ($null -ne $script:TempRoot) {
-        Write-Host ('一時ディレクトリ: ' + (Split-Path -Leaf $script:TempRoot) + ' (%TEMP% 配下)')
+        if ($script:TestRootProvided) {
+            Write-Host ('一時ディレクトリ: ' + (Split-Path -Leaf $script:TempRoot) + ' (TestRoot 配下)')
+        } else {
+            Write-Host ('一時ディレクトリ: ' + (Split-Path -Leaf $script:TempRoot) + ' (%TEMP% 配下)')
+        }
     }
 }
 exit $exitCode

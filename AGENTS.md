@@ -205,3 +205,8 @@ CI / 単体テストで確認している。設計の詳細は
 - `tests/scan.rs` は一時ディレクトリにフィクスチャを構築する。ハードリンク、
   レート制限、権限のテストはファイルシステムやタイミングに依存し、環境差が
   出やすい。
+- Windows の非 NTFS は `scripts\vhd-filesystem.ps1` で VHDX を作成し、
+  `scripts\test-windows-filesystems.ps1` / `tests/windows_fs.rs` で検証する。
+  Setup / Teardown は管理者、TUI の手動確認は通常ユーザーで行う。ReFS は
+  Windows 11 Home / Pro では作成できないため SKIP し、未検証として扱う。
+  VHDX ハーネスは CI に含めない。
