@@ -405,7 +405,69 @@ universal2、Windows の zip も CI で作成・検証します。Windows ラン
 `\\localhost\C$` を使った UNC スモークテストを任意ジョブとして実行し、
 存在しない共有のエラーハンドリングは必須ジョブとして検証します。また、
 ネットワーク対応クレートやネットワーク syscall がないこと、
-`src/` で `remove_dir_all` を使っていないことも検査します。
+`remove_dir_all` を `src/recursive_delete.rs` だけで使っていることも検査します。
+
+## 12. WSL と Windows の並行開発
+
+dskr は WSL (Debian) と Windows ネイティブの両方で開発します。**環境ごとに
+1 つのクローン**を置き、Git で同期してください。同じ作業ツリーを両方から
+開かないでください。
+
+下のクローンパスは例です。各マシンの実際のパスを使ってください。
+
+| 環境 | クローン (例) | 主な確認 |
+|---|---|---|
+| WSL (Debian) | `~/project/dskr` | Linux のテスト、musl / deb / rpm パッケージ、TUI スクリーンショット |
+| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows のテスト、通常の TUI 削除、zip パッケージ、UNC / ジャンクション / 長いパス |
+
+クローンを分ける理由:
+
+- `target/debug` に ELF と MSVC の成果物が混ざり、ホストツールチェーンごとに
+  フィンガープリントが変わる
+- 同じツリーで `cargo` や Git を同時に動かすと、ロックや書きかけのファイルで
+  競合する
+- `/mnt/c` を共有するとファイル権限や実行ビットが保持されない
+
+同期は通常の Git 操作で行います。
+
+```sh
+# 編集側 (WSL)
+git switch -c feat/example
+git commit
+git push -u origin feat/example
+
+# 検証側 (Windows)
+git fetch origin
+git switch --track origin/feat/example
+```
+
+- 同じブランチを両方のクローンで同時に編集しない。編集側から push し、検証側で
+  pull する。Windows 側で変更する場合は別ブランチを使う。
+- 検証前に `git rev-parse HEAD` が検証対象のコミットと一致することを確認する。
+  未 push のコミットはもう一方のクローンには見えない。
+- 両方で `core.autocrlf=false` を維持し、リポジトリと同じ LF の作業ツリーに
+  する。共有ツリーで改行を変換しない。クローン後に設定を変えた場合は、既存
+  ファイルが CRLF のまま残らないよう作業ツリーを更新する。
+- `target/`、`dist/`、`vendor/` をクローン間でコピーしない。
+- Windows から `\\wsl.localhost` 経由で WSL のクローンを参照するのは一時的な
+  コピーまでにする。
+
+WSL は、必要なツールが入っていれば Linux のテスト、musl の静的ビルド、
+`.deb` / `.rpm` パッケージ、`scripts/screenshot.sh` を担当できます。
+マウント境界のテスト (`tests/delete_mount.rs`) には `DSKR_MOUNT_TEST_ROOT` と
+マウントフィクスチャが必要で、用意しない場合は CI または実機 Linux が担当
+します。WSL は実機 Linux の代替ではありません。
+
+Windows は、Windows 固有のテスト (長いパス、ジャンクション、隠し / システム
+属性)、通常の TUI 削除、zip パッケージ、UNC パスを担当します。現在の
+`scripts\test-windows.ps1 -Manual` は通常削除の確認までです。Phase 1 の
+再帰削除の確認は別途手動で行い、Phase 2 でハーネスを拡張します。
+
+Windows では、Phase 1 の再帰削除は管理者 (elevated) terminal では拒否されます。
+確認画面の検証は通常のユーザー terminal で行ってください。
+
+一方の OS の PASS はもう一方の証拠にはなりません。最終ゲートは Linux / macOS /
+Windows の CI で、実行していない項目は「未検証」と報告してください。
 
 ## 関連ドキュメント
 
