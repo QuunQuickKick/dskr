@@ -205,7 +205,7 @@ CI / 単体テストで確認している。設計の詳細は
 - `tests/scan.rs` は一時ディレクトリにフィクスチャを構築する。ハードリンク、
   レート制限、権限のテストはファイルシステムやタイミングに依存し、環境差が
   出やすい。
-- Windows の非 NTFS は `test-windows-fs.cmd`
+- Windows の非 NTFS は `test-windows-fs.ps1` / `test-windows-fs.cmd`
   (`scripts\test-windows-filesystems.ps1`) で検証する。自動テストは管理者
   シェル、`-Manual` は通常ユーザーシェルから実行し、Setup / Teardown だけを
   UAC で昇格する。`tests\windows_fs.rs` も各プロファイルで自動実行する。

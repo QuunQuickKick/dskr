@@ -342,18 +342,25 @@ the exFAT / FAT32 code paths are exercised through the normal Windows APIs.
 Hyper-V and `New-VHD` are not required; `diskpart` and the Storage module are
 enough. Setup, attach, format, and detach require an administrator shell.
 
-Quick start:
+Quick start (PowerShell):
 
 ```powershell
-# Automated checks (administrator shell)
-test-windows-fs.cmd -FileSystems NTFS,exFAT,FAT32 -Force
+# Automated checks (administrator PowerShell)
+.\test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force
 
-# Manual TUI checks (normal user shell; Setup / Teardown use UAC)
-test-windows-fs.cmd -FileSystems exFAT,FAT32 -Manual -Force
+# Manual TUI checks (normal user PowerShell; Setup / Teardown use UAC)
+.\test-windows-fs.ps1 -FileSystems exFAT,FAT32 -Manual -Force
 ```
 
-`test-windows-fs.cmd` is a wrapper for
-`scripts\test-windows-filesystems.ps1`. The orchestrator builds the package
+If the execution policy blocks local scripts, use:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test-windows-fs.ps1 `
+  -FileSystems exFAT,FAT32 -Manual -Force
+```
+
+`test-windows-fs.ps1` (and `test-windows-fs.cmd` for Command Prompt) is a
+wrapper for `scripts\test-windows-filesystems.ps1`. The orchestrator builds the package
 once, creates one VHDX per profile, runs the VHD-specific
 `tests\windows_fs.rs`, runs `scripts\test-windows.ps1` with `-TestRoot` and
 `-ExpectedFileSystem`, then tears the VHDX down.

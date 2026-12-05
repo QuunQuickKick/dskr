@@ -333,18 +333,26 @@ Windows で NTFS 以外を検証するには、VHDX を接続してフォーマ�
 モジュールがあれば足ります。作成・接続・フォーマット・切断には
 管理者権限が必要です。
 
-クイックスタート:
+クイックスタート (PowerShell):
 
 ```powershell
-# 自動テスト (管理者シェル)
-test-windows-fs.cmd -FileSystems NTFS,exFAT,FAT32 -Force
+# 自動テスト (管理者 PowerShell)
+.\test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force
 
-# 手動 TUI 込み (通常ユーザーシェル。Setup / Teardown は UAC)
-test-windows-fs.cmd -FileSystems exFAT,FAT32 -Manual -Force
+# 手動 TUI 込み (通常ユーザー PowerShell。Setup / Teardown は UAC)
+.\test-windows-fs.ps1 -FileSystems exFAT,FAT32 -Manual -Force
 ```
 
-`test-windows-fs.cmd` は `scripts\test-windows-filesystems.ps1` の
-ラッパーです。オーケストレーターはパッケージを 1 回ビルドし、プロファイル
+実行ポリシーでローカルスクリプトがブロックされる場合:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test-windows-fs.ps1 `
+  -FileSystems exFAT,FAT32 -Manual -Force
+```
+
+`test-windows-fs.ps1`（Command Prompt では `test-windows-fs.cmd`）は
+`scripts\test-windows-filesystems.ps1` のラッパーです。オーケストレーターは
+パッケージを 1 回ビルドし、プロファイル
 ごとに VHDX を作成し、VHD 上の `tests\windows_fs.rs` と
 `scripts\test-windows.ps1` を `-TestRoot` / `-ExpectedFileSystem` 付きで
 実行して、後片付けします。
