@@ -41,6 +41,9 @@
 - TUI のエラー一覧タイトルの英語表記を `Errors: N (N shown)` に修正しました。
 - Phase 1 の再帰削除で、Windows の `--follow-links` リンクと、関係のない
   走査エラーによる空フォルダの誤判定を修正しました。
+- Windows ターゲットの clippy 警告を解消しました。Windows 実機検証で
+  `cargo clippy --all-targets -- -D warnings` が失敗していた既存コードの
+  指摘で、Phase 1 の変更ファイル外です。
 - README / USAGE の通常削除と再帰削除の記述を整理しました。
 
 ### ベンチマーク
