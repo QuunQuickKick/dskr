@@ -17,6 +17,10 @@
 *.log
 *.tsv
 
+# 非 NTFS 検証用の仮想ディスク (通常は %ProgramData% 配下)
+*.vhd
+*.vhdx
+
 # OS / エディタの一時ファイル
 .DS_Store
 Thumbs.db

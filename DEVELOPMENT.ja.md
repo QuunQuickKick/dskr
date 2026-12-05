@@ -324,6 +324,80 @@ dskr の TUI を起動し、通常削除と再帰削除（ファイル、空フ�
 拒否、隠しファイル / フォルダ、SYSTEM 属性ファイル、ジャンクション、リンク先の
 保持、非空フォルダの再帰削除、読み取り専用ファイル）も手動で確認できます。ログは `%TEMP%\dskr-harness` に出力し、リポジトリ内には残しません。
 
+#### 非 NTFS ファイルシステム (VHDX)
+
+Windows で NTFS 以外を検証するには、VHDX を接続してフォーマットするのが
+追加ドライバなしで再現性の高い方法です。Windows からはローカルの固定
+ディスクとして見えるため、exFAT / FAT32 の経路を通常の Windows API で
+検証できます。Hyper-V や `New-VHD` は不要で、`diskpart` と Storage
+モジュールがあれば足ります。作成・接続・フォーマット・切断には
+管理者権限が必要です。
+
+自動実行 (管理者シェル):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-filesystems.ps1 `
+  -FileSystems NTFS,exFAT,FAT32 -ClusterKB 0 -Force
+```
+
+オーケストレーターはパッケージを 1 回ビルドし、プロファイルごとに VHDX を
+作成して `scripts\test-windows.ps1` を
+`-TestRoot X:\dskr-test -ExpectedFileSystem <fs>` で実行し、後片付けします。
+`-KeepAttached` を付けると後片付けを省略し、通常ユーザーで実行する TUI の
+コマンドを表示します。ReFS もスクリプトに含まれますが、Windows 11 Home / Pro
+では ReFS を作成できないため、理由付きで SKIP になります。ReFS を検証できるのは
+Windows 11 Pro for Workstations / Enterprise / Windows Server だけです。
+
+TUI の削除を手動確認する場合は、VHDX を接続したままにして、**通常ユーザー**
+のシェルからハーネスを実行してください。管理者権限では再帰削除が
+ハード拒否されます。
+
+```powershell
+# 管理者シェル
+powershell -File scripts\vhd-filesystem.ps1 -Action Setup -FileSystem exFAT -Force
+
+# 通常ユーザーシェル
+powershell -File scripts\test-windows.ps1 `
+  -TestRoot X:\dskr-test -ExpectedFileSystem exFAT -SkipBuild -Manual
+
+# 管理者シェル
+powershell -File scripts\vhd-filesystem.ps1 -Action Teardown -FileSystem exFAT -Force
+```
+
+VHDX と状態ファイルは `%ProgramData%\dskr-vhd`、ログは
+`%TEMP%\dskr-harness` に置き、リポジトリ内には書きません。Setup は接続した
+VHDX のディスクオブジェクトから得たパーティションだけをフォーマットし、
+システム / ブートディスクを拒否します。ドライブレター指定でフォーマット
+することはありません。DiskPart のスクリプトを ASCII で書くため、VHDX の
+パスは ASCII 文字に限定します。
+
+非 NTFS の検証項目:
+
+- Unicode ファイル名と長いパス
+- 隠し / SYSTEM 属性と `--exclude-hidden`
+- クラスタ丸めに対する割当サイズ。
+  `Get-Volume.AllocationUnitSize` を使い、exFAT / FAT32 ではスパースも
+  圧縮もないため、1 バイトファイルが 1 クラスタを占めることを確認する
+- 通常ファイル削除が拒否され、ファイルが残ること
+- `std::fs::remove_dir_all` による再帰削除
+- FileId が取得できる場合は安定していること。取得できない場合は
+  安全側で削除を拒否する
+
+`DSKR_TEST_ROOT` と `DSKR_TEST_FS` を設定すると、
+`tests/windows_fs.rs` でも同じ検証を実行できます。
+
+```powershell
+$env:DSKR_TEST_ROOT = "X:\dskr-test"
+$env:DSKR_TEST_FS = "exFAT"
+cargo test --release --test windows_fs -- --nocapture
+```
+
+制限: VHDX は固定ディスクであり、リムーバブル媒体ではありません。
+USB / SD カード特有の挙動 (サプライズリムーバル、書き込みキャッシュ、
+ダーティビット、`chkdsk`) は再現できません。最終的なリムーバブル媒体の
+確認は物理 USB / SD カードで行ってください。VHDX ハーネスはローカル専用で、
+CI には含めていません。
+
 ### macOS
 
 macOS では `scripts/test-macos.sh` を実行してください。リリーステスト、
@@ -420,7 +494,7 @@ dskr は WSL (Debian) と Windows ネイティブの両方で並行して開発�
 | 環境 | クローン (例) | 主な確認 |
 |---|---|---|
 | WSL (Debian) | `~/project/dskr` | Linux のテスト、musl / deb / rpm パッケージ、TUI スクリーンショット |
-| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows のテスト、TUI 削除（通常 / 再帰）、zip パッケージ、UNC / ジャンクション / 長いパス |
+| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows のテスト、TUI 削除（通常 / 再帰）、zip パッケージ、UNC / ジャンクション / 長いパス、非 NTFS VHDX（exFAT / FAT32。ReFS は対応エディションのみ） |
 
 クローンを分ける理由:
 
@@ -468,6 +542,12 @@ Windows は、Windows 固有のテスト (長いパス、ジャンクション�
 管理者権限のないターミナルで実行してください。詳細は
 [docs/recursive-delete.md](docs/recursive-delete.md) を参照してください。
 管理者権限を検出した場合は、確認画面を開く前に再帰削除を拒否します。
+
+非 NTFS は VHDX を接続してローカルで検証します。
+`scripts\vhd-filesystem.ps1` と `scripts\test-windows-filesystems.ps1` を使い、
+NTFS / exFAT / FAT32 は Windows 11 Home でも作成できます。ReFS は Windows 11
+Pro for Workstations / Enterprise / Windows Server が必要で、それ以外では
+「未検証」として記録します。VHDX ハーネスは CI には含めていません。
 
 一方の OS の PASS はもう一方の証拠にはなりません。最終ゲートは Linux / macOS /
 Windows の CI で、実行していない項目は「未検証」と報告してください。

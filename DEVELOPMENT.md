@@ -334,6 +334,78 @@ folder, SYSTEM-attribute file, junction, link-target preservation, recursive
 deletion of a non-empty folder, and a read-only file). The harness
 writes its transcript under `%TEMP%\dskr-harness` (outside the repository).
 
+#### Non-NTFS filesystems on Windows (VHDX)
+
+VHDX is the built-in way to verify non-NTFS filesystems on Windows without
+third-party drivers. Windows sees the attached VHDX as a local fixed disk, so
+the exFAT / FAT32 code paths are exercised through the normal Windows APIs.
+Hyper-V and `New-VHD` are not required; `diskpart` and the Storage module are
+enough. Setup, attach, format, and detach require an administrator shell.
+
+Automated run (administrator shell):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-filesystems.ps1 `
+  -FileSystems NTFS,exFAT,FAT32 -ClusterKB 0 -Force
+```
+
+The orchestrator builds the package once, creates one VHDX per profile, runs
+`scripts\test-windows.ps1` with `-TestRoot X:\dskr-test` and
+`-ExpectedFileSystem <fs>`, then tears the VHDX down. With `-KeepAttached`,
+teardown is skipped and the command for the non-elevated TUI run is printed.
+ReFS is included in the script, but Windows 11 Home and Pro cannot create ReFS
+volumes; it is skipped with a reason. ReFS can be verified only on Windows 11 Pro for Workstations,
+Enterprise, or Windows Server.
+
+For manual TUI deletion checks, keep the VHDX attached and run the harness from
+a **non-elevated** shell. Recursive deletion is hard-refused when the process
+is elevated.
+
+```powershell
+# Administrator shell
+powershell -File scripts\vhd-filesystem.ps1 -Action Setup -FileSystem exFAT -Force
+
+# Normal user shell
+powershell -File scripts\test-windows.ps1 `
+  -TestRoot X:\dskr-test -ExpectedFileSystem exFAT -SkipBuild -Manual
+
+# Administrator shell
+powershell -File scripts\vhd-filesystem.ps1 -Action Teardown -FileSystem exFAT -Force
+```
+
+VHDX paths and state files stay under `%ProgramData%\dskr-vhd`; logs stay
+under `%TEMP%\dskr-harness`. Nothing is written inside the repository. Setup
+formats only the partition obtained from the attached VHDX disk object and
+refuses system / boot disks. It never formats by drive letter. The VHDX path is
+restricted to ASCII characters because DiskPart script files are written as
+ASCII.
+
+The non-NTFS checks include:
+
+- Unicode file names and long paths.
+- Hidden / SYSTEM attributes and `--exclude-hidden`.
+- Allocated size against cluster rounding, using
+  `Get-Volume.AllocationUnitSize`. exFAT / FAT32 have no sparse or compressed
+  files, so a 1-byte file must occupy one cluster.
+- Normal file deletion is refused on non-NTFS, and the file remains.
+- Recursive deletion through `std::fs::remove_dir_all`.
+- Stable FileId when the filesystem provides one; otherwise deletion remains
+  refused safely.
+
+`tests/windows_fs.rs` runs these checks when `DSKR_TEST_ROOT` and
+`DSKR_TEST_FS` are set:
+
+```powershell
+$env:DSKR_TEST_ROOT = "X:\dskr-test"
+$env:DSKR_TEST_FS = "exFAT"
+cargo test --release --test windows_fs -- --nocapture
+```
+
+Limitations: a VHDX is a fixed disk, not removable media. USB / SD card quirks
+(surprise removal, write caching, dirty bit, and `chkdsk`) are not covered. Use
+a physical USB / SD card for final removable-media validation. The VHDX harness
+is local-only and is not part of CI.
+
 ### macOS
 
 Run `scripts/test-macos.sh` on macOS. It runs the release tests, builds the
@@ -432,7 +504,7 @@ Clone paths below are examples; use the actual paths on each machine.
 | Environment | Clone (example) | Main checks |
 |---|---|---|
 | WSL (Debian) | `~/project/dskr` | Linux tests, musl / deb / rpm packages, TUI screenshots |
-| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows tests, TUI deletion (normal / recursive), zip package, UNC / junctions / long paths |
+| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows tests, TUI deletion (normal / recursive), zip package, UNC / junctions / long paths, non-NTFS VHDX (exFAT / FAT32; ReFS only on supported editions) |
 
 Separate clones are required because:
 
@@ -483,6 +555,12 @@ preservation. Run the recursive-deletion session from a non-elevated terminal
 with `--allow-delete` and `--allow-recursive-delete`; see
 [docs/recursive-delete.md](docs/recursive-delete.md). When elevation is
 detected, recursive deletion is refused before the confirmation dialog opens.
+
+Non-NTFS filesystems are verified locally with VHDX through
+`scripts\vhd-filesystem.ps1` and `scripts\test-windows-filesystems.ps1`.
+NTFS / exFAT / FAT32 can be created on Windows 11 Home. ReFS requires Windows 11
+Pro for Workstations, Enterprise, or Windows Server; otherwise it is recorded as
+unverified. The VHDX harness is not part of CI.
 
 A PASS on one OS is not evidence for the other. CI on Linux / macOS / Windows
 remains the merge gate, and anything not executed must be reported as
