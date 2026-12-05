@@ -199,6 +199,12 @@ pub fn recursive_delete_risk_message(locale: Locale, risk: RecursiveDeleteRisk) 
         (Locale::En, RecursiveDeleteRisk::NoCancel) => {
             "Deletion cannot be cancelled. If it hangs, terminate the process."
         }
+        (Locale::Ja, RecursiveDeleteRisk::ElevationUnknown) => {
+            "管理者権限かどうかを判定できません。管理者権限で実行している場合は、確認画面で中止してください。"
+        }
+        (Locale::En, RecursiveDeleteRisk::ElevationUnknown) => {
+            "Administrator privileges could not be determined. If you are running as an administrator, cancel at the confirmation screen."
+        }
     }
 }
 

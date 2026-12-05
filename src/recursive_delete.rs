@@ -11,13 +11,25 @@ use crate::delete::DeleteReason;
 use crate::scan::node::NodeKind;
 use crate::scan::{ScanOutcome, Tree};
 
+/// root / 管理者権限で実行しているか。判定できない場合を区別する。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ElevationStatus {
+    /// root / 管理者権限ではない。
+    #[default]
+    NotElevated,
+    /// root / 管理者権限。
+    Elevated,
+    /// 権限を判定できない。
+    Unknown,
+}
+
 /// 再帰削除を開始してよいか、警告付きで許可するかを決めるための入力。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecursiveDeleteOptions {
     /// フィルタ付きの走査か。表示件数と実際の削除対象がずれる。
     pub filtered_scan: bool,
-    /// root / 管理者権限で実行しているか。
-    pub elevated: bool,
+    /// root / 管理者権限の判定結果。
+    pub elevation: ElevationStatus,
 }
 
 /// ハード拒否の理由。
@@ -68,6 +80,8 @@ pub enum RecursiveDeleteRisk {
     TargetReplacement,
     /// 中止できない。
     NoCancel,
+    /// 管理者権限かを判定できない。
+    ElevationUnknown,
 }
 
 /// 確認画面に渡す再帰削除の情報。
@@ -129,7 +143,7 @@ pub fn assess(
     if !md.is_dir() {
         return RecursiveDeleteAssessment::blocked(RecursiveDeleteBlock::NotDirectory);
     }
-    if options.elevated {
+    if options.elevation == ElevationStatus::Elevated {
         return RecursiveDeleteAssessment::blocked(RecursiveDeleteBlock::ElevatedUser);
     }
 
@@ -151,6 +165,9 @@ pub fn assess(
     }
 
     let mut risks = Vec::new();
+    if options.elevation == ElevationStatus::Unknown {
+        risks.push(RecursiveDeleteRisk::ElevationUnknown);
+    }
     if network_profile || subtree_has_unknown_id(tree, node) {
         risks.push(RecursiveDeleteRisk::NetworkOrUnknown);
     }
@@ -208,15 +225,19 @@ pub fn remove_tree(path: &Path) -> std::io::Result<()> {
     fs::remove_dir_all(path)
 }
 
-/// 実効 UID / 管理者権限で実行しているか。
+/// 実効 UID / 管理者権限を判定する。
 #[cfg(unix)]
-pub fn is_elevated() -> bool {
+pub fn elevation_status() -> ElevationStatus {
     // SAFETY: geteuid は引数を持たず、失敗しない。
-    unsafe { libc::geteuid() == 0 }
+    if unsafe { libc::geteuid() == 0 } {
+        ElevationStatus::Elevated
+    } else {
+        ElevationStatus::NotElevated
+    }
 }
 
 #[cfg(windows)]
-pub fn is_elevated() -> bool {
+pub fn elevation_status() -> ElevationStatus {
     use std::ptr;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::Security::{
@@ -229,7 +250,7 @@ pub fn is_elevated() -> bool {
     // information buffer is sized for TOKEN_ELEVATION.
     unsafe {
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return false;
+            return ElevationStatus::Unknown;
         }
         let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
         let mut returned = 0u32;
@@ -241,13 +262,25 @@ pub fn is_elevated() -> bool {
             &mut returned,
         );
         let _ = CloseHandle(token);
-        ok != 0 && elevation.TokenIsElevated != 0
+        if ok == 0 {
+            return ElevationStatus::Unknown;
+        }
+        if elevation.TokenIsElevated != 0 {
+            ElevationStatus::Elevated
+        } else {
+            ElevationStatus::NotElevated
+        }
     }
 }
 
 #[cfg(not(any(unix, windows)))]
+pub fn elevation_status() -> ElevationStatus {
+    ElevationStatus::Unknown
+}
+
+/// root / 管理者権限で実行しているか。
 pub fn is_elevated() -> bool {
-    false
+    elevation_status() == ElevationStatus::Elevated
 }
 
 /// Linux の mount ID。取得できない場合は `None`。
@@ -392,7 +425,7 @@ mod tests {
         let tree = &outcome.tree;
         let victim = tree.node(tree.root).children[0];
         let options = RecursiveDeleteOptions {
-            elevated: true,
+            elevation: ElevationStatus::Elevated,
             ..RecursiveDeleteOptions::default()
         };
         let assessment = assess(
@@ -405,6 +438,32 @@ mod tests {
             false,
         );
         assert_eq!(assessment.block, Some(RecursiveDeleteBlock::ElevatedUser));
+    }
+
+    #[test]
+    fn unknown_elevation_adds_risk() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("victim")).unwrap();
+        let outcome = outcome_with_dir(dir.path());
+        let tree = &outcome.tree;
+        let victim = tree.node(tree.root).children[0];
+        let options = RecursiveDeleteOptions {
+            elevation: ElevationStatus::Unknown,
+            ..RecursiveDeleteOptions::default()
+        };
+        let assessment = assess(
+            &dir.path().join("victim"),
+            victim,
+            tree,
+            &outcome,
+            options,
+            false,
+            false,
+        );
+        assert_eq!(assessment.block, None);
+        assert!(assessment
+            .risks
+            .contains(&RecursiveDeleteRisk::ElevationUnknown));
     }
 
     #[test]

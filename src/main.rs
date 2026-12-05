@@ -345,7 +345,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
                 || cli.local_only
                 || cli.max_nodes != dskr::scan::MAX_NODES_DEFAULT
                 || cli.skip_cloud_placeholders,
-            elevated: dskr::recursive_delete::is_elevated(),
+            elevation: dskr::recursive_delete::elevation_status(),
         };
         tui(TuiParams {
             cfg,
