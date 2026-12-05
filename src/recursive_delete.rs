@@ -200,6 +200,14 @@ fn subtree_is_incomplete(tree: &Tree, root: u32) -> bool {
     })
 }
 
+/// OS 標準 API でディレクトリを再帰削除する。
+///
+/// 事前判定は [`assess`] が行う。ここでは部分削除の件数や状態を判定せず、
+/// OS の戻り値をそのまま返す。成功・失敗のどちらでも呼び出し側が再スキャンする。
+pub fn remove_tree(path: &Path) -> std::io::Result<()> {
+    fs::remove_dir_all(path)
+}
+
 /// 実効 UID / 管理者権限で実行しているか。
 #[cfg(unix)]
 pub fn is_elevated() -> bool {
@@ -242,17 +250,46 @@ pub fn is_elevated() -> bool {
     false
 }
 
+/// Linux の mount ID。取得できない場合は `None`。
+#[cfg(target_os = "linux")]
+fn mount_id(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let cpath = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stx: libc::statx = unsafe { std::mem::zeroed() };
+    // SAFETY: cpath は NUL 終端の有効なパスで、stx は書き込み可能な
+    // statx 領域を指す。失敗時は戻り値と stx_mask で判定する。
+    let rc = unsafe {
+        libc::statx(
+            libc::AT_FDCWD,
+            cpath.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+            libc::STATX_MNT_ID,
+            &mut stx,
+        )
+    };
+    if rc != 0 || stx.stx_mask & libc::STATX_MNT_ID == 0 {
+        return None;
+    }
+    Some(stx.stx_mnt_id)
+}
+
 /// 削除ルート自身がマウントポイントか。Unix のベストエフォート判定。
 ///
-/// bind mount は `st_dev` が同じため検出できない。Phase 2 で mount ID を
-/// 使う判定に置き換える。
+/// Linux では `statx` の mount ID を優先する。bind mount も検出できるが、
+/// カーネルやファイルシステムが mount ID を返さない場合は `st_dev` に
+/// フォールバックし、検出できない場合がある。
 #[cfg(unix)]
 fn is_mount_point(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(md) = fs::metadata(path) else {
+    let Some(parent) = path.parent() else {
         return false;
     };
-    let Some(parent) = path.parent() else {
+    #[cfg(target_os = "linux")]
+    if let (Some(id), Some(parent_id)) = (mount_id(path), mount_id(parent)) {
+        return id != parent_id;
+    }
+    use std::os::unix::fs::MetadataExt;
+    let Ok(md) = fs::metadata(path) else {
         return false;
     };
     let Ok(parent_md) = fs::metadata(parent) else {
@@ -297,6 +334,32 @@ mod tests {
             elapsed: Duration::from_millis(1),
             root: path.to_path_buf(),
         }
+    }
+
+    #[test]
+    fn remove_tree_deletes_nested_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        let nested = victim.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("file.txt"), b"x").unwrap();
+
+        remove_tree(&victim).unwrap();
+
+        assert!(!victim.exists());
+        assert!(dir.path().exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn normal_directory_is_not_a_mount_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("child");
+        fs::create_dir(&child).unwrap();
+        if let (Some(root_id), Some(child_id)) = (mount_id(dir.path()), mount_id(&child)) {
+            assert_eq!(root_id, child_id);
+        }
+        assert!(!is_mount_point(&child));
     }
 
     #[cfg(unix)]
