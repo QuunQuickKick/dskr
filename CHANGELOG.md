@@ -87,12 +87,16 @@
   います。
 - WSL (Debian) の疑似 TTY で非空フォルダの再帰削除、再スキャン、ツリー更新を
   確認しました。
-- CI run `47495742150` で lint / MSRV / Linux・macOS・Windows のテスト、
+- CI run `47498308600` で lint / MSRV / Linux・macOS・Windows のテスト、
   Linux の bind mount 起点拒否、Windows のジャンクション /
   ディレクトリ symlink のリンク先保持、パッケージ生成が成功しました。
   これらは CI のランナーとフィクスチャによる結果で、実機検証とは区別します。
-- Windows 11 実機での Phase 2（TUI の再帰削除、読み取り専用、長いパス、
-  再スキャン失敗）は未実施です。
+- 2026-12-05 に Windows 11 Home 25H2 (build 26200.9974) / ローカル NTFS /
+  非管理者で Phase 2 を実機検証しました。`scripts\test-windows.ps1 -Manual`
+  は 48 PASS / 0 FAIL / 0 SKIP、`cargo test --locked` は 282 件 PASS です。
+  非空フォルダの再帰削除、読み取り専用ファイルの削除、ジャンクションの
+  リンク先保持、削除後の再スキャンを確認しました。
+- 再帰削除の長いパスと、再スキャン失敗の実機確認は未実施です。
 - macOS の実機での手動削除テストは未実施です。
 
 ## [v0.6.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.6.0) (2026-11-29)
