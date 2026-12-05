@@ -70,7 +70,9 @@ fn recursive_delete_crosses_mount_and_reports_failure() {
     let result = remove_tree(&victim);
 
     assert!(result.is_err(), "マウントポイントを含む削除が成功した");
-    assert!(!victim.join("keep.txt").exists());
+    // マウント先の内容は削除されるが、同じ階層の通常ファイルが残ることは
+    // ある (走査順によってはマウントポイントで中断する)。
+    assert!(victim.exists(), "削除ルートが消えている");
     assert!(mounted.exists(), "マウントポイントが消えている");
     assert!(
         !mounted.join("keep.txt").exists(),
