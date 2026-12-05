@@ -2461,7 +2461,7 @@ mod tests {
         app.begin_delete();
         assert!(app.delete_target.is_some());
         // 確認画面を開いた後に対象をファイルへ置き換える。
-        std::fs::remove_dir_all(&victim).unwrap();
+        recursive_delete::remove_tree(&victim).unwrap();
         std::fs::write(&victim, b"replacement").unwrap();
 
         app.perform_delete();
