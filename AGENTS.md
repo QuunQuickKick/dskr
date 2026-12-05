@@ -42,11 +42,11 @@ aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
 
 ## 開発環境
 
-WSL (Debian) と Windows ネイティブの両方で並行して開発・検証を継続する。
-環境ごとにクローンを分けて Git で同期し、同じ作業ツリーを共有しない。
-Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担当する。
-どちらか一方の OS の PASS をもう一方の証拠にせず、最終ゲートは CI とする。
-手順と役割分担は `DEVELOPMENT.md` の「WSL と Windows の並行開発」を参照する。
+Linux / macOS / Windows の差異は CI で検証する。ローカルで複数の環境を使う
+場合は、環境ごとにクローンを分けて Git で同期し、`target/`、`dist/`、
+`vendor/` を共有しない。どちらか一方の OS の PASS をもう一方の証拠にせず、
+最終ゲートは CI とする。`core.autocrlf=false` を維持し、作業ツリーは LF に
+保つ。
 
 ## 守るべき制約
 
