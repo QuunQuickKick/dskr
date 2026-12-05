@@ -436,6 +436,12 @@ impl App {
         self.cancel_requested = false;
         self.scanning = true;
         self.post_delete_rescan = true;
+        // 削除後の古いツリーは最新状態ではない。再スキャン中は表示せず、
+        // 失敗した場合もそのままクリアした状態を維持する。
+        self.outcome = None;
+        self.listing.clear();
+        self.stack = vec![0];
+        self.sel = 0;
         self.message = Some(app_message(self.locale, &AppMsg::RecursiveDeleteRescanning));
     }
 
@@ -2518,6 +2524,19 @@ mod tests {
     }
 
     #[test]
+    fn auto_rescan_ignores_quit_key() {
+        let mut app = test_app();
+        app.scanning = true;
+        app.post_delete_rescan = true;
+
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+
+        assert!(app.scanning);
+        assert!(app.post_delete_rescan);
+        assert!(!app.quit);
+    }
+
+    #[test]
     fn recursive_delete_unknown_state_is_reported() {
         let mut app = test_app();
         app.deleting_path = Some(PathBuf::from("/tmp/victim"));
@@ -2531,6 +2550,7 @@ mod tests {
         let mut app = test_app();
         app.finish_recursive_delete(RecursiveDeleteOutcome::Done);
         app.begin_rescan(Arc::new(Progress::new()), Arc::new(Control::new()));
+        assert!(app.tree().is_none());
         finish_scan(&mut app);
 
         assert!(!app.scanning);

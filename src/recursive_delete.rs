@@ -1,8 +1,8 @@
-//! 再帰削除の事前判定。
+//! 再帰削除の事前判定と実行。
 //!
-//! 実際の削除は Phase 2 で `std::fs::remove_dir_all` に委ねる。ここでは
-//! ハード拒否する条件と、確認画面に表示するリスクを決める。FileId の
-//! 照合は行わない。OS の権限と再帰削除の挙動をそのまま使う。
+//! 実行は `std::fs::remove_dir_all` に委ねる。ここではハード拒否する条件と、
+//! 確認画面に表示するリスクを決め、削除 API の薄いラッパーを提供する。
+//! FileId の照合は行わない。OS の権限と再帰削除の挙動をそのまま使う。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -276,11 +276,6 @@ pub fn elevation_status() -> ElevationStatus {
 #[cfg(not(any(unix, windows)))]
 pub fn elevation_status() -> ElevationStatus {
     ElevationStatus::Unknown
-}
-
-/// root / 管理者権限で実行しているか。
-pub fn is_elevated() -> bool {
-    elevation_status() == ElevationStatus::Elevated
 }
 
 /// Linux の mount ID。取得できない場合は `None`。
