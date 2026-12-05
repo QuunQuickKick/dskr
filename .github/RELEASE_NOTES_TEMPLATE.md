@@ -2,14 +2,21 @@
 
 ## 対象環境
 
-- Windows のハンドルベース削除は **Windows 11 / ローカル NTFS** のみを対象とする。
+- Windows のハンドルベース削除（通常ファイル / リンク）は
+  **Windows 11 / ローカル NTFS** のみを対象とする。Windows 10、ReFS、
+  FAT / exFAT、UNC / ネットワークドライブはこの経路の対象外。
   Windows 全般で安全に削除できるものではない。
 - 非空フォルダの再帰削除は TUI 専用で、`--allow-delete` と
   `--allow-recursive-delete` の両方を必要とする。
   - Unix: マウント先の内容も削除される場合がある。走査順により残る場合もある。
   - Windows: reparse point のリンク自体を削除し、リンク先は残す。
-- 対象外: Windows 10、ReFS、FAT、exFAT、UNC / ネットワークドライブ、
-  ヘッドレス削除、未対応の再解析ポイント。
+  - Windows NTFS: 読み取り専用ファイルも削除できる。
+  - Windows exFAT / FAT32: 読み取り専用ファイルを含むと
+    `std::fs::remove_dir_all` がアクセス拒否で失敗し、部分削除になることが
+    ある（既知の制限）。
+  - ReFS、Windows 10、UNC / ネットワークドライブ、未対応の再解析ポイントは
+    未検証または対象外。
+- ヘッドレス削除は提供しない。
 - Windows の削除機能に触れないリリースでも、利用者に影響する対象環境・制限を
   この節に書く。
 
@@ -33,7 +40,10 @@
 
 ## 既知の制限・未検証（該当する場合）
 
-- 例: Windows 10、ReFS、FAT、exFAT、UNC、CloseHandle 失敗の強制検証など。
+- 例: Windows 10 / ReFS / UNC の再帰削除、exFAT / FAT32 の読み取り専用ファイルを
+  含む再帰削除、CloseHandle 失敗の強制検証など。
+- exFAT / FAT32 では、読み取り専用ファイルを含む再帰削除が部分削除になる
+  ことがある。dskr は読み取り専用属性を変更しない。
 
 ## Summary (English)
 
@@ -44,15 +54,21 @@
 
 ### Supported environment
 
-- Windows handle-based deletion applies to **Windows 11 / local NTFS only**.
-  It is not a general Windows deletion guarantee.
+- Windows handle-based deletion (regular files / links) applies to
+  **Windows 11 / local NTFS only**. Windows 10, ReFS, FAT / exFAT, and
+  UNC / network drives are out of scope for that path. It is not a general
+  Windows deletion guarantee.
 - Recursive deletion of non-empty folders is TUI-only and requires both
   `--allow-delete` and `--allow-recursive-delete`.
   - Unix: mounted contents may also be deleted; depending on traversal order,
     they may remain.
   - Windows: reparse links are removed, but their targets remain.
-- Out of scope: Windows 10, ReFS, FAT, exFAT, UNC / network drives, headless
-  deletion, and unsupported reparse points.
+  - Windows NTFS can delete read-only files.
+  - Windows exFAT / FAT32 can fail with access denied when the tree contains a
+    read-only file, leaving a partial deletion (known limitation).
+  - ReFS, Windows 10, UNC / network drives, and unsupported reparse points are
+    unverified or out of scope.
+- Headless deletion is not provided.
 - Even for releases that do not touch deletion, list user-visible environment
   restrictions here.
 
@@ -63,6 +79,8 @@
 - Recursive deletion requires both flags and typing `delete`. It uses the OS
   standard API, does not verify child file identities, and provides no progress
   or cancellation. On failure, partial deletion is possible.
+- Recursive deletion delegates read-only attribute handling to the OS. NTFS can
+  delete read-only files; exFAT / FAT32 can fail and leave them behind.
 - Link targets are not deleted, and descendants reached through a link are not
   deleted.
 - Normal deletion refuses UNC / network / unknown filesystems. Recursive

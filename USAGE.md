@@ -134,7 +134,7 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 | Junctions / reparse points | ○ | — | — | Windows only |
 | Symbolic links | ○ | ○ | ○ | |
 | OneDrive placeholder detection | ○ | — | — | Windows only in this implementation |
-| Disk usage (allocated) | ○ | ○ | ○ | Windows: NTFS compression support / Unix: `st_blocks` |
+| Disk usage (allocated) | ○ | ○ | ○ | Windows: allocation size (NTFS compression supported) / Unix: `st_blocks` |
 | Hard-link deduplication | ○ | ○ | ○ | Skipped in the Windows network profile |
 | Paths longer than 260 characters | ○ | — | — | Windows only (not needed on other OSes) |
 | Coloring `auto` | ○ | ○ | ○ | Windows has Windows Terminal detection |
@@ -164,8 +164,10 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 - `--nice` has no effect and is not shown in help. If specified, a warning is
   shown and the option is ignored.
 - `--io-priority` lowers process priority and EcoQoS.
-- Files / links with the read-only attribute are not deleted. Attributes are not
-  changed.
+- For normal deletion, files / links with the read-only attribute are not
+  deleted. Attributes are not changed.
+- Recursive deletion delegates to the OS. NTFS can delete read-only files;
+  exFAT / FAT32 can fail and leave read-only files behind (known limitation).
 - `--color auto` enables coloring only on color-capable terminals such as
   Windows Terminal.
 
@@ -584,8 +586,10 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   `FILE_SHARE_DELETE`, the delete request may become a pending delete and the
   final state may not be confirmable. In that case dskr does not treat it as
   success and shows "rescan".
-- Files / links with the Windows read-only attribute are not deleted. The
-  attribute is not changed even on the handle-based path.
+- Normal deletion does not delete files / links with the Windows read-only
+  attribute, and does not change the attribute. Recursive deletion delegates to
+  the OS: NTFS can delete read-only files, while exFAT / FAT32 can fail and
+  leave them behind (known limitation).
 - Windows link deletion is verified on Windows 11 / local NTFS. Windows 10,
   ReFS / FAT / exFAT, and UNC / network drives are out of scope.
 - `IO_REPARSE_TAG_MOUNT_POINT` is treated as a junction with the DIRECTORY

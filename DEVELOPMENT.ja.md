@@ -434,6 +434,8 @@ cargo test --release --test windows_fs -- --nocapture
   通常 / 再帰削除、読み取り専用ファイルを含む
 - ReFS は未検証。Windows 11 Pro for Workstations / Enterprise /
   Windows Server が必要
+- CI run `47516689347` が成功しました。lint、MSRV、Linux / macOS / Windows の
+  テスト、パッケージ、Windows ハーネス、UNC smoke を含みます。
 
 制限: VHDX は固定ディスクであり、リムーバブル媒体ではありません。
 USB / SD カード特有の挙動 (サプライズリムーバル、書き込みキャッシュ、
