@@ -739,7 +739,11 @@ function New-TestTree {
 function Get-ExpectedAllocated {
     param([uint64]$Logical, [uint64]$Cluster)
     if ($Logical -eq 0 -or $Cluster -eq 0) { return [uint64]0 }
-    $blocks = [uint64](($Logical + $Cluster - 1) / $Cluster)
+    # PowerShell の数値キャストは四捨五入するため、除算で切り上げない。
+    $blocks = [uint64]($Logical / $Cluster)
+    if (($Logical % $Cluster) -ne 0) {
+        $blocks = $blocks + 1
+    }
     return [uint64]($blocks * $Cluster)
 }
 
