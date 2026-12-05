@@ -145,12 +145,6 @@ pub fn recursive_delete_block_message(locale: Locale, block: &RecursiveDeleteBlo
         (Locale::En, RecursiveDeleteBlock::MetadataUnavailable) => {
             "Recursive deletion is refused because the target state cannot be checked".into()
         }
-        (Locale::Ja, RecursiveDeleteBlock::UnsafeScanRoot) => {
-            "走査ルートがリンク、または `..` を含むため再帰削除できません".into()
-        }
-        (Locale::En, RecursiveDeleteBlock::UnsafeScanRoot) => {
-            "Recursive deletion is refused because the scan root is a link or contains `..`".into()
-        }
     }
 }
 

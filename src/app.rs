@@ -143,6 +143,19 @@ fn subtree_indices(tree: &Tree, root: u32) -> Vec<u32> {
     out
 }
 
+/// 対象の子孫に、切り捨て・走査エラー・走査対象外があるか。
+fn subtree_has_scan_issue(tree: &Tree, idx: u32) -> bool {
+    let mut stack = vec![idx];
+    while let Some(i) = stack.pop() {
+        let node = tree.node(i);
+        if node.truncated || node.err_count > 0 || node.kind == NodeKind::Blocked {
+            return true;
+        }
+        stack.extend(node.children.iter().copied());
+    }
+    false
+}
+
 /// 選択ノードが、走査時にリンクを辿って到達した子孫か。
 fn has_link_ancestor(tree: &Tree, idx: u32) -> bool {
     let mut cur = idx;
@@ -470,15 +483,13 @@ impl App {
             return;
         }
 
-        let outcome_incomplete = self
-            .outcome
-            .as_ref()
-            .is_some_and(|o| o.error_count > 0 || o.truncated || o.cancelled);
+        // --follow-links で辿ったリンクノードは通常削除の対象であり、
+        // 再帰削除の起点にはしない。
         let needs_recursive = n.kind == NodeKind::Dir
+            && !t.id_link_like(idx)
             && (!n.children.is_empty()
-                || n.truncated
-                || self.recursive_options.filtered_scan
-                || outcome_incomplete);
+                || subtree_has_scan_issue(t, idx)
+                || self.recursive_options.filtered_scan);
         if needs_recursive {
             if !self.allow_recursive_delete {
                 self.message = Some(app_message(
@@ -741,15 +752,6 @@ impl App {
             self.mode = Mode::Normal;
             return;
         };
-        if target.recursive.is_some() {
-            // Phase 1 では確認 UI の検証だけを行い、再帰削除は実行しない。
-            self.mode = Mode::Normal;
-            self.message = Some(app_message(
-                self.locale,
-                &AppMsg::RecursiveDeleteNotImplemented,
-            ));
-            return;
-        }
         // 確認ダイアログを開いてから削除するまでの間に、祖先がリンクへ
         // 置き換わっていないか再確認する。走査時のリンク祖先も拒否する。
         let tree_through = self
@@ -772,6 +774,15 @@ impl App {
         if through_link {
             self.mode = Mode::Normal;
             self.message = Some(app_message(self.locale, &AppMsg::DeleteRefusedViaLink));
+            return;
+        }
+        if target.recursive.is_some() {
+            // Phase 1 では確認 UI の検証だけを行い、再帰削除は実行しない。
+            self.mode = Mode::Normal;
+            self.message = Some(app_message(
+                self.locale,
+                &AppMsg::RecursiveDeleteNotImplemented,
+            ));
             return;
         }
         match delete::remove_target(
@@ -2262,6 +2273,24 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("まだ有効になっていません"));
+    }
+
+    #[test]
+    fn unrelated_scan_error_does_not_force_recursive_mode_for_empty_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        let mut app = test_app_at(dir.path(), true);
+        finish_real_scan(&mut app, dir.path());
+        app.outcome.as_mut().unwrap().error_count = 1;
+        select_name(&mut app, "victim");
+
+        app.begin_delete();
+
+        assert_eq!(app.mode, Mode::ConfirmDelete);
+        let target = app.delete_target.as_ref().unwrap();
+        assert!(target.recursive.is_none());
+        assert_eq!(target.kind, NodeKind::Dir);
     }
 
     #[test]

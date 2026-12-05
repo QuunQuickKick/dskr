@@ -47,8 +47,6 @@ pub enum RecursiveDeleteBlock {
     NotFound,
     /// 対象の状態を確認できない。
     MetadataUnavailable,
-    /// 走査ルートがリンク、または `..` を含む。
-    UnsafeScanRoot,
 }
 
 /// 確認画面に表示するリスク。
@@ -198,7 +196,7 @@ fn subtree_has_unknown_id(tree: &Tree, root: u32) -> bool {
 fn subtree_is_incomplete(tree: &Tree, root: u32) -> bool {
     subtree_indices(tree, root).into_iter().any(|i| {
         let node = tree.node(i);
-        node.truncated || node.kind == NodeKind::Blocked
+        node.truncated || node.err_count > 0 || node.kind == NodeKind::Blocked
     })
 }
 
@@ -299,6 +297,28 @@ mod tests {
             elapsed: Duration::from_millis(1),
             root: path.to_path_buf(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn protected_path_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = outcome_with_dir(dir.path());
+        let tree = &outcome.tree;
+        let victim = tree.node(tree.root).children[0];
+        let assessment = assess(
+            std::path::Path::new("/usr"),
+            victim,
+            tree,
+            &outcome,
+            RecursiveDeleteOptions::default(),
+            false,
+            false,
+        );
+        assert!(matches!(
+            assessment.block,
+            Some(RecursiveDeleteBlock::ProtectedPath { .. })
+        ));
     }
 
     #[test]

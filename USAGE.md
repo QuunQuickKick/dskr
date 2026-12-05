@@ -501,9 +501,9 @@ actual recursive deletion is enabled in Phase 2.
 ### Behavior and limitations (normal deletion)
 
 - Deletion is **permanent, not a move to the trash**. It cannot be undone.
-- Folders can be deleted **only when empty**. Folders with contents are not
-  deleted. Excluded items that are not shown (for example with
-  `--exclude-hidden`) also prevent deletion.
+- Without `--allow-recursive-delete`, folders can be deleted **only when
+  empty**. Folders with contents are not deleted. Excluded items that are not
+  shown (for example with `--exclude-hidden`) also prevent deletion.
 - Symbolic links / junctions are not followed; only the link itself is deleted.
 - Immediately before deletion, dskr re-reads the file identity recorded during
   the scan (Unix: device / inode, Windows: volume serial / file index) and the
@@ -652,11 +652,15 @@ actual recursive deletion is enabled in Phase 2.
 - In the network profile or on network filesystems, normal deletion is unavailable
   because file identities are not collected even with `--allow-delete`. Copy to
   a local filesystem first.
-- Filesystems such as FUSE / 9p / autofs treated as `Unknown` cannot be deleted.
-- If a file was replaced after the scan, or its identity cannot be obtained,
-  deletion is refused for safety. Restart dskr to check the latest state.
-- Non-empty folders are not deleted. The same applies when there are excluded
-  items that are not shown (for example with `--exclude-hidden`).
+- Normal deletion refuses filesystems such as FUSE / 9p / autofs treated as
+  `Unknown`. Recursive deletion allows them with warnings.
+- For normal deletion, if a file was replaced after the scan, or its identity
+  cannot be obtained, deletion is refused for safety. Restart dskr to check the
+  latest state.
+- Without `--allow-recursive-delete`, non-empty folders are not deleted. The
+  same applies when there are excluded items that are not shown (for example
+  with `--exclude-hidden`). With it, recursive deletion is allowed with the
+  documented warnings.
 - Check the Windows read-only attribute, permissions, and network share
   permissions.
 - If the final state of a deletion is unknown, restart dskr to check the latest

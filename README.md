@@ -101,19 +101,31 @@ dskr /var --no-tui --json out.json --csv out.csv
 are `report` (default), `tree`, `flat`, `markdown`, `html`, `json`, and `csv`.
 See [USAGE.md](USAGE.md) §5 and [ACCURACY.md](ACCURACY.md) §11.
 
-### Deletion safety (`--allow-delete`)
+### Deletion safety (`--allow-delete` / `--allow-recursive-delete`)
 
 Deletion is disabled by default and is TUI-only. `--allow-delete` only expresses
 the intent to delete; it does not guarantee deletion. Targets that fail safety
 verification are not deleted (fail-closed).
 
-- Folders can be deleted **only when empty**. There is no recursive deletion,
-  and `remove_dir_all` is not used.
+- Without `--allow-recursive-delete`, folders can be deleted only when empty.
+- With `--allow-recursive-delete` (which requires `--allow-delete`), non-empty
+  folders are deleted recursively through the OS standard `remove_dir_all`.
+  This is dangerous: Unix may cross mount points and delete mounted contents;
+  Windows removes reparse links rather than their targets in the current
+  implementation. Phase 1 implements the checks and confirmation only; actual
+  deletion is enabled in Phase 2.
+- Recursive deletion requires typing `delete`; root, protected paths, symlink /
+  reparse targets, mount-point targets, and the scan root are refused.
+  Network / unknown filesystems and filtered scans are allowed with warnings.
 - Symbolic links and junctions are not followed. Only the link itself can be
   deleted; descendants reached through a link are not deleted.
 - Windows handle-based deletion is verified only on Windows 11 / local NTFS.
   Windows 10, ReFS, FAT / exFAT, and UNC / network drives are out of scope.
-- Protected paths, network profiles, and unknown filesystems are refused.
+- Normal deletion refuses protected paths, network profiles, and unknown
+  filesystems. Recursive deletion allows network / unknown targets with strong
+  warnings.
+- Recursive deletion does not verify child file IDs and always rescans. Partial
+  deletion is possible.
 - Results distinguish success / refused / failed / partially deleted / unknown
   final state. An unknown final state is not shown as success.
 - Deletion cannot be undone. Back up important data first.
