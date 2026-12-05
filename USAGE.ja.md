@@ -389,7 +389,7 @@ dskr /data --allow-delete
 
 ### 再帰削除（`--allow-recursive-delete`）
 
-`--allow-recursive-delete` は `--allow-delete` が必要で、TUI 専用です。この開発ブランチ（Phase 1）では安全性の判定と確認画面までを実装し、実際の再帰削除は Phase 2 で有効化します。
+`--allow-recursive-delete` は `--allow-delete` が必要で、TUI 専用です。安全性の判定、確認画面、実際の再帰削除、必須の再スキャンを実装しています。
 
 - 非空フォルダは OS の再帰削除 API (`remove_dir_all`) を使い、`delete` の入力で確定します
 - ハード拒否: root / 管理者権限、既存の保護パス（OS ルート、システムディレクトリ、ホームディレクトリ本体）、対象自身の symlink / reparse point、対象自身のマウントポイント、走査ルート

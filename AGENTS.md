@@ -127,10 +127,10 @@ Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担�
   走査時に ID を収集し、削除直前に再取得して照合する。リンク先は辿らない。
   空のディレクトリだけを削除する。リンク経由の子孫は削除しない。保護パスは
   Exact / Subtree で判定し、削除しない。
-- `src/recursive_delete.rs` — 再帰削除の事前判定。root / 保護パス /
+- `src/recursive_delete.rs` — 再帰削除の事前判定と実行。root / 保護パス /
   symlink / reparse / マウントポイント起点をハード拒否し、ネットワーク /
-  `Unknown` / フィルタ / 不完全走査をリスクとして返す。Phase 1 では確認画面
-  までを実装し、実際の削除は Phase 2 で `std::fs::remove_dir_all` に委ねる。
+  `Unknown` / フィルタ / 不完全走査をリスクとして返す。実行は
+  `std::fs::remove_dir_all` に委ね、削除後の再スキャンは TUI 側が行う。
   ネットワークプロファイル、Windows のネットワークパス、Unix/macOS の
   ネットワークマウントと Unknown のファイルシステムでは収集しない。
   iSCSI / NBD などのネットワーク経由のブロックデバイスは OS からローカルFSに
@@ -174,8 +174,8 @@ Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担�
 
 ### 実装フェーズ
 
-1. Phase 1: CLI、事前判定、確認 UI。実際の削除は行わない。
-2. Phase 2: `std::fs::remove_dir_all` の実行と再スキャン。
+1. Phase 1: CLI、事前判定、確認 UI。完了。
+2. Phase 2: `std::fs::remove_dir_all` の実行と再スキャン。実装済み（検証中）。
 3. Phase 3: ドキュメント、CI、実機検証、リリースノート。
 
 ### 必須テスト

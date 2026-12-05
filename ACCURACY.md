@@ -352,8 +352,8 @@ described above.
 - After success or failure, dskr rescans. If the rescan fails, the old tree is
   cleared and is not treated as current.
 
-Phase 1 implements the safety checks and confirmation only; Phase 2 enables the
-actual deletion.
+Recursive deletion runs `std::fs::remove_dir_all` in a worker thread and rescans
+after success or failure. If the rescan fails at the root, the tree is cleared.
 
 ### Windows 11 handle-based deletion
 

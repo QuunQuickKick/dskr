@@ -473,9 +473,8 @@ dskr /data --allow-delete
 
 ### Recursive deletion (`--allow-recursive-delete`)
 
-`--allow-recursive-delete` requires `--allow-delete` and is TUI-only. In this
-development branch (Phase 1), the safety checks and confirmation are implemented;
-actual recursive deletion is enabled in Phase 2.
+`--allow-recursive-delete` requires `--allow-delete` and is TUI-only. The safety
+checks, confirmation, actual deletion, and mandatory rescan are implemented.
 
 - Non-empty folders use the OS recursive deletion API (`remove_dir_all`) and
   require typing `delete`.

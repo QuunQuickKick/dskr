@@ -116,8 +116,8 @@ dskr /var --no-tui --json out.json --csv out.csv
 - `--allow-recursive-delete`（`--allow-delete` が必要）を指定すると、非空
   フォルダを OS 標準の `remove_dir_all` で再帰削除します。危険な操作です。
   Unix ではマウント先の内容も削除され得ます。Windows は現在の実装で reparse
-  リンク自体を削除し、ターゲットは削除しません。Phase 1 では判定と確認画面
-  までを実装し、実削除は Phase 2 で有効化します
+  リンク自体を削除し、ターゲットは削除しません。進捗表示と中止はなく、
+  成功・失敗にかかわらず再スキャンします
 - 再帰削除は `delete` の入力を要求します。root / 管理者、保護パス、
   symlink / reparse 起点、マウントポイント起点、走査ルートは拒否します。
   ネットワーク / `Unknown` とフィルタ走査は警告付きで許可します

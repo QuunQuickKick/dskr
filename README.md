@@ -112,8 +112,8 @@ verification are not deleted (fail-closed).
   folders are deleted recursively through the OS standard `remove_dir_all`.
   This is dangerous: Unix may cross mount points and delete mounted contents;
   Windows removes reparse links rather than their targets in the current
-  implementation. Phase 1 implements the checks and confirmation only; actual
-  deletion is enabled in Phase 2.
+  implementation. There is no progress or cancellation, and dskr always rescans
+  after success or failure.
 - Recursive deletion requires typing `delete`; root, protected paths, symlink /
   reparse targets, mount-point targets, and the scan root are refused.
   Network / unknown filesystems and filtered scans are allowed with warnings.
