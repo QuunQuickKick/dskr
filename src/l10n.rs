@@ -194,10 +194,10 @@ pub fn recursive_delete_risk_message(locale: Locale, risk: RecursiveDeleteRisk) 
             "The target may be replaced between confirmation and deletion."
         }
         (Locale::Ja, RecursiveDeleteRisk::NoCancel) => {
-            "削除は中止できません。停止した場合はプロセスを終了してください。"
+            "削除は中止できません。停止した場合はプロセスを終了してください。強制終了後は reset / stty sane (Linux / macOS) または terminal の再起動 (Windows) で復旧してください。"
         }
         (Locale::En, RecursiveDeleteRisk::NoCancel) => {
-            "Deletion cannot be cancelled. If it hangs, terminate the process."
+            "Deletion cannot be cancelled. If it hangs, terminate the process. After a forced termination, run reset / stty sane (Linux / macOS) or reopen the terminal (Windows)."
         }
         (Locale::Ja, RecursiveDeleteRisk::ElevationUnknown) => {
             "管理者権限かどうかを判定できません。管理者権限で実行している場合は、確認画面で中止してください。"
@@ -1522,6 +1522,8 @@ pub enum AppMsg {
     RecursiveDeleteDone { path: String },
     /// 再帰削除に失敗した。部分削除の可能性がある。
     RecursiveDeleteFailed { path: String, detail: String },
+    /// 再帰削除の最終状態を確認できない。
+    RecursiveDeleteUnknown { path: String, detail: String },
     /// 再帰削除ワーカーを起動できなかった。
     RecursiveDeleteStartFailed { detail: String },
     /// 再帰削除後の自動再スキャン中。
@@ -1615,6 +1617,9 @@ fn ja_app_message(msg: &AppMsg) -> String {
         AppMsg::RecursiveDeleteFailed { path, detail } => {
             format!("再帰削除に失敗しました (一部削除の可能性があります): {path}: {detail}")
         }
+        AppMsg::RecursiveDeleteUnknown { path, detail } => {
+            format!("再帰削除の最終状態を確認できません: {path}: {detail}")
+        }
         AppMsg::RecursiveDeleteStartFailed { detail } => {
             format!("再帰削除を開始できませんでした: {detail}")
         }
@@ -1697,6 +1702,9 @@ fn en_app_message(msg: &AppMsg) -> String {
         AppMsg::RecursiveDeleteDone { path } => format!("Recursively deleted: {path}"),
         AppMsg::RecursiveDeleteFailed { path, detail } => format!(
             "Recursive deletion failed (partial deletion is possible): {path}: {detail}"
+        ),
+        AppMsg::RecursiveDeleteUnknown { path, detail } => format!(
+            "The final state of the recursive deletion cannot be confirmed: {path}: {detail}"
         ),
         AppMsg::RecursiveDeleteStartFailed { detail } => {
             format!("Could not start recursive deletion: {detail}")
@@ -1901,6 +1909,10 @@ mod tui_tests {
                 path: "/tmp/x".into(),
             },
             AppMsg::RecursiveDeleteFailed {
+                path: "/tmp/x".into(),
+                detail: "err".into(),
+            },
+            AppMsg::RecursiveDeleteUnknown {
                 path: "/tmp/x".into(),
                 detail: "err".into(),
             },

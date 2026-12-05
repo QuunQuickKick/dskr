@@ -44,6 +44,17 @@ pub struct ExportRequest {
     pub path: PathBuf,
 }
 
+/// 再帰削除ワーカーの結果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecursiveDeleteOutcome {
+    /// `remove_dir_all` が成功した。
+    Done,
+    /// 失敗した。最終状態は確認できた。
+    Failed(String),
+    /// 失敗し、最終状態も確認できない。
+    Unknown(String),
+}
+
 /// 削除確認ダイアログの対象。
 pub struct DeleteTarget {
     pub node: u32,
@@ -385,15 +396,21 @@ impl App {
     }
 
     /// 再帰削除ワーカーの完了を反映する。再スキャン完了まで結果は保留する。
-    pub fn finish_recursive_delete(&mut self, result: Result<(), String>) {
+    pub fn finish_recursive_delete(&mut self, result: RecursiveDeleteOutcome) {
         self.deleting = false;
         let path = self.deleting_path.take().unwrap_or_default();
         let path = path.display().to_string();
         let message = match result {
-            Ok(()) => app_message(self.locale, &AppMsg::RecursiveDeleteDone { path }),
-            Err(detail) => {
+            RecursiveDeleteOutcome::Done => {
+                app_message(self.locale, &AppMsg::RecursiveDeleteDone { path })
+            }
+            RecursiveDeleteOutcome::Failed(detail) => {
                 app_message(self.locale, &AppMsg::RecursiveDeleteFailed { path, detail })
             }
+            RecursiveDeleteOutcome::Unknown(detail) => app_message(
+                self.locale,
+                &AppMsg::RecursiveDeleteUnknown { path, detail },
+            ),
         };
         self.pending_delete_message = Some(message.clone());
         self.message = Some(message);
@@ -2501,9 +2518,18 @@ mod tests {
     }
 
     #[test]
+    fn recursive_delete_unknown_state_is_reported() {
+        let mut app = test_app();
+        app.deleting_path = Some(PathBuf::from("/tmp/victim"));
+        app.finish_recursive_delete(RecursiveDeleteOutcome::Unknown("failed".into()));
+
+        assert!(app.message.as_deref().unwrap_or("").contains("最終状態"));
+    }
+
+    #[test]
     fn rescan_success_shows_pending_delete_message() {
         let mut app = test_app();
-        app.finish_recursive_delete(Ok(()));
+        app.finish_recursive_delete(RecursiveDeleteOutcome::Done);
         app.begin_rescan(Arc::new(Progress::new()), Arc::new(Control::new()));
         finish_scan(&mut app);
 
@@ -2552,7 +2578,7 @@ mod tests {
     #[test]
     fn rescan_failure_clears_tree_and_keeps_delete_message() {
         let mut app = test_app();
-        app.finish_recursive_delete(Ok(()));
+        app.finish_recursive_delete(RecursiveDeleteOutcome::Done);
         app.begin_rescan(Arc::new(Progress::new()), Arc::new(Control::new()));
 
         let mut tree = Tree::with_root(PathBuf::from("/tmp").into(), 0);

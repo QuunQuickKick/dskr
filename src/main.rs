@@ -14,7 +14,7 @@ use crossterm::terminal::{
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
-use dskr::app::App;
+use dskr::app::{App, RecursiveDeleteOutcome};
 use dskr::cli;
 use dskr::cli::{
     Cli, ColorArg, LoadPreset, LoadValues, MetricOpt, OutputFormatArg, ProfileOpt, UnitArg,
@@ -35,7 +35,7 @@ use dskr::ui;
 enum WorkerMsg {
     ScanDone(Box<dskr::scan::ScanOutcome>),
     ScanFailed(String),
-    DeleteDone(Result<(), String>),
+    DeleteDone(RecursiveDeleteOutcome),
 }
 
 fn spawn_scan(
@@ -75,12 +75,24 @@ fn spawn_recursive_delete(
         .name("dskr-delete".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                dskr::recursive_delete::remove_tree(&path)
+                match dskr::recursive_delete::remove_tree(&path) {
+                    Ok(()) => RecursiveDeleteOutcome::Done,
+                    Err(e) => {
+                        let detail = e.to_string();
+                        // 最終状態を確認できない場合だけ Unknown とする。
+                        // TUI を止めないよう、この stat もワーカーで行う。
+                        match std::fs::symlink_metadata(&path) {
+                            Err(meta) if meta.kind() != std::io::ErrorKind::NotFound => {
+                                RecursiveDeleteOutcome::Unknown(detail)
+                            }
+                            _ => RecursiveDeleteOutcome::Failed(detail),
+                        }
+                    }
+                }
             }));
             let msg = match result {
-                Ok(Ok(())) => WorkerMsg::DeleteDone(Ok(())),
-                Ok(Err(e)) => WorkerMsg::DeleteDone(Err(e.to_string())),
-                Err(_) => WorkerMsg::DeleteDone(Err(panic_msg)),
+                Ok(outcome) => WorkerMsg::DeleteDone(outcome),
+                Err(_) => WorkerMsg::DeleteDone(RecursiveDeleteOutcome::Unknown(panic_msg)),
             };
             let _ = tx.send(msg);
         })
@@ -787,9 +799,11 @@ mod tests {
         spawn_recursive_delete(victim.clone(), tx, Locale::En).unwrap();
 
         match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            WorkerMsg::DeleteDone(Ok(())) => {}
-            WorkerMsg::DeleteDone(Err(e)) => panic!("deletion failed: {e}"),
-            _ => panic!("unexpected worker message"),
+            WorkerMsg::DeleteDone(RecursiveDeleteOutcome::Done) => {}
+            WorkerMsg::DeleteDone(other) => panic!("deletion failed: {other:?}"),
+            WorkerMsg::ScanDone(_) | WorkerMsg::ScanFailed(_) => {
+                panic!("unexpected worker message")
+            }
         }
         assert!(!victim.exists());
     }
@@ -803,8 +817,11 @@ mod tests {
         spawn_recursive_delete(missing, tx, Locale::En).unwrap();
 
         match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            WorkerMsg::DeleteDone(Err(_)) => {}
-            _ => panic!("expected a deletion failure"),
+            WorkerMsg::DeleteDone(RecursiveDeleteOutcome::Failed(_)) => {}
+            WorkerMsg::DeleteDone(other) => panic!("expected a deletion failure: {other:?}"),
+            WorkerMsg::ScanDone(_) | WorkerMsg::ScanFailed(_) => {
+                panic!("unexpected worker message")
+            }
         }
     }
 
