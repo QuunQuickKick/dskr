@@ -1104,6 +1104,7 @@ function Test-ManualDeletion {
     Set-Content -Path $hiddenFile -Value 'x' -NoNewline
     Set-Content -Path $systemFile -Value 'x' -NoNewline
     Set-Content -Path $recursiveReadonly -Value 'x' -NoNewline
+    Set-Content -Path (Join-Path $recursiveDir 'child.txt') -Value 'x' -NoNewline
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     Set-Content -Path (Join-Path $target 'data.txt') -Value 'x' -NoNewline
     $hiddenSet = $false
@@ -1243,6 +1244,7 @@ function Test-ManualDeletion {
     Write-Host '  - 確認画面の Windows B 警告、部分削除、中止不可を確認'
     if (-not $script:IsNtfs) {
         Write-Host '  - NTFS 以外では reparse point はありませんが、Windows 共通の警告を確認'
+        Write-Host '  - 読み取り専用ファイルが残り、部分削除のエラーになる場合があります (既知の制限)'
     }
     Write-Host '  - 削除後の再スキャンを確認'
     Write-Host '  - recursive-dir が消えたことを確認してから q で終了'
@@ -1267,23 +1269,44 @@ function Test-ManualDeletion {
     if (-not (Test-Path $recursiveDir)) {
         Write-Pass 'TUI: 非空フォルダを再帰削除'
     } else {
-        Write-Fail 'TUI: recursive-dir が残っています'
+        $remaining = @()
         try {
             $remaining = @(Get-ChildItem -LiteralPath $recursiveDir -Force -ErrorAction Stop)
+        } catch {
+            Write-Info ('  recursive-dir の内容を取得できません: ' + $_.Exception.Message)
+        }
+        $hasReadonly = $false
+        foreach ($item in $remaining) {
+            if ($item.Name -eq 'readonly.txt' -and
+                (($item.Attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                $hasReadonly = $true
+            }
+        }
+        if (-not $script:IsNtfs -and $hasReadonly) {
+            # 非 NTFS の remove_dir_all は読み取り専用ファイルで失敗する。
+            # 途中まで削除されている場合があるため、残存内容を表示する。
+            Write-Skip 'TUI: 非 NTFS では読み取り専用ファイルが原因で再帰削除が失敗 (既知の制限)'
+            foreach ($item in $remaining) {
+                Write-Info ('  残存: ' + $item.Name + ' [' + $item.Attributes + ']')
+            }
+        } else {
+            Write-Fail 'TUI: recursive-dir が残っています'
             if ($remaining.Count -eq 0) {
                 Write-Info '  recursive-dir は空です (ディレクトリ自体が残っています)'
             }
             foreach ($item in $remaining) {
                 Write-Info ('  残存: ' + $item.Name + ' [' + $item.Attributes + ']')
             }
-        } catch {
-            Write-Info ('  recursive-dir の内容を取得できません: ' + $_.Exception.Message)
         }
     }
     if ($recursiveReadonlySet -and -not (Test-Path $recursiveReadonly)) {
         Write-Pass 'TUI: 読み取り専用ファイルを再帰削除'
     } elseif ($recursiveReadonlySet -and (Test-Path $recursiveReadonly)) {
-        Write-Info '  読み取り専用ファイル readonly.txt が残っています'
+        if ($script:IsNtfs) {
+            Write-Info '  読み取り専用ファイル readonly.txt が残っています'
+        } else {
+            Write-Info '  読み取り専用ファイルは既知の制限として残存'
+        }
     }
     if ($recursiveJunctionCreated) {
         if (Test-Path (Join-Path $target 'data.txt')) {

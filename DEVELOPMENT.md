@@ -407,6 +407,17 @@ $env:DSKR_TEST_FS = "exFAT"
 cargo test --release --test windows_fs -- --nocapture
 ```
 
+Verification on 2026-12-05 (Windows 11 Home 25H2, build 26200):
+
+- exFAT (32 KiB clusters): automated harness 33 PASS / 0 FAIL / 4 SKIP.
+- FAT32 (4 KiB clusters): automated harness 33 PASS / 0 FAIL / 4 SKIP.
+- Manual exFAT TUI: normal file deletion was refused as expected. Recursive
+  deletion removed normal contents but failed on a read-only file, leaving it
+  behind and reporting partial deletion. This is the documented OS API
+  limitation; the manual harness now reports it as SKIP.
+- FAT32 manual TUI and ReFS are not verified. ReFS requires Windows 11 Pro for
+  Workstations, Enterprise, or Windows Server.
+
 Limitations: a VHDX is a fixed disk, not removable media. USB / SD card quirks
 (surprise removal, write caching, dirty bit, and `chkdsk`) are not covered. Use
 a physical USB / SD card for final removable-media validation. The VHDX harness
