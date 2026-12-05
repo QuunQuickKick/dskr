@@ -419,14 +419,18 @@ cargo test --release --test windows_fs -- --nocapture
 
 2026-12-05 の検証結果 (Windows 11 Home 25H2、build 26200):
 
-- exFAT (32 KiB クラスタ): 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP
-- FAT32 (4 KiB クラスタ): 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP
-- exFAT の手動 TUI: 通常ファイル削除は期待どおり拒否。再帰削除は通常の
-  内容を削除したが、読み取り専用ファイルで失敗して残り、部分削除として
-  報告された。これは OS API の既知の制限で、手動ハーネスは SKIP として
-  扱うようにした
-- FAT32 の手動 TUI と ReFS は未検証。ReFS は Windows 11 Pro for Workstations /
-  Enterprise / Windows Server が必要
+- exFAT (32 KiB クラスタ): 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP、
+  VHD 上の Rust テスト 6 PASS、手動 TUI 40 PASS / 0 FAIL / 7 SKIP
+- FAT32 (4 KiB クラスタ): 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP、
+  VHD 上の Rust テスト 6 PASS、手動 TUI 40 PASS / 0 FAIL / 7 SKIP
+- 手動 TUI: 通常ファイル削除は期待どおり拒否。通常ファイルだけを含む
+  `recursive-normal` は削除でき、通常の再帰削除が動作することを確認した。
+  `recursive-dir` は読み取り専用の `readonly.txt` で停止し、部分削除として
+  報告され、読み取り専用ファイルが残った。これは OS API の既知の制限で、
+  手動ハーネスは SKIP として扱う
+- NTFS の基準テストは自動オーケストレーターで PASS
+- ReFS は未検証。Windows 11 Pro for Workstations / Enterprise /
+  Windows Server が必要
 
 制限: VHDX は固定ディスクであり、リムーバブル媒体ではありません。
 USB / SD カード特有の挙動 (サプライズリムーバル、書き込みキャッシュ、

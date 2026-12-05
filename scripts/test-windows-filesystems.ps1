@@ -228,6 +228,12 @@ function Invoke-NativeCapture {
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    try {
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    } catch {
+        # .NET Framework の古い環境では設定できない場合がある。
+    }
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $psi
     try {
