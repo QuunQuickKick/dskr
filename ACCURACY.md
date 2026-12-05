@@ -14,7 +14,7 @@ dskr counts the following two sizes separately.
 
 | Name | Meaning | Main source |
 |---|---|---|
-| allocated (disk usage) | The amount actually occupied on disk | Unix: `st_blocks × 512` / Windows: compressed size |
+| allocated (disk usage) | The amount actually occupied on disk | Unix: `st_blocks × 512` / Windows: allocation size |
 | logical (apparent size) | The size visible as the file length | The length in the file metadata |
 
 The report's "Total" uses the one selected with `--metric`. JSON / CSV contain
@@ -31,7 +31,11 @@ both.
 
 - For NTFS-compressed and sparse files, the compressed / actual occupied size
   is treated as allocated.
-- Regular files use the value equivalent to `GetCompressedFileSizeW`.
+- NTFS uses the same allocated size as `GetCompressedFileSizeW`, including
+  NTFS-compressed and sparse files.
+- exFAT and FAT32 use `FILE_STANDARD_INFO.AllocationSize`, which is the
+  cluster-rounded allocation. `GetCompressedFileSizeW` returns the apparent
+  size on those filesystems and is not used for the allocation value.
 
 ### When the size cannot be obtained
 
