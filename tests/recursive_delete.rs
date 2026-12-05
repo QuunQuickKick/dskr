@@ -24,6 +24,35 @@ fn keeps_symlink_target() {
     assert_eq!(std::fs::read(target.join("keep.txt")).unwrap(), b"keep");
 }
 
+#[cfg(unix)]
+#[test]
+fn reports_permission_failure_and_keeps_remaining_contents() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // root はパーミッションを無視して削除できるため対象外。
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let victim = dir.path().join("victim");
+    let blocked = victim.join("blocked");
+    std::fs::create_dir_all(&blocked).unwrap();
+    let keep = blocked.join("keep.txt");
+    std::fs::write(&keep, b"keep").unwrap();
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+    let result = remove_tree(&victim);
+
+    // 後片付けのために権限を戻す。
+    let _ = std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o700));
+    assert!(
+        result.is_err(),
+        "書き込み不可のディレクトリを削除できてしまった"
+    );
+    assert!(keep.exists(), "削除に失敗したファイルが消えている");
+}
+
 #[cfg(windows)]
 fn create_junction(target: &std::path::Path, link: &std::path::Path) {
     let status = std::process::Command::new("cmd")
@@ -50,6 +79,23 @@ fn keeps_junction_target() {
 
     assert!(!victim.exists());
     assert_eq!(std::fs::read(target.join("keep.txt")).unwrap(), b"keep");
+}
+
+#[cfg(windows)]
+#[test]
+fn removes_read_only_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = dir.path().join("victim");
+    std::fs::create_dir(&victim).unwrap();
+    let file = victim.join("readonly.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).unwrap();
+
+    remove_tree(&victim).unwrap();
+
+    assert!(!victim.exists());
 }
 
 #[cfg(windows)]
