@@ -82,6 +82,14 @@
   シンボリックリンクは PASS です。管理者 terminal の確認は UAC secure
   desktop のため SKIP で、`elevated: true` を注入する単体テストのみ確認して
   います。
+- WSL (Debian) の疑似 TTY で非空フォルダの再帰削除、再スキャン、ツリー更新を
+  確認しました。
+- CI run `47495742150` で lint / MSRV / Linux・macOS・Windows のテスト、
+  Linux の bind mount 起点拒否、Windows のジャンクション /
+  ディレクトリ symlink のリンク先保持、パッケージ生成が成功しました。
+  これらは CI のランナーとフィクスチャによる結果で、実機検証とは区別します。
+- Windows 11 実機での Phase 2（TUI の再帰削除、読み取り専用、長いパス、
+  再スキャン失敗）は未実施です。
 - macOS の実機での手動削除テストは未実施です。
 
 ## [v0.6.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.6.0) (2026-11-29)
