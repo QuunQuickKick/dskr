@@ -73,6 +73,12 @@
   `scripts\test-windows.ps1 -SkipTests -Manual` を実行し、
   43 PASS / 0 FAIL / 1 SKIP を確認しました。隠しファイル、隠しフォルダ、
   SYSTEM 属性ファイルの削除も成功しています。
+- 2026-12-05 に Windows 11 Home 25H2 (build 26200.9974) / ローカル NTFS /
+  非管理者で Phase 1 を実機検証しました。fmt、clippy、`cargo test --locked`
+  (271 件)、CLI、TUI の非空フォルダ確認・通常削除・ジャンクション /
+  シンボリックリンクは PASS です。管理者 terminal の確認は UAC secure
+  desktop のため SKIP で、`elevated: true` を注入する単体テストのみ確認して
+  います。
 - macOS の実機での手動削除テストは未実施です。
 
 ## [v0.6.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.6.0) (2026-11-29)
