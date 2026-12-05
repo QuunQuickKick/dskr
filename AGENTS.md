@@ -154,7 +154,7 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
 
 0.6.x までは通常ディレクトリの再帰削除を行わない。0.7.0 で OS 標準の
 `std::fs::remove_dir_all` を使う限定対応の再帰削除を追加した。主要動作は
-Windows 11 / WSL / CI で検証済み。管理者権限の判定不能警告と状態不明表示は
+Windows / Linux / CI で検証済み。管理者権限の判定不能警告と状態不明表示は
 CI / 単体テストで確認している。設計の詳細は
 [docs/recursive-delete.md](docs/recursive-delete.md) に従う。
 
@@ -205,9 +205,6 @@ CI / 単体テストで確認している。設計の詳細は
 - `tests/scan.rs` は一時ディレクトリにフィクスチャを構築する。ハードリンク、
   レート制限、権限のテストはファイルシステムやタイミングに依存し、環境差が
   出やすい。
-- Windows の非 NTFS は `test-windows-fs.ps1` / `test-windows-fs.cmd`
-  (`scripts\test-windows-filesystems.ps1`) で検証する。自動テストは管理者
-  シェル、`-Manual` は通常ユーザーシェルから実行し、Setup / Teardown だけを
-  UAC で昇格する。`tests\windows_fs.rs` も各プロファイルで自動実行する。
-  ReFS は Windows 11 Home / Pro では作成できないため SKIP し、未検証として
-  扱う。VHDX ハーネスは CI に含めない。
+- 特定の開発環境に依存する検証手順・結果・パスは公開ドキュメントに追加せず、
+  リポジトリ外のローカルノートで管理する。一般的なテスト手順と実装上の制限だけを
+  公開する。
