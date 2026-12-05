@@ -344,16 +344,17 @@ described above.
 - Windows removes the reparse link itself in the current implementation; the
   target volume / directory contents remain (B).
 - Root / administrator execution, existing protected paths, symlink / reparse
-  roots, mount-point roots, and the scan root are refused.
+  roots, mount-point roots, and the scan root are refused. If Windows
+  administrator status cannot be determined, the confirmation shows a warning
+  instead of silently treating the process as non-elevated.
+- On Linux, mount-point roots are detected with the `statx` mount ID, falling
+  back to `st_dev`.
 - Network / `Unknown` filesystems and filtered scans are allowed with warnings.
 - Child file identities are not verified. The target may be replaced between
   confirmation and deletion.
 - Partial deletion is possible. Progress and cancellation are not provided.
-- After success or failure, dskr rescans. If the rescan fails, the old tree is
-  cleared and is not treated as current.
-
-Recursive deletion runs `std::fs::remove_dir_all` in a worker thread and rescans
-after success or failure. If the rescan fails at the root, the tree is cleared.
+- After success or failure, dskr rescans in a worker thread. If the rescan
+  fails at the root, the old tree is cleared and is not treated as current.
 
 ### Windows 11 handle-based deletion
 
@@ -454,11 +455,12 @@ point itself is deleted; the target volume and contents are not deleted.
 Windows 10, ReFS, FAT / exFAT, and UNC / network filesystems are not verified.
 Special files not recorded as Windows links keep the existing path-based path.
 
-### Scope of directory deletion
+### Scope of normal directory deletion
 
-0.5.x does not perform recursive deletion of normal directories. Only empty
-directories can be deleted. dskr uses `fs::remove_dir` (Unix `rmdir` / Windows
-`RemoveDirectoryW`) and does not use `remove_dir_all`.
+Without `--allow-recursive-delete`, dskr does not perform recursive deletion of
+normal directories. Only empty directories can be deleted. dskr uses
+`fs::remove_dir` (Unix `rmdir` / Windows `RemoveDirectoryW`) and does not use
+`remove_dir_all`.
 
 - Non-empty directories, and directories containing excluded items (for example
   with `--exclude-hidden`) or items outside the scan limit, are not deleted.
@@ -475,6 +477,10 @@ directories can be deleted. dskr uses `fs::remove_dir` (Unix `rmdir` / Windows
   directory itself are not deleted. The protection scope distinguishes Exact
   (the path itself) from Subtree (everything below it).
 
+With `--allow-recursive-delete`, these normal-deletion restrictions are replaced
+by the recursive-deletion rules above. In particular, Unix may cross mount
+points and filtered items are also deleted.
+
 ### Remaining TOCTOU risks
 
 File identity verification and the actual deletion are separate operations. It
@@ -490,21 +496,22 @@ the handle, an identity match alone cannot detect it.
 Unix has no portable API to "atomically unlink the same target after comparing
 identities". Special files not recorded as Windows directories / links are also
 path-based. These minimize the race window by deleting immediately after
-verification. Because 0.5.x does not perform recursive deletion, mount crossing
-through `remove_dir_all` does not occur.
+verification. The normal deletion path does not use `remove_dir_all`; mount
+crossing is a risk specific to recursive deletion (see above).
 
 Link ancestors of `--follow-links` are refused both by the record from the scan
 and by the ancestor check at deletion time. However, it is impossible to
 completely eliminate races where the target or an ancestor is replaced between
-the ancestor check and `unlink` / `rmdir`. Directory deletion is empty-only, so
-recursive crossing does not occur, but file deletion may fail to detect a path
-swap to the same inode. Intermediate links contained in the scan root path are
-treated as the path specified by the user. Complete countermeasures will be
-provided by handle-relative deletion in 0.7.0.
+the ancestor check and `unlink` / `rmdir`. Normal directory deletion is
+empty-only, so recursive crossing does not occur on that path, but file deletion
+may fail to detect a path swap to the same inode. Intermediate links contained
+in the scan root path are treated as the path specified by the user. Recursive
+deletion does not re-check child identities.
 
-Because 0.5.x has no recursive deletion, partial deletion of multiple targets
-does not occur. Unknown final states can occur due to Windows `CloseHandle`
-failure or pending delete.
+Normal deletion removes a single target and does not produce a partial deletion
+of multiple targets. Recursive deletion can leave a partial state, as described
+above. Unknown final states can occur due to Windows `CloseHandle` failure or
+pending delete.
 
 Also, if the OS reuses the same inode / file index immediately after deletion,
 comparing identities alone cannot distinguish the new file from the original.
@@ -514,9 +521,9 @@ identity is reused.
 
 Filesystem classification is based on `statfs` and `st_dev` at scan time. If
 mounts are added, removed, or replaced during the scan, later classification may
-differ from the start of the scan. Deletion re-verifies file identities, so a
-replacement with a different entity is refused, but mount changes during the
-scan are not themselves detected.
+differ from the start of the scan. Normal deletion re-verifies file identities,
+so a replacement with a different entity is refused; recursive deletion does not
+perform this check. Mount changes during the scan are not themselves detected.
 
 ## 16. Deep JSON / CSV output
 

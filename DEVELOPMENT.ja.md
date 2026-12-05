@@ -420,7 +420,7 @@ dskr は WSL (Debian) と Windows ネイティブの両方で並行して開発�
 | 環境 | クローン (例) | 主な確認 |
 |---|---|---|
 | WSL (Debian) | `~/project/dskr` | Linux のテスト、musl / deb / rpm パッケージ、TUI スクリーンショット |
-| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows のテスト、非再帰の TUI 削除、zip パッケージ、UNC / ジャンクション / 長いパス |
+| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows のテスト、TUI 削除（通常 / 再帰）、zip パッケージ、UNC / ジャンクション / 長いパス |
 
 クローンを分ける理由:
 

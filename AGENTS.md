@@ -150,8 +150,9 @@ Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担�
 
 ## 再帰削除（0.7.0）
 
-0.6.x までは通常ディレクトリの再帰削除を行わない。0.7.0 では OS 標準の
-`std::fs::remove_dir_all` を使う限定対応の再帰削除を追加する。設計の詳細は
+0.6.x までは通常ディレクトリの再帰削除を行わない。0.7.0 で OS 標準の
+`std::fs::remove_dir_all` を使う限定対応の再帰削除を追加した。Windows 11 /
+WSL / CI で検証済みで、設計の詳細は
 [docs/recursive-delete.md](docs/recursive-delete.md) に従う。
 
 ### 必須条件
@@ -176,8 +177,8 @@ Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担�
 ### 実装フェーズ
 
 1. Phase 1: CLI、事前判定、確認 UI。完了。
-2. Phase 2: `std::fs::remove_dir_all` の実行と再スキャン。実装済み（検証中）。
-3. Phase 3: ドキュメント、CI、実機検証、リリースノート。
+2. Phase 2: `std::fs::remove_dir_all` の実行と再スキャン。完了。
+3. Phase 3: ドキュメント、CI、実機検証、リリースノート。準備中。
 
 ### 必須テスト
 

@@ -432,7 +432,7 @@ Clone paths below are examples; use the actual paths on each machine.
 | Environment | Clone (example) | Main checks |
 |---|---|---|
 | WSL (Debian) | `~/project/dskr` | Linux tests, musl / deb / rpm packages, TUI screenshots |
-| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows tests, non-recursive TUI deletion, zip package, UNC / junctions / long paths |
+| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows tests, TUI deletion (normal / recursive), zip package, UNC / junctions / long paths |
 
 Separate clones are required because:
 
