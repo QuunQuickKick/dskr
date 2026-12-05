@@ -70,12 +70,16 @@ jobs:
           root="$RUNNER_TEMP/dskr-mount"
           rm -rf "$root"
           mkdir -p "$root/parent/with_file" "$root/parent/empty_mount" \
-            "$root/parent/bind_src" "$root/parent/bind_mnt"
+            "$root/parent/bind_src" "$root/parent/bind_mnt" \
+            "$root/recursive_victim/mnt"
           echo keep > "$root/parent/bind_src/keep.txt"
+          echo keep > "$root/recursive_victim/keep.txt"
           sudo mount -t tmpfs tmpfs "$root/parent/with_file"
           sudo mount -t tmpfs tmpfs "$root/parent/empty_mount"
           sudo mount --bind "$root/parent/bind_src" "$root/parent/bind_mnt"
+          sudo mount -t tmpfs tmpfs "$root/recursive_victim/mnt"
           echo keep | sudo tee "$root/parent/with_file/keep.txt" >/dev/null
+          echo keep | sudo tee "$root/recursive_victim/mnt/keep.txt" >/dev/null
           echo "DSKR_MOUNT_TEST_ROOT=$root" >> "$GITHUB_ENV"
       - name: Verify mount fixtures (Linux)
         if: matrix.os == 'ubuntu-latest'
@@ -85,6 +89,7 @@ jobs:
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/parent/with_file"
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/parent/empty_mount"
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/parent/bind_mnt"
+          mountpoint -q "$DSKR_MOUNT_TEST_ROOT/recursive_victim/mnt"
       - run: cargo test --locked
       - name: Cleanup mount fixtures (Linux)
         if: always() && matrix.os == 'ubuntu-latest'
@@ -95,6 +100,7 @@ jobs:
             sudo umount "$root/parent/with_file" 2>/dev/null || true
             sudo umount "$root/parent/empty_mount" 2>/dev/null || true
             sudo umount "$root/parent/bind_mnt" 2>/dev/null || true
+            sudo umount "$root/recursive_victim/mnt" 2>/dev/null || true
             rm -rf "$root"
           fi
 

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use dskr::delete::{remove_target, DeleteError};
-use dskr::recursive_delete::{assess, RecursiveDeleteBlock, RecursiveDeleteOptions};
+use dskr::recursive_delete::{assess, remove_tree, RecursiveDeleteBlock, RecursiveDeleteOptions};
 use dskr::scan::node::NodeKind;
 use dskr::scan::platform;
 use dskr::scan::{Node, ScanOutcome, Tree};
@@ -52,6 +52,30 @@ fn mount_boundaries_are_not_crossed() {
         );
         assert!(empty.exists(), "マウントポイントが削除された");
     }
+}
+
+#[test]
+fn recursive_delete_crosses_mount_and_reports_failure() {
+    let Some(root) = std::env::var_os("DSKR_MOUNT_TEST_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let victim = root.join("recursive_victim");
+    let mounted = victim.join("mnt");
+    if !mounted.exists() {
+        return;
+    }
+
+    // Unix の C: マウント先の内容は削除され、マウントポイント自体は残る。
+    let result = remove_tree(&victim);
+
+    assert!(result.is_err(), "マウントポイントを含む削除が成功した");
+    assert!(!victim.join("keep.txt").exists());
+    assert!(mounted.exists(), "マウントポイントが消えている");
+    assert!(
+        !mounted.join("keep.txt").exists(),
+        "マウント先の内容が削除されていない"
+    );
 }
 
 #[test]
