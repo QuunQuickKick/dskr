@@ -1723,6 +1723,10 @@ mod tests {
 
     #[cfg(windows)]
     mod windows_handle_tests {
+        // Windows の読み取り専用属性を解除するテスト操作。Unix の
+        // set_readonly(false) とは意味が異なるため明示的に許可する。
+        #![allow(clippy::permissions_set_readonly_false)]
+
         use super::*;
         use windows_sys::Win32::Foundation::GENERIC_READ;
         use windows_sys::Win32::Storage::FileSystem::{

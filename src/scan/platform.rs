@@ -634,7 +634,7 @@ pub fn is_cloud_placeholder(md: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
     const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x40000;
-    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x4000_00;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
     let a = md.file_attributes();
     a & (FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
@@ -881,7 +881,7 @@ fn volume_serial_by_handle(path: &Path) -> Option<u64> {
             std::ptr::null(),
             OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS,
-            std::ptr::null_mut() as *mut core::ffi::c_void,
+            std::ptr::null_mut(),
         )
     };
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
@@ -1243,10 +1243,9 @@ mod win_real_env_tests {
         (cases, hardlinks)
     }
 
-    /// 1 ファイルの新旧比較。返り値は (名前, 論理, 旧alloc, 新alloc, 旧key, 新key, 直接経路成功)。
-    fn compare_one(
-        case: &Case,
-    ) -> (
+    /// 1 ファイルの新旧比較結果。
+    /// (名前, 論理, 旧alloc, 新alloc, 旧key, 新key, 直接経路成功)。
+    type Comparison = (
         String,
         u64,
         u64,
@@ -1254,7 +1253,9 @@ mod win_real_env_tests {
         Option<(u64, u64)>,
         Option<(u64, u64)>,
         bool,
-    ) {
+    );
+
+    fn compare_one(case: &Case) -> Comparison {
         let md = fs::symlink_metadata(&case.path).unwrap();
         let old_alloc = get_compressed_size(&case.path);
         let old_key = hardlink_info_by_handle(&case.path);

@@ -93,27 +93,25 @@ pub fn classify_root(p: &Path) -> Result<RootKind, PathError> {
     {
         use std::path::{Component, Prefix};
         let mut comps = p.components();
-        if let Some(c) = comps.next() {
-            if let Component::Prefix(pc) = c {
-                let pre = pc.kind();
-                return match pre {
-                    Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share) => {
-                        if share.is_empty() {
-                            Err(PathError::UncShareRequired)
-                        } else {
-                            Ok(RootKind::Unc)
-                        }
+        if let Some(Component::Prefix(pc)) = comps.next() {
+            let pre = pc.kind();
+            return match pre {
+                Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share) => {
+                    if share.is_empty() {
+                        Err(PathError::UncShareRequired)
+                    } else {
+                        Ok(RootKind::Unc)
                     }
-                    Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
-                        Ok(if crate::scan::platform::drive_is_remote(d) {
-                            RootKind::MappedNetwork
-                        } else {
-                            RootKind::Local
-                        })
-                    }
-                    _ => Err(PathError::Unparsable),
-                };
-            }
+                }
+                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
+                    Ok(if crate::scan::platform::drive_is_remote(d) {
+                        RootKind::MappedNetwork
+                    } else {
+                        RootKind::Local
+                    })
+                }
+                _ => Err(PathError::Unparsable),
+            };
         }
         Ok(RootKind::Local)
     }
