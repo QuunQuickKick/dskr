@@ -96,11 +96,13 @@
   います。
 - WSL (Debian) の疑似 TTY で非空フォルダの再帰削除、再スキャン、ツリー更新を
   確認しました。
-- CI run `47501251666` で lint / MSRV / Linux・macOS・Windows のテスト、
+- CI run `47502324231` で lint / MSRV / Linux・macOS・Windows のテスト、
   Linux の bind mount 起点拒否と再帰削除の C 相当テスト、Windows の
   ジャンクション / ディレクトリ symlink のリンク先保持、パッケージ生成が
   成功しました。これらは CI のランナーとフィクスチャによる結果で、実機検証
   とは区別します。
+- Release run `47502613427` で Linux tar.gz / .deb / .rpm、macOS universal2、
+  Windows zip を作成し、`v0.7.0` として公開しました。
 - 2026-12-05 に Windows 11 Home 25H2 (build 26200.9974) / ローカル NTFS /
   非管理者で Phase 2 を実機検証しました。`scripts\test-windows.ps1 -Manual`
   は 48 PASS / 0 FAIL / 0 SKIP、`cargo test --locked` は検証時点で 282 件
