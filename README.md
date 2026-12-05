@@ -110,13 +110,15 @@ verification are not deleted (fail-closed).
 - Without `--allow-recursive-delete`, folders can be deleted only when empty.
 - With `--allow-recursive-delete` (which requires `--allow-delete`), non-empty
   folders are deleted recursively through the OS standard `remove_dir_all`.
-  This is dangerous: Unix may cross mount points and delete mounted contents;
-  Windows removes reparse links rather than their targets in the current
+  This is dangerous: Unix may cross mount points and delete mounted contents
+  (contents may remain depending on traversal order); Windows removes reparse
+  links rather than their targets in the current
   implementation. There is no progress or cancellation, and dskr always rescans
   after success or failure.
 - Recursive deletion requires typing `delete`; root, protected paths, symlink /
   reparse targets, mount-point targets, and the scan root are refused.
-  Network / unknown filesystems and filtered scans are allowed with warnings.
+  On Windows, undetectable elevation is shown as a warning. Network / unknown
+  filesystems and filtered scans are allowed with warnings.
 - Symbolic links and junctions are not followed. Only the link itself can be
   deleted; descendants reached through a link are not deleted.
 - Windows handle-based deletion is verified only on Windows 11 / local NTFS.

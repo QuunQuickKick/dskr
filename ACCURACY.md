@@ -340,7 +340,8 @@ OS standard `std::fs::remove_dir_all`; it does not use the file-identity checks
 described above.
 
 - Unix may cross mount points and delete the contents of mounted filesystems,
-  even if removing the mount point itself fails (C).
+  even if removing the mount point itself fails (C). Depending on traversal
+  order, the contents may remain.
 - Windows removes the reparse link itself in the current implementation; the
   target volume / directory contents remain (B).
 - Root / administrator execution, existing protected paths, symlink / reparse
@@ -353,8 +354,9 @@ described above.
 - Child file identities are not verified. The target may be replaced between
   confirmation and deletion.
 - Partial deletion is possible. Progress and cancellation are not provided.
-- After success or failure, dskr rescans in a worker thread. If the rescan
-  fails at the root, the old tree is cleared and is not treated as current.
+- After success or failure, dskr rescans in a worker thread. The previous tree
+  is not shown during the rescan. If the rescan fails at the root, the tree stays
+  cleared and is not treated as current.
 
 ### Windows 11 handle-based deletion
 

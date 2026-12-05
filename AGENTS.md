@@ -97,8 +97,9 @@ Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担�
   TUI 専用とする。OS 標準の `std::fs::remove_dir_all` に委ね、Unix は C
   相当（マウント先の内容も削除され得る）、Windows は B とする。
   root / 管理者、保護パス、symlink / reparse 起点、マウントポイント起点は
-  ハード拒否する。ネットワーク / `Unknown` と
-  フィルタ走査は警告付きで許可する。子要素の FileId 照合は行わない。
+  ハード拒否する。Windows で管理者権限を判定できない場合は警告を表示する。
+  ネットワーク / `Unknown` とフィルタ走査は警告付きで許可する。子要素の
+  FileId 照合は行わない。
   削除後は必ず再スキャンする。詳細は
   [docs/recursive-delete.md](docs/recursive-delete.md) に従う。
 - **既定値はテスト済みの仕様:** 隠しファイル / フォルダは既定で表示・集計する。
@@ -152,8 +153,9 @@ Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担�
 ## 再帰削除（0.7.0）
 
 0.6.x までは通常ディレクトリの再帰削除を行わない。0.7.0 で OS 標準の
-`std::fs::remove_dir_all` を使う限定対応の再帰削除を追加した。Windows 11 /
-WSL / CI で検証済みで、設計の詳細は
+`std::fs::remove_dir_all` を使う限定対応の再帰削除を追加した。主要動作は
+Windows 11 / WSL / CI で検証済み。管理者権限の判定不能警告と状態不明表示は
+CI / 単体テストで確認している。設計の詳細は
 [docs/recursive-delete.md](docs/recursive-delete.md) に従う。
 
 ### 必須条件
@@ -162,7 +164,8 @@ WSL / CI で検証済みで、設計の詳細は
 - TUI 専用とし、ヘッドレス削除は提供しない。
 - 非空フォルダの確認では `delete` の入力を要求する。
 - root / 管理者権限、既存の保護パス、symlink / reparse point の起点、
-  マウントポイントの起点、走査ルートはハード拒否する。
+  マウントポイントの起点、走査ルートはハード拒否する。Windows で管理者権限を
+  判定できない場合は、確認画面で警告する。
 - ネットワーク / `Unknown` とフィルタ走査は、危険性を明示したうえで許可する。
 - Unix は C 相当（マウント先の内容も削除され得る。走査順により残る場合が
   ある）、Windows は B（reparse リンクだけを

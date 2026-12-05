@@ -480,11 +480,13 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   require typing `delete`.
 - Hard refusals: root / administrator, existing protected paths (OS root,
   system directories, home directory itself), target symlink / reparse point,
-  target mount point, and the scan root.
+  target mount point, and the scan root. If Windows administrator status cannot
+  be determined, the confirmation shows a warning.
 - Network / `Unknown` filesystems and filtered scans are allowed with prominent
   warnings. Counts and sizes may be lower than the actual deletion.
 - Unix may cross mount points and delete the contents of mounted filesystems,
-  even if removing the mount point itself fails.
+  even if removing the mount point itself fails. This depends on traversal
+  order; the contents may remain.
 - Windows removes reparse links (junctions / symlinks) themselves; the target is
   not deleted in the current implementation. Untested reparse types are not
   guaranteed.
@@ -493,8 +495,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 - No progress or cancellation. If the operation hangs, terminate the process.
   After a forced termination, run `reset` / `stty sane` (Linux / macOS) or
   reopen the terminal (Windows).
-- After success or failure, dskr rescans. If the rescan fails, the old tree is
-  cleared and is not treated as current.
+- After success or failure, dskr rescans. During the rescan the previous tree is
+  not shown. If the rescan fails, the tree stays cleared and is not treated as
+  current.
 - Partial deletion is possible; deleted items are not restored.
 
 ### Behavior and limitations (normal deletion)
