@@ -371,6 +371,12 @@ VHDX のディスクオブジェクトから得たパーティションだけを
 することはありません。DiskPart のスクリプトを ASCII で書くため、VHDX の
 パスは ASCII 文字に限定します。
 
+`Mount-DiskImage` は VHDX ファイルの ACL をマウントしたボリュームに
+引き継ぎます。VHDX は管理者シェルで作成するため、Setup は接続前に
+一時 VHDX ファイルへ `Authenticated Users` の変更権限を付与します。
+これは使い捨てのテスト VHDX に限った設定で、通常ユーザーでの TUI 確認を
+可能にするためのものです。
+
 非 NTFS の検証項目:
 
 - Unicode ファイル名と長いパス

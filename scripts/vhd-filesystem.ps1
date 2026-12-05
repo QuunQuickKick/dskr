@@ -330,6 +330,27 @@ function New-VhdFile {
     return [pscustomobject]@{ Ok = $true; Output = $result.Output; ExitCode = 0 }
 }
 
+# Mount-DiskImage は VHDX ファイルの ACL をマウントしたボリュームに
+# 引き継ぐ。通常ユーザーで TUI テストを実行できるよう、VHDX ファイルに
+# Authenticated Users の変更権限を付与する。テスト用の一時ディスクだけが対象。
+function Set-VhdFileAcl {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & icacls.exe $Path /grant '*S-1-5-11:(M)' /C | Out-Null
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code -ne 0) {
+        Write-Info ('VHDX の ACL を更新できませんでした (icacls exit ' + $code + ')')
+        return $false
+    }
+    return $true
+}
+
 function Mount-VhdFile {
     param([string]$Path)
     try {
@@ -429,6 +450,7 @@ function Invoke-Setup {
                 }
                 Write-Pass ('既存の VHDX を再利用します: ' + $existing.DriveLetter + ': ' + $volume.FileSystem)
                 Write-Info ('テストルート: ' + $existing.TestRoot)
+                Write-Info 'ACL 変更前の VHDX を再利用する場合、通常ユーザーで書き込めないことがあります。その場合は Teardown 後に再 Setup してください。'
                 return 0
             }
         }
@@ -445,7 +467,8 @@ function Invoke-Setup {
 
     if ($DryRun) {
         Write-Info ('作成予定: ' + $vhd)
-        Write-Info 'diskpart create vdisk -> Mount-DiskImage -> Initialize-Disk -> New-Partition -> Format-Volume'
+        Write-Info 'diskpart create vdisk -> ACL -> Mount-DiskImage -> Initialize-Disk -> New-Partition -> Format-Volume'
+        Write-Info 'ACL: Authenticated Users に変更権限を付与'
         Write-Info ('ファイルシステム: ' + $FileSystem + ' / cluster=' + $ClusterKB + 'KB')
         Write-Pass 'DryRun: 変更していません'
         return 0
@@ -480,6 +503,13 @@ function Invoke-Setup {
         return 1
     }
     Write-Pass ('VHDX: ' + (Split-Path -Leaf $vhd))
+
+    Write-Step 'VHDX の ACL を設定'
+    if (Set-VhdFileAcl -Path $vhd) {
+        Write-Pass '通常ユーザーから VHDX を書き込み可能に設定'
+    } else {
+        Write-Skip 'VHDX の ACL を設定できませんでした (通常ユーザーの書き込みは失敗する可能性があります)'
+    }
 
     Write-Step 'VHDX を接続'
     if (-not (Mount-VhdFile -Path $vhd)) {
@@ -566,14 +596,12 @@ function Invoke-Setup {
         if (-not (Test-Path -LiteralPath $probe)) { throw 'テストルートに書き込めません' }
         Remove-Item -LiteralPath $probe -Force
         if ($volume.FileSystem -ieq 'NTFS') {
-            $account = $env:USERNAME
-            if (-not [string]::IsNullOrEmpty($env:USERDOMAIN)) {
-                $account = $env:USERDOMAIN + '\' + $env:USERNAME
-            }
+            # 通常ユーザーで TUI テストを実行できるよう、一時 VHDX の
+            # テストルートに Authenticated Users のフルコントロールを付与する。
             $previous = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                & icacls.exe $testRoot /grant ($account + ':(OI)(CI)F') /T /C | Out-Null
+                & icacls.exe $testRoot /grant '*S-1-5-11:(OI)(CI)F' /T /C | Out-Null
             } finally {
                 $ErrorActionPreference = $previous
             }
