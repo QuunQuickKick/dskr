@@ -96,6 +96,7 @@ $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 $script:BuildScript = Join-Path $script:RepoRoot 'scripts\build-windows.ps1'
 $script:Version = ''
 $script:TempRoot = $null
+$script:PackageRoot = $null
 $script:ZipPath = $null
 $script:PkgRoot = $null
 $script:PassCount = 0
@@ -353,6 +354,10 @@ function Initialize-Harness {
     Write-LogLine ('dskr Windows harness v' + $script:Version)
     Write-LogLine ('Started: ' + (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss'))
 
+    # パッケージは常に C: の %TEMP% に展開する。テストデータだけを
+    # -TestRoot (VHDX 上の非 NTFS など) に置く。
+    $script:PackageRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dskr-package-' + [guid]::NewGuid().ToString('N'))
+
     $script:TestRootProvided = -not [string]::IsNullOrEmpty($TestRoot)
     if ($script:TestRootProvided) {
         if ($TestRoot.StartsWith('\\') -or $TestRoot.StartsWith('//')) {
@@ -515,12 +520,26 @@ function Expand-Package {
         return
     }
     Write-Step 'zip の内容を検証'
-    $dest = Join-Path $script:TempRoot 'package'
+    # パッケージは C: の %TEMP% に展開する。非 NTFS の VHDX 上に
+    # dskr.exe を展開すると、環境によってアクセスが拒否されるため。
+    $dest = $script:PackageRoot
     New-Item -ItemType Directory -Path $dest -Force | Out-Null
+    $probe = Join-Path $dest 'probe.txt'
     try {
-        Expand-Archive -Path $script:ZipPath -DestinationPath $dest -Force
+        Set-Content -Path $probe -Value 'probe' -NoNewline -Encoding ASCII
+        Remove-Item -LiteralPath $probe -Force
+    } catch {
+        Write-Fail ('パッケージ展開先に書き込めません: ' + $_.Exception.Message)
+        return
+    }
+    try {
+        Expand-Archive -Path $script:ZipPath -DestinationPath $dest -Force -ErrorAction Stop
     } catch {
         Write-Fail ('zip を展開できません: ' + $_.Exception.Message)
+        Write-Info ('type: ' + $_.Exception.GetType().FullName)
+        if ($null -ne $_.Exception.InnerException) {
+            Write-Info ('inner: ' + $_.Exception.InnerException.Message)
+        }
         return
     }
 
@@ -1262,6 +1281,14 @@ function Test-ManualDeletion {
     }
 }
 
+function Remove-PackageDirectory {
+    if ($null -eq $script:PackageRoot) { return }
+    if (-not (Test-Path -LiteralPath $script:PackageRoot)) { return }
+    try {
+        Remove-Item -LiteralPath $script:PackageRoot -Recurse -Force -ErrorAction Stop
+    } catch { }
+}
+
 function Remove-TempDirectory {
     if ($null -eq $script:TempRoot) { return }
     if (-not (Test-Path -LiteralPath $script:TempRoot)) { return }
@@ -1327,6 +1354,7 @@ try {
             Write-Host ('ログ: ' + $leaf + ' (指定した出力先)')
         }
     }
+    Remove-PackageDirectory
     if (-not $KeepTemp) {
         Remove-TempDirectory
     } elseif ($null -ne $script:TempRoot) {
