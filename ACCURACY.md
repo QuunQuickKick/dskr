@@ -340,10 +340,10 @@ OS standard `std::fs::remove_dir_all`; it does not use the file-identity checks
 described above.
 
 - Unix may cross mount points and delete the contents of mounted filesystems,
-  even if removing the mount point itself fails (C). Depending on traversal
-  order, the contents may remain.
+  even if removing the mount point itself fails. Depending on traversal order,
+  the contents may remain.
 - Windows removes the reparse link itself in the current implementation; the
-  target volume / directory contents remain (B).
+  target volume / directory contents remain.
 - Root / administrator execution, existing protected paths, symlink / reparse
   roots, mount-point roots, and the scan root are refused. If Windows
   administrator status cannot be determined, the confirmation shows a warning

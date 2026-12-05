@@ -5,9 +5,9 @@
 - Windows のハンドルベース削除は **Windows 11 / ローカル NTFS** のみを対象とする。
   Windows 全般で安全に削除できるものではない。
 - 非空フォルダの再帰削除は TUI 専用で、`--allow-delete` と
-  `--allow-recursive-delete` の両方を必要とする。Unix は C 相当（マウント先の
-  内容も削除され得る。走査順により残る場合がある）、Windows は B
-  （reparse point のリンクを削除し、ターゲットは残す）。
+  `--allow-recursive-delete` の両方を必要とする。
+  - Unix: マウント先の内容も削除される場合がある。走査順により残る場合もある。
+  - Windows: reparse point のリンク自体を削除し、リンク先は残す。
 - 対象外: Windows 10、ReFS、FAT、exFAT、UNC / ネットワークドライブ、
   ヘッドレス削除、未対応の再解析ポイント。
 - Windows の削除機能に触れないリリースでも、利用者に影響する対象環境・制限を
@@ -47,9 +47,10 @@
 - Windows handle-based deletion applies to **Windows 11 / local NTFS only**.
   It is not a general Windows deletion guarantee.
 - Recursive deletion of non-empty folders is TUI-only and requires both
-  `--allow-delete` and `--allow-recursive-delete`. On Unix it is C-like
-  (mounted contents may also be deleted, depending on traversal order); on
-  Windows it is B (reparse links are removed, targets remain).
+  `--allow-delete` and `--allow-recursive-delete`.
+  - Unix: mounted contents may also be deleted; depending on traversal order,
+    they may remain.
+  - Windows: reparse links are removed, but their targets remain.
 - Out of scope: Windows 10, ReFS, FAT, exFAT, UNC / network drives, headless
   deletion, and unsupported reparse points.
 - Even for releases that do not touch deletion, list user-visible environment
