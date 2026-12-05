@@ -6,10 +6,13 @@
 #![cfg(target_os = "linux")]
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use dskr::delete::{remove_target, DeleteError};
+use dskr::recursive_delete::{assess, RecursiveDeleteBlock, RecursiveDeleteOptions};
 use dskr::scan::node::NodeKind;
 use dskr::scan::platform;
+use dskr::scan::{Node, ScanOutcome, Tree};
 
 fn id_of(path: &std::path::Path) -> dskr::scan::node::FileId {
     let md = std::fs::symlink_metadata(path).expect("メタデータを取得できる");
@@ -49,4 +52,50 @@ fn mount_boundaries_are_not_crossed() {
         );
         assert!(empty.exists(), "マウントポイントが削除された");
     }
+}
+
+#[test]
+fn bind_mount_root_is_refused_by_recursive_delete() {
+    let Some(root) = std::env::var_os("DSKR_MOUNT_TEST_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let bind = root.join("parent").join("bind_mnt");
+    if !bind.exists() {
+        return;
+    }
+
+    let mut tree = Tree::with_root(bind.as_os_str().to_owned(), 0);
+    tree.push_child_capped(0, Node::dir("victim".into(), 0, 1, 0), 100)
+        .unwrap();
+    tree.aggregate();
+    let outcome = ScanOutcome {
+        tree,
+        errors: Vec::new(),
+        hardlink_groups: Default::default(),
+        truncated: false,
+        cancelled: false,
+        entries: 1,
+        dirs: 1,
+        error_count: 0,
+        bytes_alloc: 0,
+        bytes_logical: 0,
+        elapsed: Duration::from_millis(1),
+        root: bind.clone(),
+    };
+    let victim = outcome.tree.node(outcome.tree.root).children[0];
+
+    let assessment = assess(
+        &bind,
+        victim,
+        &outcome.tree,
+        &outcome,
+        RecursiveDeleteOptions::default(),
+        false,
+        false,
+    );
+    assert_eq!(
+        assessment.block,
+        Some(RecursiveDeleteBlock::MountPointTarget)
+    );
 }
