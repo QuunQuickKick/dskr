@@ -1092,6 +1092,7 @@ function Test-ManualDeletion {
     $target = Join-Path $manual 'target'
     $junction = Join-Path $manual 'junction'
     $recursiveDir = Join-Path $manual 'recursive-dir'
+    $recursiveNormal = Join-Path $manual 'recursive-normal'
     $recursiveJunction = Join-Path $recursiveDir 'junction'
     $recursiveReadonly = Join-Path $recursiveDir 'readonly.txt'
     New-Item -ItemType Directory -Path $manual -Force | Out-Null
@@ -1099,7 +1100,9 @@ function Test-ManualDeletion {
     New-Item -ItemType Directory -Path $nonEmpty -Force | Out-Null
     New-Item -ItemType Directory -Path $hiddenDir -Force | Out-Null
     New-Item -ItemType Directory -Path $recursiveDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $recursiveNormal -Force | Out-Null
     Set-Content -Path (Join-Path $nonEmpty 'child.txt') -Value 'x' -NoNewline
+    Set-Content -Path (Join-Path $recursiveNormal 'normal.txt') -Value 'x' -NoNewline
     Set-Content -Path $file -Value 'x' -NoNewline
     Set-Content -Path $hiddenFile -Value 'x' -NoNewline
     Set-Content -Path $systemFile -Value 'x' -NoNewline
@@ -1240,7 +1243,8 @@ function Test-ManualDeletion {
 
     Write-Host ''
     Write-Host '次に再帰削除を確認します。' -ForegroundColor Cyan
-    Write-Host '  - recursive-dir: d -> delete と入力 -> Enter'
+    Write-Host '  - recursive-normal: d -> delete と入力 -> Enter (通常の再帰削除)'
+    Write-Host '  - recursive-dir: d -> delete と入力 -> Enter (読み取り専用の制限を確認)'
     Write-Host '  - 確認画面の Windows B 警告、部分削除、中止不可を確認'
     if (-not $script:IsNtfs) {
         Write-Host '  - NTFS 以外では reparse point はありませんが、Windows 共通の警告を確認'
@@ -1264,6 +1268,12 @@ function Test-ManualDeletion {
         Write-Pass 'TUI: 再帰削除を正常終了'
     } else {
         Write-Fail ('TUI: 再帰削除が正常終了しませんでした (exit ' + $tuiExit + ')')
+    }
+
+    if (-not (Test-Path $recursiveNormal)) {
+        Write-Pass 'TUI: 通常の非空フォルダを再帰削除'
+    } else {
+        Write-Fail 'TUI: recursive-normal が残っています (TUI が表示・操作されていない可能性)'
     }
 
     if (-not (Test-Path $recursiveDir)) {
