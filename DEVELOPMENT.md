@@ -380,6 +380,12 @@ refuses system / boot disks. It never formats by drive letter. The VHDX path is
 restricted to ASCII characters because DiskPart script files are written as
 ASCII.
 
+`Mount-DiskImage` applies the VHDX file ACL to the mounted volume. Because the
+VHDX is created from an administrator shell, Setup grants `Authenticated Users`
+Modify on the temporary VHDX file before mounting it. This is limited to the
+disposable test VHDX and is what allows the manual TUI checks to run from a
+non-elevated shell.
+
 The non-NTFS checks include:
 
 - Unicode file names and long paths.
