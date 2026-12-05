@@ -85,7 +85,11 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         let secs = p.elapsed().as_secs_f64().max(0.001);
         let entries = p.entries.load(std::sync::atomic::Ordering::Relaxed);
         let rate = entries as f64 / secs;
-        let status = crate::l10n::tui::scan_status(app.locale, app.paused, app.cancel_requested);
+        let status = if app.post_delete_rescan {
+            labels.status_rescanning
+        } else {
+            crate::l10n::tui::scan_status(app.locale, app.paused, app.cancel_requested)
+        };
         let line = format!(
             "{}  {} {}  {} / {}  {} {}  {}  ({}{})",
             status,
@@ -105,8 +109,13 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
             labels.seconds_short,
         );
         lines.push(Line::from(fit_width(&line, area.width as usize)));
+        let hint = if app.post_delete_rescan {
+            labels.rescan_hint
+        } else {
+            labels.scan_hint
+        };
         lines.push(Line::from(Span::styled(
-            fit_width(labels.scan_hint, area.width as usize),
+            fit_width(hint, area.width as usize),
             Style::new().fg(Color::DarkGray),
         )));
     } else if let Some(out) = app.outcome.as_ref() {
@@ -221,6 +230,8 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
         let labels = crate::l10n::tui::labels(app.locale);
         let msg = if app.deleting {
             labels.body_deleting
+        } else if app.post_delete_rescan {
+            labels.body_rescanning
         } else if app.scanning {
             labels.body_scanning
         } else {
@@ -500,6 +511,9 @@ fn footer_hints(app: &App, width: usize) -> String {
     let labels = crate::l10n::tui::labels(app.locale);
     if app.deleting {
         return labels.footer_deleting.to_string();
+    }
+    if app.post_delete_rescan {
+        return labels.footer_rescanning.to_string();
     }
     if app.scanning {
         return if app.paused {
@@ -1791,6 +1805,21 @@ mod tests {
         let enabled: String = enabled.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(enabled.contains("[d]削除"), "{enabled}");
         assert!(enabled.contains("削除:有効"), "{enabled}");
+    }
+
+    #[test]
+    fn auto_rescan_shows_non_cancellable_hint() {
+        let mut app = test_app();
+        app.scanning = true;
+        app.post_delete_rescan = true;
+
+        let text = render(&mut app, 120, 20);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+
+        assert!(compact.contains("再スキャン中"), "{compact}");
+        assert!(compact.contains("中止できません"), "{compact}");
+        assert!(!compact.contains("Space:一時停止"), "{compact}");
+        assert!(!compact.contains("q:中止"), "{compact}");
     }
 
     #[test]
