@@ -342,24 +342,33 @@ the exFAT / FAT32 code paths are exercised through the normal Windows APIs.
 Hyper-V and `New-VHD` are not required; `diskpart` and the Storage module are
 enough. Setup, attach, format, and detach require an administrator shell.
 
-Automated run (administrator shell):
+Quick start:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-filesystems.ps1 `
-  -FileSystems NTFS,exFAT,FAT32 -ClusterKB 0 -Force
+# Automated checks (administrator shell)
+test-windows-fs.cmd -FileSystems NTFS,exFAT,FAT32 -Force
+
+# Manual TUI checks (normal user shell; Setup / Teardown use UAC)
+test-windows-fs.cmd -FileSystems exFAT,FAT32 -Manual -Force
 ```
 
-The orchestrator builds the package once, creates one VHDX per profile, runs
-`scripts\test-windows.ps1` with `-TestRoot X:\dskr-test` and
-`-ExpectedFileSystem <fs>`, then tears the VHDX down. With `-KeepAttached`,
-teardown is skipped and the command for the non-elevated TUI run is printed.
-ReFS is included in the script, but Windows 11 Home and Pro cannot create ReFS
-volumes; it is skipped with a reason. ReFS can be verified only on Windows 11 Pro for Workstations,
-Enterprise, or Windows Server.
+`test-windows-fs.cmd` is a wrapper for
+`scripts\test-windows-filesystems.ps1`. The orchestrator builds the package
+once, creates one VHDX per profile, runs the VHD-specific
+`tests\windows_fs.rs`, runs `scripts\test-windows.ps1` with `-TestRoot` and
+`-ExpectedFileSystem`, then tears the VHDX down.
 
-For manual TUI deletion checks, keep the VHDX attached and run the harness from
-a **non-elevated** shell. Recursive deletion is hard-refused when the process
-is elevated.
+With `-Manual`, run the command from a **normal user shell**. The orchestrator
+elevates only Setup and Teardown through UAC; the harness and the TUI run
+non-elevated, because recursive deletion is hard-refused in an elevated process.
+Do not run `-Manual` from an administrator shell.
+
+With `-KeepAttached`, teardown is skipped. Without `-Manual`, run from an
+administrator shell. ReFS is included in the script, but Windows 11 Home and Pro
+cannot create ReFS volumes; it is skipped with a reason. ReFS can be verified
+only on Windows 11 Pro for Workstations, Enterprise, or Windows Server.
+
+For troubleshooting, the individual steps are:
 
 ```powershell
 # Administrator shell
@@ -398,8 +407,9 @@ The non-NTFS checks include:
 - Stable FileId when the filesystem provides one; otherwise deletion remains
   refused safely.
 
-`tests/windows_fs.rs` runs these checks when `DSKR_TEST_ROOT` and
-`DSKR_TEST_FS` are set:
+`tests/windows_fs.rs` is run automatically by the orchestrator for each
+profile. To run it alone for debugging, set `DSKR_TEST_ROOT` and
+`DSKR_TEST_FS` while the VHDX is attached:
 
 ```powershell
 $env:DSKR_TEST_ROOT = "X:\dskr-test"

@@ -40,6 +40,10 @@
     状態ファイルの出力先。省略時は
     %ProgramData%\dskr-vhd\state-<fs>-<cluster>.json。
 
+.PARAMETER LogPath
+    ログファイルの出力先。省略時は
+    %TEMP%\dskr-harness\vhd-<fs>-<cluster>-<timestamp>.log。
+
 .PARAMETER Force
     確認プロンプトを省略する。
 
@@ -71,6 +75,8 @@ param(
     [string]$VhdPath = '',
 
     [string]$StatePath = '',
+
+    [string]$LogPath = '',
 
     [switch]$Force,
 
@@ -105,7 +111,11 @@ if (-not [string]::IsNullOrEmpty($StatePath)) {
 }
 
 $script:LogDir = Join-Path ([System.IO.Path]::GetTempPath()) 'dskr-harness'
-$script:LogPath = Join-Path $script:LogDir ('vhd-' + $script:Profile + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+if (-not [string]::IsNullOrEmpty($LogPath)) {
+    $script:LogPath = [System.IO.Path]::GetFullPath($LogPath)
+} else {
+    $script:LogPath = Join-Path $script:LogDir ('vhd-' + $script:Profile + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+}
 
 # ログ・コンソールにローカルのユーザー名・PC 名・絶対パスを残さない。
 function Protect-Text {
