@@ -15,6 +15,12 @@
   `GetCompressedFileSizeW` 互換の値を維持し、非 NTFS は
   `FILE_STANDARD_INFO.AllocationSize` を使います。
 
+### ドキュメント
+
+- Windows の exFAT / FAT32 では、読み取り専用ファイルを含む再帰削除が
+  アクセス拒否で失敗し、読み取り専用ファイルが残ることがある既知の制限を
+  USAGE / ACCURACY / docs/recursive-delete.md に追記しました。
+
 ## [0.7.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.0) (2026-12-05)
 
 ### 追加

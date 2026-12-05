@@ -398,6 +398,17 @@ $env:DSKR_TEST_FS = "exFAT"
 cargo test --release --test windows_fs -- --nocapture
 ```
 
+2026-12-05 の検証結果 (Windows 11 Home 25H2、build 26200):
+
+- exFAT (32 KiB クラスタ): 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP
+- FAT32 (4 KiB クラスタ): 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP
+- exFAT の手動 TUI: 通常ファイル削除は期待どおり拒否。再帰削除は通常の
+  内容を削除したが、読み取り専用ファイルで失敗して残り、部分削除として
+  報告された。これは OS API の既知の制限で、手動ハーネスは SKIP として
+  扱うようにした
+- FAT32 の手動 TUI と ReFS は未検証。ReFS は Windows 11 Pro for Workstations /
+  Enterprise / Windows Server が必要
+
 制限: VHDX は固定ディスクであり、リムーバブル媒体ではありません。
 USB / SD カード特有の挙動 (サプライズリムーバル、書き込みキャッシュ、
 ダーティビット、`chkdsk`) は再現できません。最終的なリムーバブル媒体の

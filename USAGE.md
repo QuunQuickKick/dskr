@@ -665,6 +665,10 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   documented warnings.
 - Check the Windows read-only attribute, permissions, and network share
   permissions.
+- On Windows exFAT / FAT32, recursive deletion can fail with access denied when
+  the tree contains a read-only file. dskr does not clear the read-only
+  attribute; the read-only file may remain (known limitation). Clear the
+  attribute before deleting if necessary.
 - If the final state of a deletion is unknown, restart dskr to check the latest
   state. No automatic retry is performed.
 
