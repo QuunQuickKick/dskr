@@ -11,6 +11,8 @@ use super::node::FileId;
 use crate::cli::IoPriority;
 #[cfg(unix)]
 use crate::cli::IoPriority;
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::HANDLE;
 
 /// ファイル自体のサイズ情報。割当サイズとハードリンク重複排除用のキー。
 ///
@@ -32,8 +34,8 @@ pub struct FileSizeInfo {
 ///
 /// - Unix: メタデータのみ (追加のシステムコールなし)。`st_blocks × 512`。
 /// - Windows: 割当サイズとハードリンクキーを 1 回の `CreateFileW` で取得し、
-///   失敗時・不審な値時は従来の `GetCompressedFileSizeW` にフォールバックする。
-///   `DSKR_NO_MERGED_HANDLE` を設定すると常に従来経路を使う。
+///   失敗時・不審な値時は別ハンドルの `AllocationSize` にフォールバックする。
+///   `DSKR_NO_MERGED_HANDLE` を設定すると常にフォールバック経路を使う。
 pub fn file_size_info(
     md: &Metadata,
     path: &Path,
@@ -83,7 +85,7 @@ pub fn file_size_info(
     }
 }
 
-/// 従来経路 (GetCompressedFileSizeW + ハンドルオープン)。
+/// フォールバック経路 (別ハンドルで AllocationSize を取得)。
 #[cfg(windows)]
 fn fallback_size_info(
     md: &Metadata,
@@ -93,7 +95,7 @@ fn fallback_size_info(
     want_identity: bool,
 ) -> FileSizeInfo {
     let (alloc, alloc_exact) = if want_alloc {
-        match get_compressed_size(path) {
+        match allocation_size_by_path(path, md.len()) {
             Some(a) => (a, true),
             None => (md.len(), false),
         }
@@ -133,9 +135,9 @@ fn file_size_info_by_handle(
 ) -> Option<FileSizeInfo> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FileCompressionInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-        BY_HANDLE_FILE_INFORMATION, FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_EXISTING,
     };
 
     // 属性問い合わせのみ。FILE_READ_ATTRIBUTES はデータ読み出しを含まないため
@@ -158,6 +160,7 @@ fn file_size_info_by_handle(
 
     let mut hardlink = None;
     let mut id = None;
+    let mut volume_serial = None;
     if want_hardlink || want_identity {
         let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
@@ -167,6 +170,7 @@ fn file_size_info_by_handle(
             }
             return None;
         }
+        volume_serial = Some(info.dwVolumeSerialNumber as u64);
         let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
         if index == 0 {
             unsafe {
@@ -189,29 +193,11 @@ fn file_size_info_by_handle(
     let mut alloc = md.len();
     let mut alloc_exact = false;
     if want_alloc {
-        let mut comp: FILE_COMPRESSION_INFO = unsafe { std::mem::zeroed() };
-        let ok = unsafe {
-            GetFileInformationByHandleEx(
-                handle,
-                FileCompressionInfo,
-                &mut comp as *mut FILE_COMPRESSION_INFO as *mut core::ffi::c_void,
-                std::mem::size_of::<FILE_COMPRESSION_INFO>() as u32,
-            )
-        };
+        let a = allocation_size_from_handle(handle, volume_serial, md.len());
         unsafe {
             let _ = CloseHandle(handle);
         }
-        if ok == 0 {
-            return None;
-        }
-        let a = comp.CompressedFileSize.max(0) as u64;
-        // 不審な値 (空ファイルなのに 0 以外、見かけサイズ + 4MiB を超える値) は
-        // 従来経路で取り直す。
-        let logical = md.len();
-        if (logical == 0 && a != 0) || a > logical.saturating_add(4 << 20) {
-            return None;
-        }
-        alloc = a;
+        alloc = a?;
         alloc_exact = true;
     } else {
         unsafe {
@@ -847,7 +833,172 @@ fn to_wide(p: &Path) -> Vec<u16> {
         .collect()
 }
 
+/// ハンドルのファイルシステム名から NTFS かどうかを判定する。
+#[cfg(windows)]
+fn filesystem_is_ntfs(handle: HANDLE) -> Option<bool> {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+
+    let mut name = [0u16; 32];
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            handle,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    Some(String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("NTFS"))
+}
+
+/// ハンドルが NTFS ボリューム上のものかを判定する。結果はボリューム単位で
+/// キャッシュする。判定できない場合は None。
+#[cfg(windows)]
+fn is_ntfs_volume(handle: HANDLE, volume: u64) -> Option<bool> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<HashMap<u64, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(value) = map.get(&volume) {
+            return Some(*value);
+        }
+    }
+
+    let is_ntfs = filesystem_is_ntfs(handle)?;
+    if let Ok(mut map) = cache.lock() {
+        map.insert(volume, is_ntfs);
+    }
+    Some(is_ntfs)
+}
+
+/// FileCompressionInfo.CompressedFileSize による従来の割当サイズ。
+///
+/// NTFS の圧縮 / スパースを反映する。非 NTFS では論理サイズを返すことがある。
+#[cfg(windows)]
+fn compressed_file_size_from_handle(handle: HANDLE, logical: u64) -> Option<u64> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileCompressionInfo, GetFileInformationByHandleEx, FILE_COMPRESSION_INFO,
+    };
+
+    let mut info: FILE_COMPRESSION_INFO = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileCompressionInfo,
+            &mut info as *mut FILE_COMPRESSION_INFO as *mut core::ffi::c_void,
+            std::mem::size_of::<FILE_COMPRESSION_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let size = info.CompressedFileSize.max(0) as u64;
+    if (logical == 0 && size != 0) || size > logical.saturating_add(4 << 20) {
+        return None;
+    }
+    Some(size)
+}
+
+/// FILE_STANDARD_INFO.AllocationSize による割当サイズ。
+///
+/// FAT / exFAT でもクラスタ丸め後の実割当を返す。
+#[cfg(windows)]
+fn standard_allocation_from_handle(handle: HANDLE, logical: u64) -> Option<u64> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileStandardInfo, GetFileInformationByHandleEx, FILE_STANDARD_INFO,
+    };
+
+    let mut info: FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileStandardInfo,
+            &mut info as *mut FILE_STANDARD_INFO as *mut core::ffi::c_void,
+            std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+        )
+    };
+    if ok == 0 || info.AllocationSize < 0 {
+        return None;
+    }
+    let size = info.AllocationSize as u64;
+    // AllocationSize は OS が返す実割当なので、空ファイル以外はそのまま使う。
+    if logical == 0 && size != 0 {
+        return None;
+    }
+    Some(size)
+}
+
+/// ハンドルからファイルシステムに適した割当サイズを取得する。
+///
+/// NTFS は従来の FileCompressionInfo、非 NTFS は AllocationSize を使う。
+/// ファイルシステムを判定できない場合は従来経路にフォールバックする。
+#[cfg(windows)]
+fn allocation_size_from_handle(handle: HANDLE, volume: Option<u64>, logical: u64) -> Option<u64> {
+    let ntfs = match volume {
+        Some(serial) => is_ntfs_volume(handle, serial),
+        None => filesystem_is_ntfs(handle),
+    };
+    match ntfs {
+        Some(true) => compressed_file_size_from_handle(handle, logical),
+        Some(false) => standard_allocation_from_handle(handle, logical),
+        None => compressed_file_size_from_handle(handle, logical),
+    }
+}
+
+/// 別ハンドルで割当サイズを取得する (フォールバック経路)。
+#[cfg(windows)]
+fn allocation_size_by_path(path: &Path, logical: u64) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+
+    let wide = to_wide(path);
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        return None;
+    }
+    let mut basic: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let volume = if unsafe { GetFileInformationByHandle(handle, &mut basic) } != 0
+        && basic.dwVolumeSerialNumber != 0
+    {
+        Some(basic.dwVolumeSerialNumber as u64)
+    } else {
+        None
+    };
+    let size = allocation_size_from_handle(handle, volume, logical);
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    size
+}
+
 /// GetCompressedFileSizeW による占有サイズ (スパース/圧縮を反映)。
+///
+/// 非 NTFS では論理サイズを返すことがあるため、本番の割当サイズには
+/// [`allocation_size_from_handle`] / [`allocation_size_by_path`] を使う。
+/// この関数は旧経路との比較テスト用。
 #[cfg(windows)]
 pub fn get_compressed_size(path: &Path) -> Option<u64> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_SUCCESS};

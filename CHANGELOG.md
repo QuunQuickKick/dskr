@@ -6,6 +6,15 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [Unreleased]
+
+### 修正
+
+- Windows の exFAT / FAT32 で `allocated` がクラスタ丸めされず、見かけの
+  サイズになっていた問題を修正しました。NTFS は従来の
+  `GetCompressedFileSizeW` 互換の値を維持し、非 NTFS は
+  `FILE_STANDARD_INFO.AllocationSize` を使います。
+
 ## [0.7.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.0) (2026-12-05)
 
 ### 追加

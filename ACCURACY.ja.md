@@ -14,7 +14,7 @@ dskr は次の2種類を別々に集計します。
 
 | 名前 | 意味 | 主な取得方法 |
 |---|---|---|
-| allocated (ディスク使用量) | 実際にディスク上で占有している量 | Unix: `st_blocks × 512` / Windows: 圧縮後サイズ |
+| allocated (ディスク使用量) | 実際にディスク上で占有している量 | Unix: `st_blocks × 512` / Windows: 割当サイズ |
 | logical (見かけのサイズ) | ファイル長として見えるサイズ | ファイルのメタデータ上の長さ |
 
 レポートの「合計」は `--metric` で選んだ方を使います。JSON / CSV には両方が
@@ -29,7 +29,11 @@ dskr は次の2種類を別々に集計します。
 ### Windows
 
 - NTFS 圧縮・スパースファイルは、圧縮後／実占有サイズを allocated として扱います。
-- 通常ファイルは `GetCompressedFileSizeW` 相当の値を使います。
+- NTFS は `GetCompressedFileSizeW` と同じ割当サイズを使います。NTFS 圧縮・
+  スパースファイルも反映します。
+- exFAT / FAT32 は `FILE_STANDARD_INFO.AllocationSize` を使います。これは
+  クラスタ丸め後の割当サイズです。`GetCompressedFileSizeW` はこれらの
+  ファイルシステムでは見かけのサイズを返すため、allocated には使いません。
 
 ### 取得できなかった場合
 
