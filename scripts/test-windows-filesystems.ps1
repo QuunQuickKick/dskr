@@ -262,6 +262,24 @@ function Show-Tail {
 }
 
 # 通常ユーザーのシェルから Setup / Teardown だけを UAC で昇格して実行する。
+# 手動 TUI 用。標準出力をパイプせず、現在のコンソールを共有して起動する。
+function Invoke-ChildPowerShellInteractive {
+    param([string[]]$Arguments)
+    $exe = Get-PowerShellExe
+    $full = @('-NoProfile', '-ExecutionPolicy', 'Bypass') + $Arguments
+    $quoted = ($full | ForEach-Object { Quote-Arg ([string]$_) }) -join ' '
+    Write-LogLine ('interactive: ' + $exe + ' ' + $quoted)
+    try {
+        $proc = Start-Process -FilePath $exe -ArgumentList $quoted -NoNewWindow -Wait -PassThru -ErrorAction Stop
+        $code = $proc.ExitCode
+        if ($null -eq $code) { $code = 1 }
+        return [int]$code
+    } catch {
+        Write-Fail ('対話プロセスを起動できません: ' + $_.Exception.Message)
+        return 1
+    }
+}
+
 function Invoke-ElevatedPowerShell {
     param([string[]]$Arguments, [string]$Label = '')
     $exe = Get-PowerShellExe
@@ -500,7 +518,11 @@ foreach ($fs in $FileSystems) {
             # ホストの cargo test はビルド時または SkipBuild 時に 1 回だけ実行する。
             $harnessArgs += '-SkipTests'
             if ($Manual) { $harnessArgs += '-Manual' }
-            $harnessCode = Invoke-ChildPowerShell -Arguments $harnessArgs
+            if ($Manual) {
+                $harnessCode = Invoke-ChildPowerShellInteractive -Arguments $harnessArgs
+            } else {
+                $harnessCode = Invoke-ChildPowerShell -Arguments $harnessArgs
+            }
             if ($harnessCode -eq 0) {
                 Write-Pass ('ハーネス: ' + $profile)
             } else {
