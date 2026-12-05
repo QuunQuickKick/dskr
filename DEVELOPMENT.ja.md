@@ -428,7 +428,10 @@ cargo test --release --test windows_fs -- --nocapture
   `recursive-dir` は読み取り専用の `readonly.txt` で停止し、部分削除として
   報告され、読み取り専用ファイルが残った。これは OS API の既知の制限で、
   手動ハーネスは SKIP として扱う
-- NTFS の基準テストは自動オーケストレーターで PASS
+- NTFS の基準テスト (VHDX): 自動ハーネス 33 PASS / 0 FAIL / 4 SKIP、
+  VHD 上の Rust テスト 6 PASS、手動 TUI 47 PASS / 0 FAIL / 3 SKIP。
+  手動確認は隠しファイル / フォルダ、ジャンクション、リンク先の保持、
+  通常 / 再帰削除、読み取り専用ファイルを含む
 - ReFS は未検証。Windows 11 Pro for Workstations / Enterprise /
   Windows Server が必要
 
