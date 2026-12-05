@@ -12,7 +12,7 @@ use crate::output::{self, OutputFormat, OutputOptions};
 use crate::path::RootKind;
 use crate::recursive_delete::{self, RecursiveDeleteInfo, RecursiveDeleteOptions};
 use crate::report;
-use crate::scan::engine::{Control, ControlState, Progress, ScanOutcome};
+use crate::scan::engine::{Control, ControlState, Progress, ScanErrorKind, ScanOutcome};
 use crate::scan::node::{FileId, NodeKind, Tree};
 use crate::sort::{self, SortDir, SortField};
 
@@ -122,6 +122,16 @@ pub struct App {
     pub export_dir: PathBuf,
     pub export_ts: String,
     pub scanning: bool,
+    /// 再帰削除ワーカーが実行中。進捗と中止は提供しない。
+    pub deleting: bool,
+    /// 再帰削除後の自動再スキャン中。キャンセル不可。
+    pub post_delete_rescan: bool,
+    /// 再帰削除ワーカーの対象。完了メッセージに使う。
+    pub deleting_path: Option<PathBuf>,
+    /// 再帰削除の結果。再スキャン完了後に表示する。
+    pub pending_delete_message: Option<String>,
+    /// メインループが取り出して削除ワーカーを起動する要求。
+    pub recursive_delete_request: Option<PathBuf>,
     pub cancel_requested: bool,
     pub paused: bool,
     pub quit: bool,
@@ -201,6 +211,32 @@ fn delete_error_message(locale: Locale, path: &Path, err: &delete::DeleteError) 
     crate::l10n::delete_error_message(locale, path, err)
 }
 
+/// 再帰削除後の再スキャンが失敗したか。
+///
+/// ルートの列挙失敗とワーカーの異常終了だけを失敗として扱う。子孫の
+/// メタデータ取得失敗などは部分的な結果として扱い、ツリー全体を捨てない。
+fn rescan_failure_detail(locale: Locale, outcome: &ScanOutcome) -> Option<String> {
+    let root = outcome.root.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    let extended = crate::path::to_extended(&outcome.root)
+        .to_string_lossy()
+        .into_owned();
+    #[cfg(not(windows))]
+    let extended = root.clone();
+    outcome.errors.iter().find_map(|error| {
+        let at_root = error.path == root || error.path == extended;
+        let fatal = matches!(
+            &error.kind,
+            ScanErrorKind::WorkerPanicked | ScanErrorKind::WorkerSpawnFailed
+        ) || (at_root
+            && matches!(
+                &error.kind,
+                ScanErrorKind::ReadDirFailed { .. } | ScanErrorKind::ReaddirIterFailed { .. }
+            ));
+        fatal.then(|| crate::l10n::scan_error_message(locale, &error.kind))
+    })
+}
+
 impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -255,6 +291,11 @@ impl App {
             export_dir: PathBuf::from("."),
             export_ts: String::new(),
             scanning: true,
+            deleting: false,
+            post_delete_rescan: false,
+            deleting_path: None,
+            pending_delete_message: None,
+            recursive_delete_request: None,
             cancel_requested: false,
             paused: false,
             quit: false,
@@ -277,6 +318,34 @@ impl App {
     }
 
     pub fn finish(&mut self, outcome: ScanOutcome) {
+        if self.post_delete_rescan {
+            self.post_delete_rescan = false;
+            if let Some(detail) = rescan_failure_detail(self.locale, &outcome) {
+                self.scanning = false;
+                self.outcome = None;
+                self.listing.clear();
+                self.stack = vec![0];
+                self.sel = 0;
+                let next =
+                    app_message(self.locale, &AppMsg::RecursiveDeleteRescanFailed { detail });
+                self.message = Some(self.combine_pending_message(next));
+                return;
+            }
+            let cancelled = outcome.cancelled;
+            self.outcome = Some(outcome);
+            self.scanning = false;
+            let root = self.outcome.as_ref().map(|o| o.tree.root).unwrap_or(0);
+            self.stack = vec![root];
+            self.sel = 0;
+            self.rebuild();
+            if cancelled {
+                self.pending_delete_message = None;
+                self.message = Some(app_message(self.locale, &AppMsg::ScanCancelledPartial));
+            } else {
+                self.message = self.pending_delete_message.take();
+            }
+            return;
+        }
         let cancelled = outcome.cancelled;
         self.outcome = Some(outcome);
         self.scanning = false;
@@ -291,11 +360,73 @@ impl App {
 
     /// 走査が内部エラーで失敗した場合。
     pub fn fail(&mut self, message: String) {
+        let was_rescan = self.post_delete_rescan;
+        self.post_delete_rescan = false;
         self.scanning = false;
         self.outcome = None;
         self.listing.clear();
         self.stack = vec![0];
+        self.sel = 0;
+        if was_rescan {
+            let next = app_message(
+                self.locale,
+                &AppMsg::RecursiveDeleteRescanFailed { detail: message },
+            );
+            let combined = self.combine_pending_message(next);
+            self.message = Some(combined);
+        } else {
+            self.message = Some(message);
+        }
+    }
+
+    /// 再帰削除ワーカーを取り出して起動するための要求。
+    pub fn take_recursive_delete_request(&mut self) -> Option<PathBuf> {
+        self.recursive_delete_request.take()
+    }
+
+    /// 再帰削除ワーカーの完了を反映する。再スキャン完了まで結果は保留する。
+    pub fn finish_recursive_delete(&mut self, result: Result<(), String>) {
+        self.deleting = false;
+        let path = self.deleting_path.take().unwrap_or_default();
+        let path = path.display().to_string();
+        let message = match result {
+            Ok(()) => app_message(self.locale, &AppMsg::RecursiveDeleteDone { path }),
+            Err(detail) => {
+                app_message(self.locale, &AppMsg::RecursiveDeleteFailed { path, detail })
+            }
+        };
+        self.pending_delete_message = Some(message.clone());
         self.message = Some(message);
+    }
+
+    /// 再帰削除ワーカーを起動できなかった。
+    pub fn fail_recursive_delete_start(&mut self, detail: String) {
+        self.deleting = false;
+        self.deleting_path = None;
+        self.post_delete_rescan = false;
+        self.pending_delete_message = None;
+        self.message = Some(app_message(
+            self.locale,
+            &AppMsg::RecursiveDeleteStartFailed { detail },
+        ));
+    }
+
+    /// 再帰削除後の自動再スキャンを開始する。キャンセルは受け付けない。
+    pub fn begin_rescan(&mut self, progress: Arc<Progress>, control: Arc<Control>) {
+        self.progress = progress;
+        self.control = control;
+        self.paused = false;
+        self.cancel_requested = false;
+        self.scanning = true;
+        self.post_delete_rescan = true;
+        self.message = Some(app_message(self.locale, &AppMsg::RecursiveDeleteRescanning));
+    }
+
+    fn combine_pending_message(&mut self, next: String) -> String {
+        match self.pending_delete_message.take() {
+            Some(previous) => format!("{previous} {next}"),
+            None => next,
+        }
     }
 
     pub fn tree(&self) -> Option<&Tree> {
@@ -777,11 +908,45 @@ impl App {
             return;
         }
         if target.recursive.is_some() {
-            // Phase 1 では確認 UI の検証だけを行い、再帰削除は実行しない。
+            // 確認画面を開いてから実行するまでの間に、対象が置き換わって
+            // いないかを現在のパスで再判定する。子孫の FileId は照合しない。
+            let assessment = {
+                let Some(outcome) = self.outcome.as_ref() else {
+                    self.mode = Mode::Normal;
+                    self.message = Some(app_message(self.locale, &AppMsg::DeleteNoResult));
+                    return;
+                };
+                let network_profile =
+                    self.profile_label == "network" || self.root_kind.is_network();
+                recursive_delete::assess(
+                    &target.path,
+                    target.node,
+                    &outcome.tree,
+                    outcome,
+                    self.recursive_options,
+                    network_profile,
+                    through_link,
+                )
+            };
+            if let Some(block) = assessment.block {
+                self.mode = Mode::Normal;
+                self.message = Some(app_message(
+                    self.locale,
+                    &AppMsg::DeleteRefused {
+                        detail: crate::l10n::recursive_delete_block_message(self.locale, &block),
+                    },
+                ));
+                return;
+            }
             self.mode = Mode::Normal;
+            self.deleting = true;
+            self.deleting_path = Some(target.path.clone());
+            self.recursive_delete_request = Some(target.path.clone());
             self.message = Some(app_message(
                 self.locale,
-                &AppMsg::RecursiveDeleteNotImplemented,
+                &AppMsg::RecursiveDeleteStarted {
+                    path: target.path.display().to_string(),
+                },
             ));
             return;
         }
@@ -1094,6 +1259,11 @@ impl App {
     pub fn on_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c')) {
             self.force_quit = true;
+            return;
+        }
+        // 再帰削除とその後の再スキャンは中止できない。Ctrl+C による強制終了
+        // だけを許可し、Esc / q / 移動キーなどは受け付けない。
+        if self.deleting || self.post_delete_rescan {
             return;
         }
         match self.mode {
@@ -2234,7 +2404,7 @@ mod tests {
     }
 
     #[test]
-    fn recursive_delete_confirmation_requires_delete_and_is_disabled_in_phase1() {
+    fn recursive_delete_confirmation_requests_worker_after_delete() {
         let dir = tempfile::tempdir().unwrap();
         let victim = dir.path().join("victim");
         std::fs::create_dir(&victim).unwrap();
@@ -2268,11 +2438,149 @@ mod tests {
 
         assert!(victim.exists());
         assert_eq!(app.mode, Mode::Normal);
+        assert!(app.deleting);
+        assert_eq!(app.take_recursive_delete_request(), Some(victim));
         assert!(app
             .message
             .as_deref()
             .unwrap_or("")
-            .contains("まだ有効になっていません"));
+            .contains("再帰削除を開始"));
+    }
+
+    #[test]
+    fn recursive_delete_rechecks_target_before_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("keep"), b"x").unwrap();
+        let mut app = test_app_at(dir.path(), true);
+        app.set_recursive_delete(true, RecursiveDeleteOptions::default());
+        finish_real_scan(&mut app, dir.path());
+        select_name(&mut app, "victim");
+
+        app.begin_delete();
+        assert!(app.delete_target.is_some());
+        // 確認画面を開いた後に対象をファイルへ置き換える。
+        std::fs::remove_dir_all(&victim).unwrap();
+        std::fs::write(&victim, b"replacement").unwrap();
+
+        app.perform_delete();
+
+        assert!(app.take_recursive_delete_request().is_none());
+        assert!(!app.deleting);
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("削除しませんでした"));
+        assert_eq!(std::fs::read(&victim).unwrap(), b"replacement");
+    }
+
+    #[test]
+    fn recursive_delete_ignores_keys_while_deleting() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("keep"), b"x").unwrap();
+        let mut app = test_app_at(dir.path(), true);
+        app.set_recursive_delete(true, RecursiveDeleteOptions::default());
+        finish_real_scan(&mut app, dir.path());
+        select_name(&mut app, "victim");
+
+        app.begin_delete();
+        app.perform_delete();
+        assert!(app.deleting);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert!(app.deleting);
+        assert!(!app.quit);
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn rescan_success_shows_pending_delete_message() {
+        let mut app = test_app();
+        app.finish_recursive_delete(Ok(()));
+        app.begin_rescan(Arc::new(Progress::new()), Arc::new(Control::new()));
+        finish_scan(&mut app);
+
+        assert!(!app.scanning);
+        assert!(!app.post_delete_rescan);
+        assert!(app
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("再帰削除しました"));
+    }
+
+    #[test]
+    fn rescan_failure_only_for_root_enumeration_errors() {
+        let root = PathBuf::from("/tmp/root");
+        let outcome_with_error = |path: &str| {
+            let mut tree = Tree::with_root(root.as_os_str().to_owned(), 0);
+            tree.aggregate();
+            ScanOutcome {
+                tree,
+                errors: vec![crate::scan::engine::ScanError {
+                    path: path.into(),
+                    kind: crate::scan::engine::ScanErrorKind::ReadDirFailed {
+                        source: crate::oserror::OsError::new(None, "failed"),
+                    },
+                }],
+                hardlink_groups: Default::default(),
+                truncated: false,
+                cancelled: false,
+                entries: 0,
+                dirs: 1,
+                error_count: 1,
+                bytes_alloc: 0,
+                bytes_logical: 0,
+                elapsed: Duration::from_millis(1),
+                root: root.clone(),
+            }
+        };
+
+        assert!(rescan_failure_detail(Locale::Ja, &outcome_with_error("/tmp/root")).is_some());
+        assert!(
+            rescan_failure_detail(Locale::Ja, &outcome_with_error("/tmp/root/child")).is_none()
+        );
+    }
+
+    #[test]
+    fn rescan_failure_clears_tree_and_keeps_delete_message() {
+        let mut app = test_app();
+        app.finish_recursive_delete(Ok(()));
+        app.begin_rescan(Arc::new(Progress::new()), Arc::new(Control::new()));
+
+        let mut tree = Tree::with_root(PathBuf::from("/tmp").into(), 0);
+        tree.aggregate();
+        app.finish(ScanOutcome {
+            tree,
+            errors: vec![crate::scan::engine::ScanError {
+                path: "<internal>".into(),
+                kind: crate::scan::engine::ScanErrorKind::WorkerPanicked,
+            }],
+            hardlink_groups: Default::default(),
+            truncated: false,
+            cancelled: false,
+            entries: 0,
+            dirs: 1,
+            error_count: 1,
+            bytes_alloc: 0,
+            bytes_logical: 0,
+            elapsed: Duration::from_millis(1),
+            root: PathBuf::from("/tmp"),
+        });
+
+        assert!(!app.scanning);
+        assert!(!app.post_delete_rescan);
+        assert!(app.tree().is_none());
+        let message = app.message.as_deref().unwrap_or("");
+        assert!(message.contains("再帰削除しました"), "{message}");
+        assert!(message.contains("再スキャンに失敗"), "{message}");
     }
 
     #[test]

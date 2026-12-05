@@ -24,7 +24,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         return;
     }
 
-    let header_len: u16 = if app.scanning { 3 } else { 2 };
+    let header_len: u16 = if app.scanning || app.deleting { 3 } else { 2 };
     let footer_len: u16 = 2 + u16::from(app.message.is_some());
     let chunks = Layout::vertical([
         Constraint::Length(header_len),
@@ -71,7 +71,16 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         Style::new().bold(),
     )));
 
-    if app.scanning {
+    if app.deleting {
+        lines.push(Line::from(Span::styled(
+            fit_width(labels.status_deleting, area.width as usize),
+            Style::new().fg(Color::Yellow).bold(),
+        )));
+        lines.push(Line::from(Span::styled(
+            fit_width(labels.deleting_hint, area.width as usize),
+            Style::new().fg(Color::DarkGray),
+        )));
+    } else if app.scanning {
         let p = &app.progress;
         let secs = p.elapsed().as_secs_f64().max(0.001);
         let entries = p.entries.load(std::sync::atomic::Ordering::Relaxed);
@@ -210,7 +219,9 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
 
     let Some(tree) = app.tree() else {
         let labels = crate::l10n::tui::labels(app.locale);
-        let msg = if app.scanning {
+        let msg = if app.deleting {
+            labels.body_deleting
+        } else if app.scanning {
             labels.body_scanning
         } else {
             labels.body_no_results
@@ -487,6 +498,9 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
 
 fn footer_hints(app: &App, width: usize) -> String {
     let labels = crate::l10n::tui::labels(app.locale);
+    if app.deleting {
+        return labels.footer_deleting.to_string();
+    }
     if app.scanning {
         return if app.paused {
             labels.footer_scanning_paused.to_string()

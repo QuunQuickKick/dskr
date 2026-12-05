@@ -994,6 +994,8 @@ pub mod tui {
         pub status_paused: &'static str,
         pub status_cancel_requested: &'static str,
         pub status_scanning: &'static str,
+        pub status_deleting: &'static str,
+        pub deleting_hint: &'static str,
         pub entries_unit: &'static str,
         pub entries_per_sec: &'static str,
         pub seconds_short: &'static str,
@@ -1016,6 +1018,7 @@ pub mod tui {
         pub modified: &'static str,
         // 本文
         pub body_scanning: &'static str,
+        pub body_deleting: &'static str,
         pub body_no_results: &'static str,
         pub truncated_children: &'static str,
         pub no_children: &'static str,
@@ -1024,6 +1027,7 @@ pub mod tui {
         // フッタ
         pub footer_scanning_paused: &'static str,
         pub footer_scanning: &'static str,
+        pub footer_deleting: &'static str,
         pub open: &'static str,
         pub up: &'static str,
         pub move_hint: &'static str,
@@ -1096,6 +1100,8 @@ pub mod tui {
                 status_paused: "一時停止",
                 status_cancel_requested: "中止要求済み",
                 status_scanning: "走査中",
+                status_deleting: "削除中",
+                deleting_hint: "中止できません。完了後に再スキャンします。Ctrl+C で強制終了できます",
                 entries_unit: "項目",
                 entries_per_sec: "項目/秒",
                 seconds_short: "秒",
@@ -1116,11 +1122,13 @@ pub mod tui {
                 modified: "更新日時",
                 skipped_mark: "(対象外)",
                 body_scanning: "走査中… (進み具合は上部を参照)  Space: 一時停止  Esc: 中止  q: 終了",
+                body_deleting: "削除しています… (進捗と中止はありません)",
                 body_no_results: "走査結果がありません (走査に失敗しました)",
                 truncated_children: "(子要素は上限により省略されています)",
                 no_children: "(子要素なし)",
                 footer_scanning_paused: "Space: 再開   Esc: 中止 (部分結果を表示)   q: 中止して終了",
                 footer_scanning: "Space: 一時停止   Esc: 中止 (部分結果を表示)   q: 中止して終了",
+                footer_deleting: "削除中: 中止できません   Ctrl+C: 強制終了",
                 open: "開く",
                 up: "上へ",
                 move_hint: "移動",
@@ -1184,6 +1192,8 @@ pub mod tui {
                 status_paused: "Paused",
                 status_cancel_requested: "Cancel requested",
                 status_scanning: "Scanning",
+                status_deleting: "Deleting",
+                deleting_hint: "Cannot be cancelled. Rescanning follows. Ctrl+C force quits.",
                 entries_unit: "entries",
                 entries_per_sec: "entries/s",
                 seconds_short: "s",
@@ -1204,11 +1214,13 @@ pub mod tui {
                 modified: "Modified",
                 skipped_mark: "(skipped)",
                 body_scanning: "Scanning… (see the header for progress)  Space: pause  Esc: cancel  q: quit",
+                body_deleting: "Deleting… (no progress or cancellation)",
                 body_no_results: "No scan results (the scan failed)",
                 truncated_children: "(children are omitted due to the node limit)",
                 no_children: "(no children)",
                 footer_scanning_paused: "Space: resume   Esc: cancel (partial results)   q: cancel and quit",
                 footer_scanning: "Space: pause   Esc: cancel (partial results)   q: cancel and quit",
+                footer_deleting: "Deleting: cannot cancel   Ctrl+C: force quit",
                 open: "Open",
                 up: "Up",
                 move_hint: "Move",
@@ -1486,8 +1498,20 @@ pub enum AppMsg {
     RecursiveDeleteRequiresOption,
     /// 再帰削除の確認文字列が必要。
     ConfirmDeleteRequired,
-    /// Phase 1 では再帰削除を実行しない。
-    RecursiveDeleteNotImplemented,
+    /// 再帰削除を開始した。
+    RecursiveDeleteStarted { path: String },
+    /// 再帰削除を完了した。
+    RecursiveDeleteDone { path: String },
+    /// 再帰削除に失敗した。部分削除の可能性がある。
+    RecursiveDeleteFailed { path: String, detail: String },
+    /// 再帰削除ワーカーを起動できなかった。
+    RecursiveDeleteStartFailed { detail: String },
+    /// 再帰削除後の自動再スキャン中。
+    RecursiveDeleteRescanning,
+    /// 再帰削除後の再スキャンに失敗した。
+    RecursiveDeleteRescanFailed { detail: String },
+    /// 再帰削除ワーカーが異常終了した。
+    RecursiveDeleteWorkerPanicked,
     /// `--follow-links` で辿ったリンクは削除できない。
     FollowedLinkNotDeletable,
     /// 保存する結果がない。
@@ -1568,8 +1592,20 @@ fn ja_app_message(msg: &AppMsg) -> String {
             "非空フォルダの再帰削除には起動時に --allow-recursive-delete を指定してください".into()
         }
         AppMsg::ConfirmDeleteRequired => "確認のため delete と入力してください".into(),
-        AppMsg::RecursiveDeleteNotImplemented => {
-            "このビルドでは再帰削除はまだ有効になっていません".into()
+        AppMsg::RecursiveDeleteStarted { path } => format!("再帰削除を開始しました: {path}"),
+        AppMsg::RecursiveDeleteDone { path } => format!("再帰削除しました: {path}"),
+        AppMsg::RecursiveDeleteFailed { path, detail } => {
+            format!("再帰削除に失敗しました (一部削除の可能性があります): {path}: {detail}")
+        }
+        AppMsg::RecursiveDeleteStartFailed { detail } => {
+            format!("再帰削除を開始できませんでした: {detail}")
+        }
+        AppMsg::RecursiveDeleteRescanning => "再帰削除後に再スキャンしています".into(),
+        AppMsg::RecursiveDeleteRescanFailed { detail } => {
+            format!("再スキャンに失敗しました。表示中のツリーをクリアしました: {detail}")
+        }
+        AppMsg::RecursiveDeleteWorkerPanicked => {
+            "内部エラー: 削除スレッドが異常終了しました".into()
         }
         AppMsg::FollowedLinkNotDeletable => {
             "--follow-links で辿ったリンクは削除できません (リンク先を直接開いてください)".into()
@@ -1637,8 +1673,22 @@ fn en_app_message(msg: &AppMsg) -> String {
             "Start with --allow-recursive-delete to delete non-empty folders recursively".into()
         }
         AppMsg::ConfirmDeleteRequired => "Type delete to confirm".into(),
-        AppMsg::RecursiveDeleteNotImplemented => {
-            "Recursive deletion is not enabled in this build".into()
+        AppMsg::RecursiveDeleteStarted { path } => {
+            format!("Recursive deletion started: {path}")
+        }
+        AppMsg::RecursiveDeleteDone { path } => format!("Recursively deleted: {path}"),
+        AppMsg::RecursiveDeleteFailed { path, detail } => format!(
+            "Recursive deletion failed (partial deletion is possible): {path}: {detail}"
+        ),
+        AppMsg::RecursiveDeleteStartFailed { detail } => {
+            format!("Could not start recursive deletion: {detail}")
+        }
+        AppMsg::RecursiveDeleteRescanning => "Rescanning after recursive deletion".into(),
+        AppMsg::RecursiveDeleteRescanFailed { detail } => format!(
+            "Rescan failed. The displayed tree was cleared: {detail}"
+        ),
+        AppMsg::RecursiveDeleteWorkerPanicked => {
+            "Internal error: the deletion worker thread panicked".into()
         }
         AppMsg::FollowedLinkNotDeletable => {
             "Links followed with --follow-links cannot be deleted (open the link target directly)"
@@ -1757,6 +1807,10 @@ mod tui_tests {
             labels.status_paused,
             labels.status_cancel_requested,
             labels.status_scanning,
+            labels.status_deleting,
+            labels.deleting_hint,
+            labels.footer_deleting,
+            labels.body_deleting,
             labels.open,
             labels.up,
             labels.move_hint,
@@ -1818,7 +1872,24 @@ mod tui_tests {
             AppMsg::ConfirmYesRequired,
             AppMsg::RecursiveDeleteRequiresOption,
             AppMsg::ConfirmDeleteRequired,
-            AppMsg::RecursiveDeleteNotImplemented,
+            AppMsg::RecursiveDeleteStarted {
+                path: "/tmp/x".into(),
+            },
+            AppMsg::RecursiveDeleteDone {
+                path: "/tmp/x".into(),
+            },
+            AppMsg::RecursiveDeleteFailed {
+                path: "/tmp/x".into(),
+                detail: "err".into(),
+            },
+            AppMsg::RecursiveDeleteStartFailed {
+                detail: "err".into(),
+            },
+            AppMsg::RecursiveDeleteRescanning,
+            AppMsg::RecursiveDeleteRescanFailed {
+                detail: "err".into(),
+            },
+            AppMsg::RecursiveDeleteWorkerPanicked,
             AppMsg::FollowedLinkNotDeletable,
             AppMsg::SaveNoResult,
             AppMsg::SaveDone {

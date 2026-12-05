@@ -32,9 +32,72 @@ use dskr::sort::{SortDir, SortField, SortSpec};
 use dskr::startup::{RootError, StartupError, StartupWarning};
 use dskr::ui;
 
-enum ScanMsg {
-    Done(Box<dskr::scan::ScanOutcome>),
-    Failed(String),
+enum WorkerMsg {
+    ScanDone(Box<dskr::scan::ScanOutcome>),
+    ScanFailed(String),
+    DeleteDone(Result<(), String>),
+}
+
+fn spawn_scan(
+    cfg: EngineConfig,
+    progress: Arc<Progress>,
+    control: Arc<Control>,
+    tx: std::sync::mpsc::Sender<WorkerMsg>,
+    locale: Locale,
+) -> Result<(), String> {
+    let panic_msg =
+        dskr::l10n::app_message(locale, &dskr::l10n::AppMsg::ScanWorkerPanicked).to_string();
+    std::thread::Builder::new()
+        .name("dskr-scan".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run(cfg, progress, control)
+            }));
+            let msg = match result {
+                Ok(out) => WorkerMsg::ScanDone(Box::new(out)),
+                Err(_) => WorkerMsg::ScanFailed(panic_msg),
+            };
+            let _ = tx.send(msg);
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn spawn_recursive_delete(
+    path: PathBuf,
+    tx: std::sync::mpsc::Sender<WorkerMsg>,
+    locale: Locale,
+) -> Result<(), String> {
+    let panic_msg =
+        dskr::l10n::app_message(locale, &dskr::l10n::AppMsg::RecursiveDeleteWorkerPanicked)
+            .to_string();
+    std::thread::Builder::new()
+        .name("dskr-delete".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                dskr::recursive_delete::remove_tree(&path)
+            }));
+            let msg = match result {
+                Ok(Ok(())) => WorkerMsg::DeleteDone(Ok(())),
+                Ok(Err(e)) => WorkerMsg::DeleteDone(Err(e.to_string())),
+                Err(_) => WorkerMsg::DeleteDone(Err(panic_msg)),
+            };
+            let _ = tx.send(msg);
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn begin_rescan(
+    app: &mut App,
+    cfg: EngineConfig,
+    tx: std::sync::mpsc::Sender<WorkerMsg>,
+    locale: Locale,
+) -> Result<(), String> {
+    let progress = Arc::new(Progress::new());
+    let control = Arc::new(Control::new());
+    app.begin_rescan(progress.clone(), control.clone());
+    spawn_scan(cfg, progress, control, tx, locale)
 }
 
 /// 起動時の警告を Locale に応じて stderr に出す。
@@ -639,28 +702,15 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout())).map_err(|e| e.to_string())?;
     let _ = terminal.clear();
 
-    // 走査スレッド
+    // 走査スレッド。再スキャンでも同じチャネルを使う。
     let (tx, rx) = std::sync::mpsc::channel();
-    {
-        let cfg = cfg.clone();
-        let progress = progress.clone();
-        let control = control.clone();
-        let panic_msg =
-            dskr::l10n::app_message(locale, &dskr::l10n::AppMsg::ScanWorkerPanicked).to_string();
-        std::thread::Builder::new()
-            .name("dskr-scan".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run(cfg, progress, control)
-                }));
-                let msg = match result {
-                    Ok(out) => ScanMsg::Done(Box::new(out)),
-                    Err(_) => ScanMsg::Failed(panic_msg),
-                };
-                let _ = tx.send(msg);
-            })
-            .map_err(|e| e.to_string())?;
-    }
+    spawn_scan(
+        cfg.clone(),
+        progress.clone(),
+        control.clone(),
+        tx.clone(),
+        locale,
+    )?;
 
     let mut app = App::new(
         root,
@@ -693,10 +743,21 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
                 }
             }
         }
+        if let Some(path) = app.take_recursive_delete_request() {
+            if let Err(e) = spawn_recursive_delete(path, tx.clone(), locale) {
+                app.fail_recursive_delete_start(e);
+            }
+        }
         while let Ok(msg) = rx.try_recv() {
             match msg {
-                ScanMsg::Done(out) => app.finish(*out),
-                ScanMsg::Failed(m) => app.fail(m),
+                WorkerMsg::ScanDone(out) => app.finish(*out),
+                WorkerMsg::ScanFailed(m) => app.fail(m),
+                WorkerMsg::DeleteDone(result) => {
+                    app.finish_recursive_delete(result);
+                    if let Err(e) = begin_rescan(&mut app, cfg.clone(), tx.clone(), locale) {
+                        app.fail(e);
+                    }
+                }
             }
         }
         if app.force_quit {
@@ -714,6 +775,38 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recursive_delete_worker_removes_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::create_dir(&victim).unwrap();
+        fs::write(victim.join("keep.txt"), b"x").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        spawn_recursive_delete(victim.clone(), tx, Locale::En).unwrap();
+
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            WorkerMsg::DeleteDone(Ok(())) => {}
+            WorkerMsg::DeleteDone(Err(e)) => panic!("deletion failed: {e}"),
+            _ => panic!("unexpected worker message"),
+        }
+        assert!(!victim.exists());
+    }
+
+    #[test]
+    fn recursive_delete_worker_reports_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        spawn_recursive_delete(missing, tx, Locale::En).unwrap();
+
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            WorkerMsg::DeleteDone(Err(_)) => {}
+            _ => panic!("expected a deletion failure"),
+        }
+    }
 
     #[test]
     fn normal_root_does_not_block_delete() {
