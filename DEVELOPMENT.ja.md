@@ -333,24 +333,34 @@ Windows で NTFS 以外を検証するには、VHDX を接続してフォーマ�
 モジュールがあれば足ります。作成・接続・フォーマット・切断には
 管理者権限が必要です。
 
-自動実行 (管理者シェル):
+クイックスタート:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-filesystems.ps1 `
-  -FileSystems NTFS,exFAT,FAT32 -ClusterKB 0 -Force
+# 自動テスト (管理者シェル)
+test-windows-fs.cmd -FileSystems NTFS,exFAT,FAT32 -Force
+
+# 手動 TUI 込み (通常ユーザーシェル。Setup / Teardown は UAC)
+test-windows-fs.cmd -FileSystems exFAT,FAT32 -Manual -Force
 ```
 
-オーケストレーターはパッケージを 1 回ビルドし、プロファイルごとに VHDX を
-作成して `scripts\test-windows.ps1` を
-`-TestRoot X:\dskr-test -ExpectedFileSystem <fs>` で実行し、後片付けします。
-`-KeepAttached` を付けると後片付けを省略し、通常ユーザーで実行する TUI の
-コマンドを表示します。ReFS もスクリプトに含まれますが、Windows 11 Home / Pro
-では ReFS を作成できないため、理由付きで SKIP になります。ReFS を検証できるのは
-Windows 11 Pro for Workstations / Enterprise / Windows Server だけです。
+`test-windows-fs.cmd` は `scripts\test-windows-filesystems.ps1` の
+ラッパーです。オーケストレーターはパッケージを 1 回ビルドし、プロファイル
+ごとに VHDX を作成し、VHD 上の `tests\windows_fs.rs` と
+`scripts\test-windows.ps1` を `-TestRoot` / `-ExpectedFileSystem` 付きで
+実行して、後片付けします。
 
-TUI の削除を手動確認する場合は、VHDX を接続したままにして、**通常ユーザー**
-のシェルからハーネスを実行してください。管理者権限では再帰削除が
-ハード拒否されます。
+`-Manual` は**通常ユーザーのシェル**から実行してください。オーケストレーター
+は Setup と Teardown だけを UAC で昇格し、ハーネスと TUI は通常ユーザーの
+まま実行します。管理者シェルから `-Manual` を実行すると、再帰削除が
+ハード拒否されるためエラーになります。
+
+`-KeepAttached` を付けると後片付けを省略します。`-Manual` を付けない場合は
+管理者シェルから実行してください。ReFS もスクリプトに含まれますが、
+Windows 11 Home / Pro では ReFS を作成できないため、理由付きで SKIP に
+なります。ReFS を検証できるのは Windows 11 Pro for Workstations /
+Enterprise / Windows Server だけです。
+
+トラブルシュート用に、個別に実行する手順も残しています。
 
 ```powershell
 # 管理者シェル
@@ -389,8 +399,9 @@ VHDX のディスクオブジェクトから得たパーティションだけを
 - FileId が取得できる場合は安定していること。取得できない場合は
   安全側で削除を拒否する
 
-`DSKR_TEST_ROOT` と `DSKR_TEST_FS` を設定すると、
-`tests/windows_fs.rs` でも同じ検証を実行できます。
+`tests/windows_fs.rs` はオーケストレーターが各プロファイルで自動実行します。
+単独でデバッグする場合は、VHDX を接続したまま `DSKR_TEST_ROOT` と
+`DSKR_TEST_FS` を設定して実行できます。
 
 ```powershell
 $env:DSKR_TEST_ROOT = "X:\dskr-test"

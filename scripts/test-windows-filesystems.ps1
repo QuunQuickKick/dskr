@@ -10,13 +10,18 @@
 
     このスクリプトはローカル専用です。CI には組み込んでいません。
     VHDX の作成・接続・切断には管理者権限が必要です。
-    再帰削除の TUI 手動確認は管理者権限では実行できないため、
-    -KeepAttached で接続を残し、通常ユーザーのシェルから
-    scripts\test-windows.ps1 -Manual を実行してください。
+
+    -Manual を付けると、通常ユーザーのシェルから実行できます。Setup と
+    Teardown だけを UAC で昇格し、ハーネスと TUI は通常ユーザーのまま
+    実行します。-Manual を付けない場合は管理者シェルから実行してください。
 
 .PARAMETER FileSystems
     検証するファイルシステム。既定は NTFS / exFAT / FAT32。
     ReFS は作成に対応したエディションでのみ実行され、それ以外は SKIP。
+
+.PARAMETER Manual
+    手動 TUI 削除テストを含める。通常ユーザーのシェルから実行し、
+    Setup / Teardown は UAC で昇格する。
 
 .PARAMETER ClusterKB
     クラスタサイズ (KB)。0 はファイルシステムの既定値。
@@ -28,6 +33,10 @@
 .PARAMETER SkipTests
     ホストの cargo test を実行しない。VHDX プロファイルのハーネスは
     常に -SkipTests で実行し、ホストのテストは 1 回だけ実行する。
+
+.PARAMETER SkipVolumeTests
+    VHDX 上で tests\windows_fs.rs を実行しない。既定では各プロファイルで
+    実行し、割当サイズ・FileId・削除拒否・再帰削除を確認する。
 
 .PARAMETER KeepAttached
     テスト後も VHDX を切断しない。手動 TUI 確認用。
@@ -46,6 +55,11 @@
       -FileSystems NTFS,exFAT,FAT32 -ClusterKB 0 -Force
 
 .EXAMPLE
+    # 通常ユーザーのシェル。Setup / Teardown は UAC で昇格する。
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-filesystems.ps1 `
+      -FileSystems exFAT,FAT32 -Manual -Force
+
+.EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-filesystems.ps1 `
       -FileSystems exFAT -ClusterKB 0,64 -KeepAttached -Force
 #>
@@ -58,6 +72,10 @@ param(
     [switch]$SkipBuild,
 
     [switch]$SkipTests,
+
+    [switch]$SkipVolumeTests,
+
+    [switch]$Manual,
 
     [switch]$KeepAttached,
 
@@ -195,6 +213,133 @@ function Invoke-ChildPowerShell {
     return [int]$code
 }
 
+# ネイティブコマンドの stdout / stderr を分離して取得する。
+# Windows PowerShell 5.1 の 2>&1 による NativeCommandError を避ける。
+function Invoke-NativeCapture {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$Arguments = @()
+    )
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = (($Arguments | ForEach-Object { Quote-Arg ([string]$_) }) -join ' ')
+    $psi.WorkingDirectory = $script:RepoRoot
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $psi
+    try {
+        [void]$process.Start()
+        $outTask = $process.StandardOutput.ReadToEndAsync()
+        $errTask = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        return [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            StdOut = [string]$outTask.Result
+            StdErr = [string]$errTask.Result
+        }
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Quote-Arg {
+    param([string]$Value)
+    if ($Value -match '[\s"]') {
+        return '"' + ($Value -replace '"', '\"') + '"'
+    }
+    return $Value
+}
+
+function Show-Tail {
+    param([string]$Path, [int]$Lines = 30)
+    if ([string]::IsNullOrEmpty($Path) -or -not (Test-Path -LiteralPath $Path)) { return }
+    try {
+        Get-Content -LiteralPath $Path -Tail $Lines -Encoding UTF8 | ForEach-Object { Write-Info $_ }
+    } catch { }
+}
+
+# 通常ユーザーのシェルから Setup / Teardown だけを UAC で昇格して実行する。
+function Invoke-ElevatedPowerShell {
+    param([string[]]$Arguments, [string]$Label = '')
+    $exe = Get-PowerShellExe
+    $full = @('-NoProfile', '-ExecutionPolicy', 'Bypass') + $Arguments
+    $quoted = ($full | ForEach-Object { Quote-Arg ([string]$_) }) -join ' '
+    Write-Info ('UAC を承認してください: ' + $Label)
+    Write-LogLine ('elevated: ' + $exe + ' ' + $quoted)
+    try {
+        $proc = Start-Process -FilePath $exe -ArgumentList $quoted -Verb RunAs -Wait -PassThru -ErrorAction Stop
+        $code = $proc.ExitCode
+        if ($null -eq $code) { $code = 1 }
+        return [int]$code
+    } catch {
+        Write-Fail ('管理者権限の実行に失敗しました: ' + $_.Exception.Message)
+        return 1
+    }
+}
+
+function New-VhdActionLogPath {
+    param([string]$Action, [string]$Fs, [int]$Cluster)
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) 'dskr-harness'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
+    return (Join-Path $dir ('vhd-' + $Action + '-' + $Fs.ToLowerInvariant() + '-' + $Cluster + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $suffix + '.log'))
+}
+
+function Invoke-VolumeTests {
+    param([string]$Fs, [int]$Cluster, [string]$TestRoot)
+    if ($SkipVolumeTests) {
+        Write-Skip ('VHD 上の Rust テスト (SkipVolumeTests): ' + $Fs)
+        return $true
+    }
+    $logDir = Join-Path ([System.IO.Path]::GetTempPath()) 'dskr-harness'
+    New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $volLog = Join-Path $logDir ('volume-' + $Fs.ToLowerInvariant() + '-' + $Cluster + '-' + $stamp + '-' + $suffix + '.log')
+    Set-Content -Path $volLog -Value '' -Encoding UTF8
+
+    $oldRoot = $env:DSKR_TEST_ROOT
+    $oldFs = $env:DSKR_TEST_FS
+    $code = 1
+    try {
+        $env:DSKR_TEST_ROOT = $TestRoot
+        $env:DSKR_TEST_FS = $Fs
+        $cargo = (Get-Command cargo -ErrorAction Stop).Source
+        $result = Invoke-NativeCapture -FilePath $cargo -Arguments @(
+            'test', '--release', '--locked', '--test', 'windows_fs', '--', '--nocapture'
+        )
+        $text = [string]$result.StdOut + [string]$result.StdErr
+        if (-not [string]::IsNullOrEmpty($text)) {
+            Add-Content -Path $volLog -Value $text -Encoding UTF8
+            foreach ($line in ($text -split "`r?`n")) {
+                Write-Host $line
+            }
+        }
+        $code = $result.ExitCode
+    } finally {
+        if ($null -eq $oldRoot) {
+            Remove-Item Env:\DSKR_TEST_ROOT -ErrorAction SilentlyContinue
+        } else {
+            $env:DSKR_TEST_ROOT = $oldRoot
+        }
+        if ($null -eq $oldFs) {
+            Remove-Item Env:\DSKR_TEST_FS -ErrorAction SilentlyContinue
+        } else {
+            $env:DSKR_TEST_FS = $oldFs
+        }
+    }
+    if ($code -eq 0) {
+        Write-Pass ('VHD 上の Rust テスト: ' + $Fs)
+        return $true
+    }
+    Write-Fail ('VHD 上の Rust テストに失敗しました: ' + $Fs + ' (log: ' + (Split-Path -Leaf $volLog) + ')')
+    Show-Tail -Path $volLog -Lines 20
+    return $false
+}
+
 function Get-ProfileStatePath {
     param([string]$Fs, [int]$Cluster)
     return (Join-Path $script:StateDir ('state-' + $Fs.ToLowerInvariant() + '-' + $Cluster + '.json'))
@@ -242,8 +387,14 @@ Write-LogLine ('dskr Windows filesystem harness / ' + (Get-Date -Format 'o'))
 Write-LogLine ('FileSystems: ' + ($FileSystems -join ', '))
 Write-LogLine ('ClusterKB: ' + ($ClusterKB -join ', '))
 
-if (-not $DryRun -and -not (Test-IsAdmin)) {
-    Write-Fail 'VHDX の作成・切断には管理者権限が必要です。管理者として実行してください。'
+$isAdmin = Test-IsAdmin
+if ($Manual) {
+    if ($isAdmin -and -not $DryRun) {
+        Write-Fail '-Manual は通常ユーザーのシェルから実行してください。管理者シェルでは再帰削除の TUI テストが実行できません。'
+        exit 1
+    }
+} elseif (-not $DryRun -and -not $isAdmin) {
+    Write-Fail 'VHDX の作成・切断には管理者権限が必要です。管理者として実行するか、-Manual を付けて通常ユーザーで実行してください。'
     exit 1
 }
 
@@ -277,9 +428,12 @@ if (-not $SkipBuild) {
     Write-Skip 'パッケージビルド (SkipBuild)'
     if (-not $SkipTests -and -not $DryRun) {
         Write-Step 'cargo test --release --locked (SkipBuild のため個別に実行)'
-        & cargo test --release --locked | Out-Host
-        if ($LASTEXITCODE -ne 0) {
-            Write-Fail 'cargo test に失敗しました'
+        $cargo = (Get-Command cargo -ErrorAction Stop).Source
+        $result = Invoke-NativeCapture -FilePath $cargo -Arguments @('test', '--release', '--locked')
+        if (-not [string]::IsNullOrEmpty($result.StdOut)) { Write-Host $result.StdOut.TrimEnd() }
+        if (-not [string]::IsNullOrEmpty($result.StdErr)) { Write-Host $result.StdErr.TrimEnd() }
+        if ($result.ExitCode -ne 0) {
+            Write-Fail ('cargo test に失敗しました (exit ' + $result.ExitCode + ')')
             exit 1
         }
         Write-Pass 'cargo test --release --locked'
@@ -295,22 +449,29 @@ foreach ($fs in $FileSystems) {
 
         Write-Step ('プロファイル: ' + $profile)
         try {
+            $setupLog = New-VhdActionLogPath -Action 'setup' -Fs $fs -Cluster $cluster
             $setupArgs = @(
                 '-File', $script:VhdScript,
                 '-Action', 'Setup',
                 '-FileSystem', $fs,
                 '-ClusterKB', [string]$cluster,
-                '-StatePath', $statePath
+                '-StatePath', $statePath,
+                '-LogPath', $setupLog
             )
-            if ($Force) { $setupArgs += '-Force' }
+            if ($Force -or $Manual) { $setupArgs += '-Force' }
             if ($DryRun) { $setupArgs += '-DryRun' }
-            $setupCode = Invoke-ChildPowerShell -Arguments $setupArgs
+            if ($Manual -and -not $DryRun) {
+                $setupCode = Invoke-ElevatedPowerShell -Arguments $setupArgs -Label ('Setup ' + $profile)
+            } else {
+                $setupCode = Invoke-ChildPowerShell -Arguments $setupArgs
+            }
             if ($setupCode -eq 3) {
                 Write-Skip ('Setup 非対応: ' + $profile)
                 continue
             }
             if ($setupCode -ne 0) {
                 Write-Fail ('Setup に失敗しました: ' + $profile + ' (exit ' + $setupCode + ')')
+                Show-Tail -Path $setupLog -Lines 20
                 continue
             }
             $setupOk = $true
@@ -326,6 +487,9 @@ foreach ($fs in $FileSystems) {
             }
             Write-Info ('テストルート: ' + $state.TestRoot)
 
+            # 決定的な VHD 上のテストを先に実行する。
+            [void](Invoke-VolumeTests -Fs $fs -Cluster $cluster -TestRoot ([string]$state.TestRoot))
+
             $harnessArgs = @(
                 '-File', $script:HarnessScript,
                 '-SkipBuild',
@@ -335,6 +499,7 @@ foreach ($fs in $FileSystems) {
             )
             # ホストの cargo test はビルド時または SkipBuild 時に 1 回だけ実行する。
             $harnessArgs += '-SkipTests'
+            if ($Manual) { $harnessArgs += '-Manual' }
             $harnessCode = Invoke-ChildPowerShell -Arguments $harnessArgs
             if ($harnessCode -eq 0) {
                 Write-Pass ('ハーネス: ' + $profile)
@@ -344,17 +509,24 @@ foreach ($fs in $FileSystems) {
         } finally {
             if ($setupOk -and -not $KeepAttached -and -not $DryRun) {
                 Write-Step ('後片付け: ' + $profile)
+                $teardownLog = New-VhdActionLogPath -Action 'teardown' -Fs $fs -Cluster $cluster
                 $teardownArgs = @(
                     '-File', $script:VhdScript,
                     '-Action', 'Teardown',
                     '-FileSystem', $fs,
                     '-ClusterKB', [string]$cluster,
-                    '-StatePath', $statePath
+                    '-StatePath', $statePath,
+                    '-LogPath', $teardownLog
                 )
-                if ($Force) { $teardownArgs += '-Force' }
-                $teardownCode = Invoke-ChildPowerShell -Arguments $teardownArgs
+                if ($Force -or $Manual) { $teardownArgs += '-Force' }
+                if ($Manual) {
+                    $teardownCode = Invoke-ElevatedPowerShell -Arguments $teardownArgs -Label ('Teardown ' + $profile)
+                } else {
+                    $teardownCode = Invoke-ChildPowerShell -Arguments $teardownArgs
+                }
                 if ($teardownCode -ne 0) {
                     Write-Fail ('Teardown に失敗しました: ' + $profile + ' (exit ' + $teardownCode + ')')
+                    Show-Tail -Path $teardownLog -Lines 20
                 } else {
                     Write-Pass ('後片付け: ' + $profile)
                 }
