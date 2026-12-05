@@ -25,7 +25,8 @@ Windows 向けパッケージング: `scripts/build-windows.ps1` (`build-windows
 はラッパー)。`cargo build --locked` を使うため、`Cargo.lock` は最新の状態で
 コミットされている必要がある。出力先 `dist/` は `target/` と同様に gitignore
 対象。Windows 実機の検証は `scripts/test-windows.ps1` を使う。`-Manual` を
-付けると TUI 削除の手動確認（空フォルダのみ、リンク先の保持を含む）も行う。
+付けると通常削除の手動確認（ファイル、空フォルダ、非空フォルダの拒否、
+隠し / システム属性、ジャンクション、リンク先の保持）も行う。
 
 Linux 向けパッケージング: `scripts/build-linux.sh --all` で静的 musl の
 tar.gz / .deb / .rpm を作る。`rustup target add x86_64-unknown-linux-musl` と
@@ -37,6 +38,14 @@ macOS 向けパッケージング: `scripts/build-macos.sh --universal` で
 aarch64 + x86_64 の universal2 tar.gz を作る。Xcode Command Line Tools と
 `rustup target add aarch64-apple-darwin x86_64-apple-darwin` が必要。
 検証は `scripts/verify-macos-packages.sh dist`。署名・公証は行わない。
+
+## 開発環境
+
+WSL (Debian) と Windows ネイティブの両方で並行して開発・検証を継続する。
+環境ごとにクローンを分けて Git で同期し、同じ作業ツリーを共有しない。
+Linux 固有の検証は WSL、Windows 固有の検証は Windows 実機が担当する。
+どちらか一方の OS の PASS をもう一方の証拠にせず、最終ゲートは CI とする。
+手順と役割分担は `DEVELOPMENT.md` の「WSL と Windows の並行開発」を参照する。
 
 ## 守るべき制約
 

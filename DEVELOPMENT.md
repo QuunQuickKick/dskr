@@ -416,21 +416,22 @@ job. Linux tar.gz / .deb / .rpm, macOS universal2, and Windows zip are built and
 verified in CI. On the Windows runner, an optional job runs a UNC smoke test
 using `\\localhost\C$`, and a required job verifies error handling for a
 nonexistent share. A lint job also checks that no network-capable crate or
-network syscall is present, and that `remove_dir_all` is used only in
+network syscall is present, and that `remove_dir_all` is allowed only in
 `src/recursive_delete.rs`.
 
 ## 12. Parallel WSL and Windows development
 
-dskr is developed on WSL (Debian) and on native Windows. Keep **one clone per
-environment** and synchronize them through Git. Do not open the same working
-tree from both environments.
+dskr is developed in parallel on WSL (Debian) and on native Windows, and this
+is the ongoing development policy rather than a one-off arrangement for a
+single change. Keep **one clone per environment** and synchronize them through
+Git. Do not open the same working tree from both environments.
 
 Clone paths below are examples; use the actual paths on each machine.
 
 | Environment | Clone (example) | Main checks |
 |---|---|---|
 | WSL (Debian) | `~/project/dskr` | Linux tests, musl / deb / rpm packages, TUI screenshots |
-| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows tests, normal TUI deletion, zip package, UNC / junctions / long paths |
+| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows tests, non-recursive TUI deletion, zip package, UNC / junctions / long paths |
 
 Separate clones are required because:
 
@@ -474,13 +475,13 @@ otherwise they are covered by CI or a real Linux machine. WSL is not a
 substitute for real Linux hardware.
 
 Windows covers the Windows-only tests (long paths, junctions, hidden / system
-attributes), normal TUI deletion, the zip package, and UNC paths. The current
-`scripts\test-windows.ps1 -Manual` checks cover normal deletion; Phase 1
-recursive-deletion confirmation is a separate manual check, and the harness
-should be extended in Phase 2.
-
-On Windows, Phase 1 recursive deletion is refused in an elevated terminal.
-Use a non-elevated terminal for confirmation checks.
+attributes), non-recursive TUI deletion, the zip package, and UNC paths. The
+current `scripts\test-windows.ps1 -Manual` checks cover non-recursive deletion;
+Phase 1 recursive-deletion confirmation is a separate manual check, and the
+harness will be extended in Phase 2. Run the confirmation from a non-elevated
+terminal with `--allow-delete` and `--allow-recursive-delete`; see
+[docs/recursive-delete.md](docs/recursive-delete.md). When elevation is
+detected, recursive deletion is refused before the confirmation dialog opens.
 
 A PASS on one OS is not evidence for the other. CI on Linux / macOS / Windows
 remains the merge gate, and anything not executed must be reported as

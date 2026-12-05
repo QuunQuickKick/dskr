@@ -405,12 +405,14 @@ universal2、Windows の zip も CI で作成・検証します。Windows ラン
 `\\localhost\C$` を使った UNC スモークテストを任意ジョブとして実行し、
 存在しない共有のエラーハンドリングは必須ジョブとして検証します。また、
 ネットワーク対応クレートやネットワーク syscall がないこと、
-`remove_dir_all` を `src/recursive_delete.rs` だけで使っていることも検査します。
+`remove_dir_all` を許可するのは `src/recursive_delete.rs` だけであることも
+検査します。
 
 ## 12. WSL と Windows の並行開発
 
-dskr は WSL (Debian) と Windows ネイティブの両方で開発します。**環境ごとに
-1 つのクローン**を置き、Git で同期してください。同じ作業ツリーを両方から
+dskr は WSL (Debian) と Windows ネイティブの両方で並行して開発します。これは
+一時的な対応ではなく、今後も継続する開発方針です。**環境ごとに 1 つの
+クローン**を置き、Git で同期してください。同じ作業ツリーを両方から
 開かないでください。
 
 下のクローンパスは例です。各マシンの実際のパスを使ってください。
@@ -418,7 +420,7 @@ dskr は WSL (Debian) と Windows ネイティブの両方で開発します。*
 | 環境 | クローン (例) | 主な確認 |
 |---|---|---|
 | WSL (Debian) | `~/project/dskr` | Linux のテスト、musl / deb / rpm パッケージ、TUI スクリーンショット |
-| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows のテスト、通常の TUI 削除、zip パッケージ、UNC / ジャンクション / 長いパス |
+| Windows 11 | `%USERPROFILE%\Documents\project\dskr` | Windows のテスト、非再帰の TUI 削除、zip パッケージ、UNC / ジャンクション / 長いパス |
 
 クローンを分ける理由:
 
@@ -459,12 +461,13 @@ WSL は、必要なツールが入っていれば Linux のテスト、musl の�
 します。WSL は実機 Linux の代替ではありません。
 
 Windows は、Windows 固有のテスト (長いパス、ジャンクション、隠し / システム
-属性)、通常の TUI 削除、zip パッケージ、UNC パスを担当します。現在の
-`scripts\test-windows.ps1 -Manual` は通常削除の確認までです。Phase 1 の
-再帰削除の確認は別途手動で行い、Phase 2 でハーネスを拡張します。
-
-Windows では、Phase 1 の再帰削除は管理者 (elevated) terminal では拒否されます。
-確認画面の検証は通常のユーザー terminal で行ってください。
+属性)、非再帰の TUI 削除、zip パッケージ、UNC パスを担当します。現在の
+`scripts\test-windows.ps1 -Manual` は非再帰の削除確認までです。Phase 1 の
+再帰削除の確認は別途手動で行い、Phase 2 でハーネスを拡張する予定です。
+確認は `--allow-delete` と `--allow-recursive-delete` を付けて、管理者権限の
+ないターミナルで実行してください。詳細は
+[docs/recursive-delete.md](docs/recursive-delete.md) を参照してください。
+管理者権限を検出した場合は、確認画面を開く前に再帰削除を拒否します。
 
 一方の OS の PASS はもう一方の証拠にはなりません。最終ゲートは Linux / macOS /
 Windows の CI で、実行していない項目は「未検証」と報告してください。
