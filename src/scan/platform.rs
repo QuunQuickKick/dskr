@@ -515,9 +515,60 @@ fn mountinfo_mount_is_read_only(line: &str, id: u64) -> Option<bool> {
     Some(options.split(',').any(|opt| opt == "ro"))
 }
 
-/// Windows は読み取り専用ボリュームを削除前に判定しない。
-/// 実際の削除 API の書き込み保護エラーで扱う。
-#[cfg(not(unix))]
+/// Windows のローカルボリュームが読み取り専用か。
+///
+/// UNC とネットワークドライブは、判定のための通信を避けるため対象外とする。
+/// 判定できない場合は false を返し、実際の削除 API の書き込み保護エラーに
+/// 委ねる。
+#[cfg(windows)]
+pub fn is_read_only_fs(path: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetVolumeInformationW, GetVolumePathNameW,
+    };
+
+    const DRIVE_REMOTE: u32 = 4;
+    const MAX_PATH: usize = 260;
+
+    if path.as_os_str().to_string_lossy().starts_with(r"\\") {
+        return false;
+    }
+
+    let wide = to_wide(path);
+    let mut root = [0u16; MAX_PATH];
+    // SAFETY: wide は NUL 終端、root は書き込み可能な固定長バッファ。
+    let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
+    if ok == 0 {
+        return false;
+    }
+    // マップされたネットワークドライブは通信せず除外する。
+    if unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_REMOTE {
+        return false;
+    }
+    let mut flags = 0u32;
+    // SAFETY: root は NUL 終端のボリュームパス。名前バッファは不要なので null。
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    ok != 0 && volume_flags_are_read_only(flags)
+}
+
+#[cfg(windows)]
+fn volume_flags_are_read_only(flags: u32) -> bool {
+    const FILE_READ_ONLY_VOLUME: u32 = 0x0008_0000;
+    flags & FILE_READ_ONLY_VOLUME != 0
+}
+
+/// Unix / Windows 以外では読み取り専用ボリュームを判定しない。
+#[cfg(not(any(unix, windows)))]
 pub fn is_read_only_fs(_path: &Path) -> bool {
     false
 }
@@ -1349,6 +1400,15 @@ mod tests {
         assert_eq!(parse_mountinfo_fuse_backing_with(ext4, is_block), None);
         let malformed = "not-a-number 140 0:1 / /mnt rw - fuseblk /dev/loop0 rw";
         assert_eq!(parse_mountinfo_fuse_backing_with(malformed, is_block), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_volume_read_only_flag_is_detected() {
+        const FILE_READ_ONLY_VOLUME: u32 = 0x0008_0000;
+        assert!(!volume_flags_are_read_only(0));
+        assert!(volume_flags_are_read_only(FILE_READ_ONLY_VOLUME));
+        assert!(volume_flags_are_read_only(FILE_READ_ONLY_VOLUME | 1));
     }
 
     #[cfg(unix)]

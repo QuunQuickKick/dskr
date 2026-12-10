@@ -337,7 +337,9 @@ comparison.
   call, so the reason is stable even when the parent directory is not writable.
   On Unix, a target on a read-only filesystem is refused with a dedicated reason
   before the call where the mount reports it; Linux also detects read-only bind
-  mounts. Windows maps the write-protect error to the same reason.
+  mounts. On Windows, local volumes are checked before deletion; UNC / mapped
+  network drives are not checked, and the write-protect error is mapped to the
+  same reason.
 - `--local-only` keeps its existing network detection separately. Network FUSE
   / 9p / autofs are still excluded; a FUSE mount backed by a local block device
   is scanned and is not removed by `--local-only`. Network FUSE remains
@@ -366,8 +368,9 @@ described above.
   instead of silently treating the process as non-elevated.
 - On Linux, mount-point roots are detected with the `statx` mount ID, falling
   back to `st_dev`.
-- A target on a read-only filesystem is refused before `remove_dir_all` on Unix.
-  On Windows, the OS write-protect error is returned.
+- On Unix, a target on a read-only filesystem is refused before
+  `remove_dir_all` where the mount reports it. On Windows, local read-only
+  volumes are refused; network paths rely on the OS error.
 - Network / `Unknown` filesystems and filtered scans are allowed with warnings.
 - On Windows, NTFS can delete read-only files through `remove_dir_all`. On
   exFAT / FAT32, recursive deletion can fail with access denied when the tree

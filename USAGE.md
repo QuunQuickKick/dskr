@@ -483,9 +483,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   require typing `delete`.
 - Hard refusals: root / administrator, existing protected paths (OS root,
   system directories, home directory itself), target symlink / reparse point,
-  target mount point, the scan root, and (on Unix) a target on a read-only
-  filesystem. If Windows administrator status cannot be determined, the
-  confirmation shows a warning.
+  target mount point, the scan root, and a target on a read-only filesystem
+  (Unix; local volumes on Windows). If Windows administrator status cannot be
+  determined, the confirmation shows a warning.
 - Network / `Unknown` filesystems and filtered scans are allowed with prominent
   warnings. Counts and sizes may be lower than the actual deletion.
 - Unix may cross mount points and delete the contents of mounted filesystems,
@@ -517,8 +517,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 - A directory that is a mount point is refused before the OS removal call, even
   when the parent directory is not writable. On Unix, a target on a read-only
   filesystem is refused without attempting deletion where the mount reports it;
-  Linux also detects read-only bind mounts. Windows reports the write-protect
-  error with the same reason.
+  Linux also detects read-only bind mounts. On Windows, local read-only volumes
+  are checked before deletion, and network paths report the write-protect error
+  with the same reason.
 - On Windows 11 / local NTFS, regular files are opened with a deletion handle
   and re-verified on the same handle (FileId, kind, attributes, hard-link
   count, filesystem) before the delete request is issued.
