@@ -6,7 +6,7 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
-## [Unreleased]
+## [0.7.1](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.1) (2026-12-11)
 
 ### 修正
 
@@ -39,6 +39,9 @@
   USAGE / ACCURACY / docs/recursive-delete.md に追記しました。
 - フォルダの allocated / logical にディレクトリ自身の占有を含めないことと、
   `du` との差 (特に FAT / exFAT の大きなクラスタ) を ACCURACY に明記しました。
+- 環境ごとの検証結果を共有するため、`docs/verification/` に共通テンプレート、
+  サニタイズ方針、Windows 11 の記録を追加しました。リンク検査は
+  `docs/verification/` の Markdown を自動で対象にします。
 
 ### 検証
 
@@ -50,7 +53,14 @@
   のみで、実機の読み取り専用ボリュームでは未検証です。
 - Windows 11 の VHDX 上で NTFS / exFAT / FAT32 を検証しました。ReFS は
   未検証です。正確な環境・件数・ログはリポジトリ外で管理しています。
-- CI は Linux / macOS / Windows、MSRV、lint、パッケージを含めて成功しました。
+- 2026-12-11 に Windows 11 Home (build 26300) / ローカル NTFS / 非管理者で
+  `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、
+  `cargo test --locked`、`cargo build --release --locked` を確認しました。
+  `scripts\test-windows.ps1 -SkipUnc` は 35 PASS / 0 FAIL / 1 SKIP (UNC) で、
+  `dskr --version` は 0.7.1 です。
+- TUI の手動削除確認は 0.7.1 では未実施です。0.7.0 の実機結果と、削除経路の
+  単体 / CI テストを参照してください。
+- CI の最終結果は v0.7.1 のリリース時に追記します。
 
 ## [0.7.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.0) (2026-12-05)
 
