@@ -509,7 +509,9 @@ universal2、Windows の zip も CI で作成・検証します。Windows ラン
 存在しない共有のエラーハンドリングは必須ジョブとして検証します。また、
 ネットワーク対応クレートやネットワーク syscall がないこと、
 `remove_dir_all` を許可するのは `src/recursive_delete.rs` だけであることも
-検査します。
+検査します。Linux のテストジョブでは tmpfs / bind mount、読み取り専用の
+tmpfs と bind mount、loop デバイスとイメージファイル上の ntfs-3g も
+用意します。ntfs-3g のフィクスチャは `/dev/fuse` がない場合は省略します。
 
 ## 関連ドキュメント
 

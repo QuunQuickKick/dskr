@@ -518,7 +518,10 @@ verified in CI. On the Windows runner, an optional job runs a UNC smoke test
 using `\\localhost\C$`, and a required job verifies error handling for a
 nonexistent share. A lint job also checks that no network-capable crate or
 network syscall is present, and that `remove_dir_all` is allowed only in
-`src/recursive_delete.rs`.
+`src/recursive_delete.rs`. On Linux, the test job also prepares tmpfs / bind
+mounts, read-only tmpfs and bind mounts, and ntfs-3g mounts backed by a loop
+device and by an image file. The ntfs-3g fixtures are skipped when `/dev/fuse`
+is unavailable.
 
 ## Related documents
 

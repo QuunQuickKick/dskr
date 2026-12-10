@@ -108,6 +108,32 @@ jobs:
           findmnt -no OPTIONS "$DSKR_MOUNT_TEST_ROOT/ro_bind" | grep -q '\bro\b'
           test -d "$DSKR_MOUNT_TEST_ROOT/read_only/sub"
           test -d "$DSKR_MOUNT_TEST_ROOT/ro_bind/sub"
+      - name: Prepare ntfs-3g fixtures (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/fuse ]; then
+            echo "SKIP: /dev/fuse is not available"
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y ntfs-3g
+          root="$RUNNER_TEMP/dskr-fuse"
+          rm -rf "$root"
+          mkdir -p "$root/mnt-block" "$root/mnt-image"
+          truncate -s 128M "$root/block.img" "$root/image.img"
+          mkntfs -F -q "$root/block.img" >/dev/null
+          mkntfs -F -q "$root/image.img" >/dev/null
+          uid=$(id -u)
+          gid=$(id -g)
+          loop=$(sudo losetup -f --show "$root/block.img")
+          echo "$loop" > "$root/loop"
+          sudo mount -t ntfs-3g -o "rw,uid=$uid,gid=$gid,umask=022" "$loop" "$root/mnt-block"
+          sudo mount -t ntfs-3g -o "rw,uid=$uid,gid=$gid,umask=022" "$root/image.img" "$root/mnt-image"
+          mountpoint -q "$root/mnt-block"
+          mountpoint -q "$root/mnt-image"
+          echo "DSKR_FUSE_BLOCK=$root/mnt-block" >> "$GITHUB_ENV"
+          echo "DSKR_FUSE_IMAGE=$root/mnt-image" >> "$GITHUB_ENV"
       - run: cargo test --locked
       - name: Cleanup mount fixtures (Linux)
         if: always() && matrix.os == 'ubuntu-latest'
@@ -123,6 +149,19 @@ jobs:
             sudo umount "$root/read_only" 2>/dev/null || true
             sudo umount "$root/ro_bind" 2>/dev/null || true
             sudo umount "$root/locked/empty_mount" 2>/dev/null || true
+            rm -rf "$root"
+          fi
+      - name: Cleanup ntfs-3g fixtures (Linux)
+        if: always() && matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dskr-fuse"
+          if [ -d "$root" ]; then
+            sudo umount "$root/mnt-block" 2>/dev/null || true
+            sudo umount "$root/mnt-image" 2>/dev/null || true
+            if [ -f "$root/loop" ]; then
+              sudo losetup -d "$(cat "$root/loop")" 2>/dev/null || true
+            fi
             rm -rf "$root"
           fi
 
