@@ -74,7 +74,9 @@ dskr's totals focus on file and link sizes.
 - Blocks occupied by the directory's own metadata are in principle not included
   in totals.
 - `du -s` includes the directory's own blocks, so in places with many small
-  files or directories dskr may report a smaller value.
+  files or directories dskr may report a smaller value. On FAT / exFAT with
+  large clusters, each directory can occupy a whole cluster, so the difference
+  can be larger.
 - The folder count is the number of directories in the aggregation; the
   directory's own size is not included.
 
@@ -324,11 +326,23 @@ comparison.
   `FsInfo` (the pair of `class` and `local_only_network`) is used for the rest
   of the scan.
 - Linux classifies using `statfs().f_type` network lists and a local-filesystem
-  allowlist. macOS first checks well-known network names, then `MNT_LOCAL`, and
-  finally `Unknown`. Filesystems such as FUSE / autofs that cannot be determined
-  from the type alone are treated as `Unknown` and deletion is refused.
-- `--local-only` keeps its existing network detection separately. FUSE / 9p /
-  autofs are still excluded by `--local-only` as before, and are treated as
+  allowlist. A FUSE mount backed by a local block device (for example ntfs-3g)
+  is classified as local; network FUSE such as sshfs / rclone and autofs remain
+  `Unknown` and deletion is refused. macOS first checks well-known network
+  names, then treats macFUSE / osxfuse by source (`/dev/*` is local, otherwise
+  `Unknown`), then `MNT_LOCAL`, and finally `Unknown`. Filesystems that cannot be
+  determined from the type alone are treated as `Unknown` and deletion is
+  refused.
+- A target directory that is a mount point is refused before the OS removal
+  call, so the reason is stable even when the parent directory is not writable.
+  On Unix, a target on a read-only filesystem is refused with a dedicated reason
+  before the call where the mount reports it; Linux also detects read-only bind
+  mounts. On Windows, local volumes are checked before deletion; UNC / mapped
+  network drives are not checked, and the write-protect error is mapped to the
+  same reason.
+- `--local-only` keeps its existing network detection separately. Network FUSE
+  / 9p / autofs are still excluded; a FUSE mount backed by a local block device
+  is scanned and is not removed by `--local-only`. Network FUSE remains
   `Unknown` for identity collection.
 - Network-backed block devices (iSCSI, NBD, Ceph RBD, etc.) are presented as
   local filesystems. This classification cannot detect them, so scanning and
@@ -354,6 +368,9 @@ described above.
   instead of silently treating the process as non-elevated.
 - On Linux, mount-point roots are detected with the `statx` mount ID, falling
   back to `st_dev`.
+- On Unix, a target on a read-only filesystem is refused before
+  `remove_dir_all` where the mount reports it. On Windows, local read-only
+  volumes are refused; network paths rely on the OS error.
 - Network / `Unknown` filesystems and filtered scans are allowed with warnings.
 - On Windows, NTFS can delete read-only files through `remove_dir_all`. On
   exFAT / FAT32, recursive deletion can fail with access denied when the tree

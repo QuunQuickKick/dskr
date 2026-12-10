@@ -407,11 +407,185 @@ pub fn metadata_volume(md: &Metadata) -> Option<u64> {
     }
 }
 
+/// Linux の mount ID。取得できない場合は `None`。
+#[cfg(target_os = "linux")]
+pub(crate) fn mount_id(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let cpath = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stx: libc::statx = unsafe { std::mem::zeroed() };
+    // SAFETY: cpath は NUL 終端の有効なパスで、stx は書き込み可能な
+    // statx 領域を指す。失敗時は戻り値と stx_mask で判定する。
+    let rc = unsafe {
+        libc::statx(
+            libc::AT_FDCWD,
+            cpath.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+            libc::STATX_MNT_ID,
+            &mut stx,
+        )
+    };
+    if rc != 0 || stx.stx_mask & libc::STATX_MNT_ID == 0 {
+        return None;
+    }
+    Some(stx.stx_mnt_id)
+}
+
+/// パス自身がマウントポイントか。Unix のベストエフォート判定。
+///
+/// Linux では `statx` の mount ID を優先する。bind mount も検出できるが、
+/// カーネルやファイルシステムが mount ID を返さない場合は `st_dev` に
+/// フォールバックし、検出できない場合がある。
+#[cfg(unix)]
+pub fn is_mount_point(path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    #[cfg(target_os = "linux")]
+    if let (Some(id), Some(parent_id)) = (mount_id(path), mount_id(parent)) {
+        return id != parent_id;
+    }
+    use std::os::unix::fs::MetadataExt;
+    let Ok(md) = std::fs::metadata(path) else {
+        return false;
+    };
+    let Ok(parent_md) = std::fs::metadata(parent) else {
+        return false;
+    };
+    md.dev() != parent_md.dev()
+}
+
+/// Windows では削除前にマウントポイントを判定しない。
+/// OS の `RemoveDirectoryW` が返す使用中エラーで扱う。
+#[cfg(not(unix))]
+pub fn is_mount_point(_path: &Path) -> bool {
+    false
+}
+
+/// 読み取り専用でマウントされたファイルシステムか。
+///
+/// 削除前の判定に使う。判定できない場合は false を返し、実際の削除 API の
+/// エラー (EROFS など) に委ねる。
+#[cfg(unix)]
+pub fn is_read_only_fs(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    if let Ok(cpath) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(cpath.as_ptr(), &mut st) } == 0
+            && statvfs_flags_are_read_only(st.f_flag)
+        {
+            return true;
+        }
+    }
+
+    // bind mount を `remount,ro,bind` した場合、superblock は書き込み可能の
+    // ままでもマウント単位で ro になる。mountinfo の per-mount options を見る。
+    #[cfg(target_os = "linux")]
+    if let Some(id) = mount_id(path) {
+        if let Ok(text) = std::fs::read_to_string("/proc/self/mountinfo") {
+            if text
+                .lines()
+                .find_map(|line| mountinfo_mount_is_read_only(line, id))
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+#[cfg(unix)]
+fn statvfs_flags_are_read_only(flags: libc::c_ulong) -> bool {
+    flags & (libc::ST_RDONLY as libc::c_ulong) != 0
+}
+
+/// `mountinfo` の 1 行が指定した mount ID で、マウント単位の ro かを返す。
+/// ID が一致しない行は `None`。
+#[cfg(target_os = "linux")]
+fn mountinfo_mount_is_read_only(line: &str, id: u64) -> Option<bool> {
+    let parts: Vec<&str> = line.split(' ').collect();
+    let line_id = parts.first()?.parse::<u64>().ok()?;
+    if line_id != id {
+        return None;
+    }
+    let options = parts.get(5)?;
+    Some(options.split(',').any(|opt| opt == "ro"))
+}
+
+/// Windows のローカルボリュームが読み取り専用か。
+///
+/// UNC とネットワークドライブは、判定のための通信を避けるため対象外とする。
+/// 判定できない場合は false を返し、実際の削除 API の書き込み保護エラーに
+/// 委ねる。
+#[cfg(windows)]
+pub fn is_read_only_fs(path: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetVolumeInformationW, GetVolumePathNameW,
+    };
+
+    const DRIVE_REMOTE: u32 = 4;
+    const MAX_PATH: usize = 260;
+
+    if path.as_os_str().to_string_lossy().starts_with(r"\\") {
+        return false;
+    }
+
+    let wide = to_wide(path);
+    let mut root = [0u16; MAX_PATH];
+    // SAFETY: wide は NUL 終端、root は書き込み可能な固定長バッファ。
+    let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
+    if ok == 0 {
+        return false;
+    }
+    // マップされたネットワークドライブは通信せず除外する。
+    if unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_REMOTE {
+        return false;
+    }
+    let mut flags = 0u32;
+    // SAFETY: root は NUL 終端のボリュームパス。名前バッファは不要なので null。
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    ok != 0 && volume_flags_are_read_only(flags)
+}
+
+#[cfg(windows)]
+fn volume_flags_are_read_only(flags: u32) -> bool {
+    const FILE_READ_ONLY_VOLUME: u32 = 0x0008_0000;
+    flags & FILE_READ_ONLY_VOLUME != 0
+}
+
+/// Unix / Windows 以外では読み取り専用ボリュームを判定しない。
+#[cfg(not(any(unix, windows)))]
+pub fn is_read_only_fs(_path: &Path) -> bool {
+    false
+}
+
+/// FUSE の `statfs` magic。
+#[cfg(target_os = "linux")]
+const FUSE_SUPER_MAGIC: u64 = 0x6573_5546;
+
 /// パスのファイルシステムを分類する。
 ///
 /// `statfs` 失敗、未知の種別、その他の Unix は `Unknown` を返す。
 /// これは削除用 ID を収集しない安全側の判定であり、`--local-only` の
 /// ネットワーク判定とは独立している。
+///
+/// Linux の FUSE は、ローカルのブロックデバイスを裏付けとする場合
+/// (ntfs-3g など) だけ `Local` とする。sshfs / rclone などのネットワーク
+/// FUSE は従来どおり `Unknown` のままにする。
 #[cfg(target_os = "linux")]
 pub fn classify_fs(path: &Path) -> FsInfo {
     use std::ffi::CString;
@@ -424,7 +598,64 @@ pub fn classify_fs(path: &Path) -> FsInfo {
     if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
         return FsInfo::new(FsClass::Unknown, false);
     }
-    linux_fs_info(st.f_type as u64)
+    let magic = st.f_type as u64;
+    if magic == FUSE_SUPER_MAGIC && linux_fuse_is_local_block(path) {
+        return FsInfo::new(FsClass::Local, false);
+    }
+    linux_fs_info(magic)
+}
+
+/// FUSE マウントがローカルのブロックデバイスを裏付けとしているか。
+///
+/// `/proc/self/mountinfo` の mount ID と source を使う。mountinfo が読めない、
+/// mount ID が取れない、source がブロックデバイスでない場合は false を返し、
+/// 呼び出し側は `Unknown` の安全側に倒す。
+#[cfg(target_os = "linux")]
+fn linux_fuse_is_local_block(path: &Path) -> bool {
+    let Some(id) = mount_id(path) else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return false;
+    };
+    text.lines()
+        .find_map(|line| {
+            let (line_id, local) = parse_mountinfo_fuse_backing(line)?;
+            (line_id == id).then_some(local)
+        })
+        .unwrap_or(false)
+}
+
+/// `mountinfo` の 1 行から (mount ID, ローカル block device 上の FUSE か) を返す。
+/// FUSE 以外の行は `None`。
+#[cfg(target_os = "linux")]
+fn parse_mountinfo_fuse_backing(line: &str) -> Option<(u64, bool)> {
+    use std::os::unix::fs::FileTypeExt;
+
+    parse_mountinfo_fuse_backing_with(line, |source| {
+        source.starts_with("/dev/")
+            && std::fs::metadata(source)
+                .map(|md| md.file_type().is_block_device())
+                .unwrap_or(false)
+    })
+}
+
+/// `parse_mountinfo_fuse_backing` の判定部分。テストから source の判定を差し替える。
+#[cfg(target_os = "linux")]
+fn parse_mountinfo_fuse_backing_with(
+    line: &str,
+    is_local_block: impl Fn(&str) -> bool,
+) -> Option<(u64, bool)> {
+    let parts: Vec<&str> = line.split(' ').collect();
+    let id = parts.first()?.parse::<u64>().ok()?;
+    let sep = parts.iter().position(|&p| p == "-")?;
+    let fstype = *parts.get(sep + 1)?;
+    let source = *parts.get(sep + 2)?;
+    let is_fuse = fstype == "fuseblk" || fstype == "fuse" || fstype.starts_with("fuse.");
+    if !is_fuse {
+        return None;
+    }
+    Some((id, is_local_block(source)))
 }
 
 #[cfg(target_os = "linux")]
@@ -498,26 +729,35 @@ pub fn classify_fs(path: &Path) -> FsInfo {
         return FsInfo::new(FsClass::Unknown, false);
     }
     let name = unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) }.to_string_lossy();
-    macos_fs_info(st.f_flags, name.as_ref())
+    let source = unsafe { CStr::from_ptr(st.f_mntfromname.as_ptr()) }.to_string_lossy();
+    macos_fs_info(st.f_flags, name.as_ref(), source.as_ref())
 }
 
 #[cfg(target_os = "macos")]
-fn macos_fs_info(flags: u32, fstypename: &str) -> FsInfo {
-    // 既存の --local-only 判定を維持する。
-    let local_only_network = matches!(
-        fstypename,
-        "nfs" | "smbfs" | "afpfs" | "webdav" | "ftp" | "cddafs" | "autofs"
-    );
-
-    // 明確なネットワーク名を最優先する。
-    let class = if matches!(
+fn macos_fs_info(flags: u32, fstypename: &str, source: &str) -> FsInfo {
+    let is_fuse = matches!(fstypename, "macfuse" | "osxfuse" | "fuse");
+    let is_network = matches!(
         fstypename,
         "nfs" | "smbfs" | "afpfs" | "webdav" | "ftp" | "cddafs"
-    ) {
+    );
+    let fuse_local = is_fuse && source.starts_with("/dev/");
+
+    // 既存の --local-only 判定を維持しつつ、ローカルと確認できない FUSE は
+    // 除外する。macFUSE は MNT_LOCAL を立てる場合があるため、source で判断する。
+    let local_only_network = is_network || fstypename == "autofs" || (is_fuse && !fuse_local);
+
+    // 明確なネットワーク名を最優先する。
+    let class = if is_network {
         FsClass::Network
     } else if fstypename == "autofs" {
         // autofs はトリガであり、マウント先の種別を保証しない。
         FsClass::Unknown
+    } else if is_fuse {
+        if fuse_local {
+            FsClass::Local
+        } else {
+            FsClass::Unknown
+        }
     } else if flags & (libc::MNT_LOCAL as u32) != 0 {
         FsClass::Local
     } else {
@@ -1129,6 +1369,72 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn mountinfo_fuse_backing_recognizes_local_block_and_network_fuse() {
+        let is_block = |source: &str| source.starts_with("/dev/");
+        let ntfs = "238 140 7:6 / /mnt/ntfs rw,relatime - fuseblk /dev/loop6 rw,user_id=0";
+        assert_eq!(
+            parse_mountinfo_fuse_backing_with(ntfs, is_block),
+            Some((238, true))
+        );
+        let sshfs = "300 140 0:50 / /mnt/ssh rw,nosuid,nodev - fuse.sshfs user@host:/path rw";
+        assert_eq!(
+            parse_mountinfo_fuse_backing_with(sshfs, is_block),
+            Some((300, false))
+        );
+        let image = "301 140 0:51 / /mnt/img rw - fuseblk /tmp/disk.img rw";
+        assert_eq!(
+            parse_mountinfo_fuse_backing_with(image, is_block),
+            Some((301, false))
+        );
+        let generic_block = "302 140 0:52 / /mnt/gen rw - fuse /dev/loop7 rw";
+        assert_eq!(
+            parse_mountinfo_fuse_backing_with(generic_block, is_block),
+            Some((302, true))
+        );
+        let generic_image = "303 140 0:53 / /mnt/gen rw - fuse /tmp/image.img rw";
+        assert_eq!(
+            parse_mountinfo_fuse_backing_with(generic_image, is_block),
+            Some((303, false))
+        );
+        let ext4 = "400 140 8:1 / / rw - ext4 /dev/sda1 rw";
+        assert_eq!(parse_mountinfo_fuse_backing_with(ext4, is_block), None);
+        let malformed = "not-a-number 140 0:1 / /mnt rw - fuseblk /dev/loop0 rw";
+        assert_eq!(parse_mountinfo_fuse_backing_with(malformed, is_block), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_volume_read_only_flag_is_detected() {
+        const FILE_READ_ONLY_VOLUME: u32 = 0x0008_0000;
+        assert!(!volume_flags_are_read_only(0));
+        assert!(volume_flags_are_read_only(FILE_READ_ONLY_VOLUME));
+        assert!(volume_flags_are_read_only(FILE_READ_ONLY_VOLUME | 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_flag_is_detected_from_statvfs_flags() {
+        assert!(!statvfs_flags_are_read_only(0));
+        assert!(statvfs_flags_are_read_only(
+            libc::ST_RDONLY as libc::c_ulong
+        ));
+        assert!(statvfs_flags_are_read_only(
+            (libc::ST_RDONLY | libc::ST_NOSUID) as libc::c_ulong
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mountinfo_per_mount_read_only_is_detected() {
+        let ro = "250 140 0:60 / /mnt/ro ro,relatime - tmpfs tmpfs rw";
+        assert_eq!(mountinfo_mount_is_read_only(ro, 250), Some(true));
+        let rw = "251 140 0:61 / /mnt/rw rw,relatime - tmpfs tmpfs rw";
+        assert_eq!(mountinfo_mount_is_read_only(rw, 251), Some(false));
+        assert_eq!(mountinfo_mount_is_read_only(ro, 251), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn linux_fs_classes_are_tri_state_and_preserve_local_only() {
         let network = [
             0x6969,
@@ -1174,24 +1480,38 @@ mod tests {
     fn macos_fs_classes_use_network_names_then_mnt_local() {
         let local = libc::MNT_LOCAL as u32;
         for name in ["apfs", "hfs", "exfat", "msdos"] {
-            let info = macos_fs_info(local, name);
+            let info = macos_fs_info(local, name, "/dev/disk1s1");
             assert_eq!(info.class, FsClass::Local, "{name}");
             assert!(!info.local_only_network, "{name}");
         }
 
         for name in ["nfs", "smbfs", "afpfs", "webdav", "ftp", "cddafs"] {
-            let info = macos_fs_info(0, name);
+            let info = macos_fs_info(0, name, "server:/path");
             assert_eq!(info.class, FsClass::Network, "{name}");
             assert!(info.local_only_network, "{name}");
         }
 
-        let autofs = macos_fs_info(local, "autofs");
+        let autofs = macos_fs_info(local, "autofs", "map");
         assert_eq!(autofs.class, FsClass::Unknown);
         assert!(autofs.local_only_network);
 
-        let unknown = macos_fs_info(0, "unknownfs");
+        let unknown = macos_fs_info(0, "unknownfs", "/dev/disk9");
         assert_eq!(unknown.class, FsClass::Unknown);
         assert!(!unknown.local_only_network);
+
+        for name in ["macfuse", "osxfuse", "fuse"] {
+            let block = macos_fs_info(local, name, "/dev/disk4s1");
+            assert_eq!(block.class, FsClass::Local, "{name}");
+            assert!(!block.local_only_network, "{name}");
+
+            let network = macos_fs_info(local, name, "user@host:/path");
+            assert_eq!(network.class, FsClass::Unknown, "{name}");
+            assert!(network.local_only_network, "{name}");
+
+            let image = macos_fs_info(local, name, "/tmp/disk.img");
+            assert_eq!(image.class, FsClass::Unknown, "{name}");
+            assert!(image.local_only_network, "{name}");
+        }
     }
 
     #[cfg(unix)]

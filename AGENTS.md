@@ -92,14 +92,15 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   本文は日本語とし、末尾に英語サマリ (安全情報を含む) を置く。
   `CHANGELOG.md` とコミット履歴から作成し、タグ push 後に Release ワークフローが
   作成したリリースへ `gh release edit --notes-file` で反映する。
-- **0.7.0 の削除方針:** 通常削除は従来どおり FileId 検証と保護パスを使う。
+- **0.7.0 の削除方針:** 通常削除は従来どおり FileId 検証と保護パスを使い、
+  マウントポイントと読み取り専用 FS は OS の削除 API を呼ぶ前に拒否する。
   再帰削除は `--allow-delete` と `--allow-recursive-delete` の両方を要求し、
   TUI 専用とする。OS 標準の `std::fs::remove_dir_all` に委ね、Unix は C
   相当（マウント先の内容も削除され得る）、Windows は B とする。
-  root / 管理者、保護パス、symlink / reparse 起点、マウントポイント起点は
-  ハード拒否する。Windows で管理者権限を判定できない場合は警告を表示する。
-  ネットワーク / `Unknown` とフィルタ走査は警告付きで許可する。子要素の
-  FileId 照合は行わない。
+  root / 管理者、保護パス、symlink / reparse 起点、マウントポイント起点、
+  読み取り専用 FS はハード拒否する。Windows で管理者権限を判定できない場合は
+  警告を表示する。ネットワーク / `Unknown` とフィルタ走査は警告付きで許可する。
+  子要素の FileId 照合は行わない。
   削除後は必ず再スキャンする。詳細は
   [docs/recursive-delete.md](docs/recursive-delete.md) に従う。
 - **既定値はテスト済みの仕様:** 隠しファイル / フォルダは既定で表示・集計する。
@@ -122,17 +123,20 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
 - `src/scan/node.rs` — アリーナ型ツリー。ノードは `u32` インデックスで参照
   するため、ノード数と `MAX_NODES_DEFAULT` の上限が重要。
 - `src/scan/platform.rs` — Unix/Windows の割当サイズ、ハードリンク重複排除、
-  ボリューム識別、優先度処理を `cfg` で分岐。
+  ボリューム識別、マウントポイント / 読み取り専用 FS の判定、優先度処理を
+  `cfg` で分岐。Linux の FUSE と macOS の macFUSE は、ローカル block device
+  上のものだけ `Local` として扱う。
 - `src/output/` — report/tree/flat/Markdown/HTML。`src/report.rs` —
   ストリーミング JSON/CSV。
 - `src/app.rs` / `src/ui.rs` — TUI の状態と描画。
 - `src/delete.rs` — 通常削除の前のファイル ID 検証。`--allow-delete` 時のみ
   走査時に ID を収集し、削除直前に再取得して照合する。リンク先は辿らない。
-  空のディレクトリだけを削除する。リンク経由の子孫は削除しない。保護パスは
+  空のディレクトリだけを削除する。マウントポイントと読み取り専用 FS は
+  OS の削除 API を呼ぶ前に拒否する。リンク経由の子孫は削除しない。保護パスは
   Exact / Subtree で判定し、削除しない。
 - `src/recursive_delete.rs` — 再帰削除の事前判定と実行。root / 保護パス /
-  symlink / reparse / マウントポイント起点をハード拒否し、ネットワーク /
-  `Unknown` / フィルタ / 不完全走査をリスクとして返す。実行は
+  symlink / reparse / マウントポイント起点 / 読み取り専用 FS をハード拒否し、
+  ネットワーク / `Unknown` / フィルタ / 不完全走査をリスクとして返す。実行は
   `std::fs::remove_dir_all` に委ね、削除後の再スキャンは TUI 側が行う。
   ネットワークプロファイル、Windows のネットワークパス、Unix/macOS の
   ネットワークマウントと Unknown のファイルシステムでは収集しない。

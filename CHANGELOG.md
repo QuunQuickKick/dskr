@@ -14,15 +14,40 @@
   サイズになっていた問題を修正しました。NTFS は従来の
   `GetCompressedFileSizeW` 互換の値を維持し、非 NTFS は
   `FILE_STANDARD_INFO.AllocationSize` を使います。
+- 通常削除で、マウントポイントを OS の削除 API より先に拒否するように
+  しました。親ディレクトリが書き込み不可の場合も `mount_busy` として扱います。
+- 読み取り専用ファイルシステム上の対象を、専用の理由
+  (`read_only_filesystem`) で拒否するようにしました。再帰削除の事前判定でも
+  読み取り専用ファイルシステムをハード拒否します。Unix は削除前に判定し、
+  Windows はローカルの読み取り専用ボリュームを削除前に判定します
+  (UNC / ネットワークドライブは書き込み保護エラーの写像)。
+
+### 変更
+
+- Linux で、ローカルのブロックデバイスを裏付けとする FUSE マウント
+  (ntfs-3g など) をローカルファイルシステムとして扱うようにしました。
+  これにより `--local-only` の対象になり、`--allow-delete` 時の ID 収集と
+  削除も可能になります。sshfs / rclone などのネットワーク FUSE は
+  `Unknown` のまま削除を拒否します。iSCSI / NBD は判別できません。
+- macOS の macFUSE / osxfuse も source が `/dev/*` のときだけローカルとして
+  扱い、ネットワーク FUSE やイメージファイルは `Unknown` のままにしました。
 
 ### ドキュメント
 
 - Windows の exFAT / FAT32 では、読み取り専用ファイルを含む再帰削除が
   アクセス拒否で失敗し、読み取り専用ファイルが残ることがある既知の制限を
   USAGE / ACCURACY / docs/recursive-delete.md に追記しました。
+- フォルダの allocated / logical にディレクトリ自身の占有を含めないことと、
+  `du` との差 (特に FAT / exFAT の大きなクラスタ) を ACCURACY に明記しました。
 
 ### 検証
 
+- WSL2 の loop マウント上で FAT32 / exFAT / XFS / Btrfs / ntfs-3g を検証し、
+  allocated、スパース、ハードリンク、分類、削除拒否を確認しました。環境固有の
+  件数・ログはリポジトリ外で管理しています。
+- Linux の user namespace で読み取り専用 bind mount を検証しました。
+- Windows の読み取り専用ボリューム判定は、CI のコンパイルとフラグ単体テスト
+  のみで、実機の読み取り専用ボリュームでは未検証です。
 - Windows 11 の VHDX 上で NTFS / exFAT / FAT32 を検証しました。ReFS は
   未検証です。正確な環境・件数・ログはリポジトリ外で管理しています。
 - CI は Linux / macOS / Windows、MSRV、lint、パッケージを含めて成功しました。

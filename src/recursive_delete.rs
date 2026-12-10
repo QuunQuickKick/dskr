@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::delete::DeleteReason;
 use crate::scan::node::NodeKind;
+use crate::scan::platform;
 use crate::scan::{ScanOutcome, Tree};
 
 /// root / 管理者権限で実行しているか。判定できない場合を区別する。
@@ -49,6 +50,8 @@ pub enum RecursiveDeleteBlock {
     ReparseTarget,
     /// 削除ルート自身がマウントポイント。
     MountPointTarget,
+    /// 削除ルートが読み取り専用ファイルシステム上。
+    ReadOnlyFilesystem,
     /// 走査ルート自身。
     ScanRoot,
     /// リンク経由で到達した。
@@ -160,8 +163,12 @@ pub fn assess(
         return RecursiveDeleteAssessment::blocked(block);
     }
 
-    if is_mount_point(path) {
+    if platform::is_mount_point(path) {
         return RecursiveDeleteAssessment::blocked(RecursiveDeleteBlock::MountPointTarget);
+    }
+
+    if platform::is_read_only_fs(path) {
+        return RecursiveDeleteAssessment::blocked(RecursiveDeleteBlock::ReadOnlyFilesystem);
     }
 
     let mut risks = Vec::new();
@@ -278,59 +285,6 @@ pub fn elevation_status() -> ElevationStatus {
     ElevationStatus::Unknown
 }
 
-/// Linux の mount ID。取得できない場合は `None`。
-#[cfg(target_os = "linux")]
-fn mount_id(path: &Path) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
-
-    let cpath = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut stx: libc::statx = unsafe { std::mem::zeroed() };
-    // SAFETY: cpath は NUL 終端の有効なパスで、stx は書き込み可能な
-    // statx 領域を指す。失敗時は戻り値と stx_mask で判定する。
-    let rc = unsafe {
-        libc::statx(
-            libc::AT_FDCWD,
-            cpath.as_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-            libc::STATX_MNT_ID,
-            &mut stx,
-        )
-    };
-    if rc != 0 || stx.stx_mask & libc::STATX_MNT_ID == 0 {
-        return None;
-    }
-    Some(stx.stx_mnt_id)
-}
-
-/// 削除ルート自身がマウントポイントか。Unix のベストエフォート判定。
-///
-/// Linux では `statx` の mount ID を優先する。bind mount も検出できるが、
-/// カーネルやファイルシステムが mount ID を返さない場合は `st_dev` に
-/// フォールバックし、検出できない場合がある。
-#[cfg(unix)]
-fn is_mount_point(path: &Path) -> bool {
-    let Some(parent) = path.parent() else {
-        return false;
-    };
-    #[cfg(target_os = "linux")]
-    if let (Some(id), Some(parent_id)) = (mount_id(path), mount_id(parent)) {
-        return id != parent_id;
-    }
-    use std::os::unix::fs::MetadataExt;
-    let Ok(md) = fs::metadata(path) else {
-        return false;
-    };
-    let Ok(parent_md) = fs::metadata(parent) else {
-        return false;
-    };
-    md.dev() != parent_md.dev()
-}
-
-#[cfg(not(unix))]
-fn is_mount_point(_path: &Path) -> bool {
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,10 +338,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let child = dir.path().join("child");
         fs::create_dir(&child).unwrap();
-        if let (Some(root_id), Some(child_id)) = (mount_id(dir.path()), mount_id(&child)) {
+        if let (Some(root_id), Some(child_id)) =
+            (platform::mount_id(dir.path()), platform::mount_id(&child))
+        {
             assert_eq!(root_id, child_id);
         }
-        assert!(!is_mount_point(&child));
+        assert!(!platform::is_mount_point(&child));
     }
 
     #[cfg(unix)]

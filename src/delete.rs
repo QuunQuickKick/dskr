@@ -37,6 +37,9 @@ const ERROR_DIR_NOT_EMPTY: i32 = 145;
 /// Windows の使用中 / マウントポイント関連のエラー。
 #[cfg(windows)]
 const ERROR_BUSY: i32 = 170;
+/// Windows の書き込み保護ボリューム。
+#[cfg(windows)]
+const ERROR_WRITE_PROTECT: i32 = 19;
 
 /// OS のエラー情報 (`crate::oserror::OsError`)。削除の拒否・失敗理由のパラメータ
 /// として使う。生メッセージは JSON に出力しない。
@@ -108,6 +111,8 @@ pub enum DeleteReason {
     NotEmpty,
     /// マウントポイントまたは使用中。
     MountBusy,
+    /// 読み取り専用ファイルシステム上。
+    ReadOnlyFilesystem,
     /// 対象は既に存在しない (他のプロセスが削除した可能性)。
     AlreadyGone { source: OsError },
     /// 削除に失敗した。
@@ -270,6 +275,7 @@ impl DeleteReason {
             DeleteReason::ReparseInDirPath => "reparse_in_dir_path",
             DeleteReason::NotEmpty => "not_empty",
             DeleteReason::MountBusy => "mount_busy",
+            DeleteReason::ReadOnlyFilesystem => "read_only_filesystem",
             DeleteReason::AlreadyGone { .. } => "already_gone",
             DeleteReason::RemoveFailed { .. } => "remove_failed",
             DeleteReason::HandleUnavailable { .. } => "handle_unavailable",
@@ -364,6 +370,9 @@ impl DeleteReason {
             }
             DeleteReason::MountBusy => {
                 "マウントポイントまたは使用中のため削除しませんでした".into()
+            }
+            DeleteReason::ReadOnlyFilesystem => {
+                "読み取り専用ファイルシステムのため削除しませんでした".into()
             }
             DeleteReason::AlreadyGone { source } => format!(
                 "対象は既に存在しません。他のプロセスが削除した可能性があります: {}",
@@ -727,6 +736,20 @@ pub fn remove_target(
     }
 
     let fs_path = deletable_path(path);
+
+    // マウントポイントは OS の rmdir が EBUSY を返す前に明確に拒否する。
+    // 親ディレクトリの権限が不足している環境でも理由を一定にする。
+    if kind == NodeKind::Dir && platform::is_mount_point(&fs_path) {
+        return Err(DeleteError::refused(DeleteReason::MountBusy));
+    }
+
+    // 読み取り専用マウントでは削除 API を呼ばずに拒否する。対象がリンクの
+    // 場合にリンク先の FS を誤って見ないよう、親ディレクトリの FS を使う。
+    let ro_check = fs_path.parent().unwrap_or(&fs_path);
+    if platform::is_read_only_fs(ro_check) {
+        return Err(DeleteError::refused(DeleteReason::ReadOnlyFilesystem));
+    }
+
     match kind {
         NodeKind::Dir => remove_empty_dir(&fs_path),
         NodeKind::File => fs::remove_file(&fs_path).map_err(map_remove_file_error),
@@ -749,6 +772,14 @@ fn remove_empty_dir(path: &Path) -> Result<(), DeleteError> {
 }
 
 fn map_remove_file_error(e: std::io::Error) -> DeleteError {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::EROFS) {
+        return DeleteError::refused(DeleteReason::ReadOnlyFilesystem);
+    }
+    #[cfg(windows)]
+    if e.raw_os_error() == Some(ERROR_WRITE_PROTECT) {
+        return DeleteError::refused(DeleteReason::ReadOnlyFilesystem);
+    }
     if e.kind() == std::io::ErrorKind::NotFound {
         DeleteError::failed(DeleteReason::AlreadyGone {
             source: OsError::from_io(&e),
@@ -1457,6 +1488,14 @@ mod tests {
         assert_eq!(err.state(), DeleteState::Refused);
         assert_eq!(err.code(), "not_empty");
         assert!(matches!(err.reason(), DeleteReason::NotEmpty));
+
+        assert_eq!(
+            DeleteReason::ReadOnlyFilesystem.code(),
+            "read_only_filesystem"
+        );
+        assert!(DeleteReason::ReadOnlyFilesystem
+            .message()
+            .contains("読み取り専用"));
 
         let missing = dir.path().join("missing.txt");
         let err =

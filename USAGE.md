@@ -401,8 +401,9 @@ dskr /mnt/nas --profile network --local-only
   unavailable.
 - Even without `--profile network`, network mounts under a local filesystem are
   detected and identities are not collected below them.
-- Filesystems such as FUSE / 9p / autofs whose type alone cannot prove they are
-  local are treated as `Unknown` and deletion is refused.
+- Network FUSE (sshfs, rclone, etc.), 9p, and autofs whose type alone cannot
+  prove they are local are treated as `Unknown` and deletion is refused. FUSE
+  backed by a local block device (for example ntfs-3g) is treated as local.
 - Deleting items on network shares outside the network profile follows the
   server's permissions.
 
@@ -482,8 +483,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   require typing `delete`.
 - Hard refusals: root / administrator, existing protected paths (OS root,
   system directories, home directory itself), target symlink / reparse point,
-  target mount point, and the scan root. If Windows administrator status cannot
-  be determined, the confirmation shows a warning.
+  target mount point, the scan root, and a target on a read-only filesystem
+  (Unix; local volumes on Windows). If Windows administrator status cannot be
+  determined, the confirmation shows a warning.
 - Network / `Unknown` filesystems and filtered scans are allowed with prominent
   warnings. Counts and sizes may be lower than the actual deletion.
 - Unix may cross mount points and delete the contents of mounted filesystems,
@@ -512,6 +514,12 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 - Immediately before deletion, dskr re-reads the file identity recorded during
   the scan (Unix: device / inode, Windows: volume serial / file index) and the
   link kind, and compares them. If they do not match, deletion is refused.
+- A directory that is a mount point is refused before the OS removal call, even
+  when the parent directory is not writable. On Unix, a target on a read-only
+  filesystem is refused without attempting deletion where the mount reports it;
+  Linux also detects read-only bind mounts. On Windows, local read-only volumes
+  are checked before deletion, and network paths report the write-protect error
+  with the same reason.
 - On Windows 11 / local NTFS, regular files are opened with a deletion handle
   and re-verified on the same handle (FileId, kind, attributes, hard-link
   count, filesystem) before the delete request is issued.
@@ -542,8 +550,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   specified.
 - When the root is a local filesystem, network mounts such as NFS / SMB under it
   are detected and identities are not collected below them.
-- Filesystems such as FUSE / 9p / autofs whose type alone cannot prove they are
-  local are treated as `Unknown` and deletion is refused.
+- Network FUSE (sshfs, rclone, etc.), 9p, and autofs whose type alone cannot
+  prove they are local are treated as `Unknown` and deletion is refused. FUSE
+  backed by a local block device (for example ntfs-3g) is treated as local.
 - Deletion is also unavailable on special filesystems that do not provide
   identities.
 - Without `--allow-recursive-delete`, folder deletion is non-recursive: only
