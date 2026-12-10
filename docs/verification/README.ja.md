@@ -21,7 +21,7 @@
 | WSL | [wsl.md](wsl.md) |
 | Linux (ネイティブ) | 未記録 |
 | macOS | 未記録 |
-| CI (GitHub Actions) | 未記録 |
+| CI (GitHub Actions) | [ci.md](ci.md) |
 
 ## 必須項目
 

@@ -60,7 +60,10 @@
   `dskr --version` は 0.7.1 です。
 - TUI の手動削除確認は 0.7.1 では未実施です。0.7.0 の実機結果と、削除経路の
   単体 / CI テストを参照してください。
-- CI の最終結果は v0.7.1 のリリース時に追記します。
+- CI (run `48598308402`) は Linux / macOS / Windows、MSRV、lint、パッケージを
+  含む 10 ジョブが成功しました。初回は macOS の 2 ジョブがランナー割当前に
+  キャンセルされ、再実行で成功しています。詳細は
+  [docs/verification/ci.md](docs/verification/ci.md) に記録しています。
 
 ## [0.7.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.0) (2026-12-05)
 

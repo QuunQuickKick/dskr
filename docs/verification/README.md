@@ -23,7 +23,7 @@ The same policy applies to Windows, WSL, Linux, and macOS.
 | WSL | [wsl.md](wsl.md) |
 | Linux (native) | not recorded |
 | macOS | not recorded |
-| CI (GitHub Actions) | not recorded |
+| CI (GitHub Actions) | [ci.md](ci.md) |
 
 ## Required fields
 
