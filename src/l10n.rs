@@ -121,6 +121,12 @@ pub fn recursive_delete_block_message(locale: Locale, block: &RecursiveDeleteBlo
         (Locale::En, RecursiveDeleteBlock::MountPointTarget) => {
             "Recursive deletion is refused because the target is a mount point".into()
         }
+        (Locale::Ja, RecursiveDeleteBlock::ReadOnlyFilesystem) => {
+            "削除ルートが読み取り専用ファイルシステムのため再帰削除できません".into()
+        }
+        (Locale::En, RecursiveDeleteBlock::ReadOnlyFilesystem) => {
+            "Recursive deletion is refused because the target is on a read-only filesystem".into()
+        }
         (Locale::Ja, RecursiveDeleteBlock::ScanRoot) => "走査ルート自体は再帰削除できません".into(),
         (Locale::En, RecursiveDeleteBlock::ScanRoot) => {
             "The scan root itself cannot be recursively deleted".into()
@@ -329,6 +335,9 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
         }
         DeleteReason::MountBusy => {
             "The folder is a mount point or in use; it was not deleted".into()
+        }
+        DeleteReason::ReadOnlyFilesystem => {
+            "The target is on a read-only filesystem; it was not deleted".into()
         }
         DeleteReason::AlreadyGone { source } => format!(
             "The target already does not exist; another process may have deleted it: {}",
@@ -867,6 +876,7 @@ mod tests {
                 "non-NTFS",
             ),
             (DeleteReason::ReadOnly, "Read-only"),
+            (DeleteReason::ReadOnlyFilesystem, "read-only filesystem"),
             (DeleteReason::ReparseInDirPath, "reparse points"),
             (
                 DeleteReason::DeleteStatusUnknown {
@@ -883,6 +893,20 @@ mod tests {
             );
             assert!(!has_japanese(&message), "{reason:?}: {message}");
             assert!(!message.is_empty());
+        }
+    }
+
+    #[test]
+    fn recursive_delete_block_messages_are_translated() {
+        for block in [
+            RecursiveDeleteBlock::MountPointTarget,
+            RecursiveDeleteBlock::ReadOnlyFilesystem,
+        ] {
+            let ja = recursive_delete_block_message(Locale::Ja, &block);
+            let en = recursive_delete_block_message(Locale::En, &block);
+            assert!(has_japanese(&ja), "{block:?}: {ja}");
+            assert!(!has_japanese(&en), "{block:?}: {en}");
+            assert!(!en.is_empty());
         }
     }
 

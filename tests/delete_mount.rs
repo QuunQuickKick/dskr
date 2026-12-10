@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use dskr::delete::{remove_target, DeleteError};
+use dskr::delete::{remove_target, DeleteError, DeleteReason};
 use dskr::recursive_delete::{assess, remove_tree, RecursiveDeleteBlock, RecursiveDeleteOptions};
 use dskr::scan::node::NodeKind;
 use dskr::scan::platform;
@@ -51,6 +51,94 @@ fn mount_boundaries_are_not_crossed() {
             "{err}"
         );
         assert!(empty.exists(), "マウントポイントが削除された");
+    }
+}
+
+#[test]
+fn read_only_mount_is_refused_for_normal_delete() {
+    let Some(root) = std::env::var_os("DSKR_MOUNT_TEST_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let file = root.join("read_only").join("keep.txt");
+    if !file.exists() {
+        return;
+    }
+
+    let err = remove_target(&file, NodeKind::File, id_of(&file), false, false).unwrap_err();
+    assert!(
+        matches!(err, DeleteError::Refused(DeleteReason::ReadOnlyFilesystem)),
+        "{err:?}"
+    );
+    assert!(file.exists(), "読み取り専用マウントのファイルが削除された");
+}
+
+#[test]
+fn read_only_mount_is_refused_for_recursive_delete() {
+    let Some(root) = std::env::var_os("DSKR_MOUNT_TEST_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let ro = root.join("read_only");
+    let sub = ro.join("sub");
+    if !sub.exists() {
+        return;
+    }
+
+    let outcome = dir_outcome(&ro, "sub");
+    let child = outcome.tree.node(outcome.tree.root).children[0];
+    let assessment = assess(
+        &sub,
+        child,
+        &outcome.tree,
+        &outcome,
+        RecursiveDeleteOptions::default(),
+        false,
+        false,
+    );
+    assert_eq!(
+        assessment.block,
+        Some(RecursiveDeleteBlock::ReadOnlyFilesystem)
+    );
+}
+
+#[test]
+fn mount_point_under_unwritable_parent_is_refused_as_mount_point() {
+    let Some(root) = std::env::var_os("DSKR_MOUNT_TEST_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let mounted = root.join("locked").join("empty_mount");
+    if !mounted.exists() {
+        return;
+    }
+
+    let err = remove_target(&mounted, NodeKind::Dir, id_of(&mounted), false, false).unwrap_err();
+    assert!(
+        matches!(err, DeleteError::Refused(DeleteReason::MountBusy)),
+        "親の権限不足がマウントポイント判定より先に返った: {err:?}"
+    );
+    assert!(mounted.exists(), "マウントポイントが削除された");
+}
+
+fn dir_outcome(root: &std::path::Path, name: &str) -> ScanOutcome {
+    let mut tree = Tree::with_root(root.as_os_str().to_owned(), 0);
+    tree.push_child_capped(0, Node::dir(name.into(), 0, 1, 0), 100)
+        .unwrap();
+    tree.aggregate();
+    ScanOutcome {
+        tree,
+        errors: Vec::new(),
+        hardlink_groups: Default::default(),
+        truncated: false,
+        cancelled: false,
+        entries: 1,
+        dirs: 1,
+        error_count: 0,
+        bytes_alloc: 0,
+        bytes_logical: 0,
+        elapsed: Duration::from_millis(1),
+        root: root.to_path_buf(),
     }
 }
 

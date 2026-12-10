@@ -71,15 +71,22 @@ jobs:
           rm -rf "$root"
           mkdir -p "$root/parent/with_file" "$root/parent/empty_mount" \
             "$root/parent/bind_src" "$root/parent/bind_mnt" \
-            "$root/recursive_victim/mnt"
+            "$root/recursive_victim/mnt" \
+            "$root/read_only" "$root/locked/empty_mount"
           echo keep > "$root/parent/bind_src/keep.txt"
           echo keep > "$root/recursive_victim/keep.txt"
           sudo mount -t tmpfs tmpfs "$root/parent/with_file"
           sudo mount -t tmpfs tmpfs "$root/parent/empty_mount"
           sudo mount --bind "$root/parent/bind_src" "$root/parent/bind_mnt"
           sudo mount -t tmpfs tmpfs "$root/recursive_victim/mnt"
+          sudo mount -t tmpfs tmpfs "$root/read_only"
+          sudo mount -t tmpfs tmpfs "$root/locked/empty_mount"
           echo keep | sudo tee "$root/parent/with_file/keep.txt" >/dev/null
           echo keep | sudo tee "$root/recursive_victim/mnt/keep.txt" >/dev/null
+          echo keep | sudo tee "$root/read_only/keep.txt" >/dev/null
+          sudo mkdir -p "$root/read_only/sub"
+          sudo mount -o remount,ro "$root/read_only"
+          sudo chmod 555 "$root/locked"
           echo "DSKR_MOUNT_TEST_ROOT=$root" >> "$GITHUB_ENV"
       - name: Verify mount fixtures (Linux)
         if: matrix.os == 'ubuntu-latest'
@@ -90,6 +97,10 @@ jobs:
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/parent/empty_mount"
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/parent/bind_mnt"
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/recursive_victim/mnt"
+          mountpoint -q "$DSKR_MOUNT_TEST_ROOT/read_only"
+          mountpoint -q "$DSKR_MOUNT_TEST_ROOT/locked/empty_mount"
+          findmnt -no OPTIONS "$DSKR_MOUNT_TEST_ROOT/read_only" | grep -q '\bro\b'
+          test -d "$DSKR_MOUNT_TEST_ROOT/read_only/sub"
       - run: cargo test --locked
       - name: Cleanup mount fixtures (Linux)
         if: always() && matrix.os == 'ubuntu-latest'
@@ -97,10 +108,13 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/dskr-mount"
           if [ -d "$root" ]; then
+            sudo chmod 755 "$root/locked" 2>/dev/null || true
             sudo umount "$root/parent/with_file" 2>/dev/null || true
             sudo umount "$root/parent/empty_mount" 2>/dev/null || true
             sudo umount "$root/parent/bind_mnt" 2>/dev/null || true
             sudo umount "$root/recursive_victim/mnt" 2>/dev/null || true
+            sudo umount "$root/read_only" 2>/dev/null || true
+            sudo umount "$root/locked/empty_mount" 2>/dev/null || true
             rm -rf "$root"
           fi
 
