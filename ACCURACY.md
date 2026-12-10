@@ -334,9 +334,9 @@ comparison.
   refused.
 - A target directory that is a mount point is refused before the OS removal
   call, so the reason is stable even when the parent directory is not writable.
-  On Unix, a target on a read-only filesystem (including a read-only bind
-  mount) is refused with a dedicated reason before the call; Windows maps the
-  write-protect error to the same reason.
+  On Unix, a target on a read-only filesystem is refused with a dedicated reason
+  before the call where the mount reports it; Linux also detects read-only bind
+  mounts. Windows maps the write-protect error to the same reason.
 - `--local-only` keeps its existing network detection separately. Network FUSE
   / 9p / autofs are still excluded; a FUSE mount backed by a local block device
   is scanned and is not removed by `--local-only`. Network FUSE remains

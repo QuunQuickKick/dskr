@@ -516,8 +516,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   link kind, and compares them. If they do not match, deletion is refused.
 - A directory that is a mount point is refused before the OS removal call, even
   when the parent directory is not writable. On Unix, a target on a read-only
-  filesystem (including a read-only bind mount) is refused without attempting
-  deletion; Windows reports the write-protect error with the same reason.
+  filesystem is refused without attempting deletion where the mount reports it;
+  Linux also detects read-only bind mounts. Windows reports the write-protect
+  error with the same reason.
 - On Windows 11 / local NTFS, regular files are opened with a deletion handle
   and re-verified on the same handle (FileId, kind, attributes, hard-link
   count, filesystem) before the delete request is issued.
