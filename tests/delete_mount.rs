@@ -60,17 +60,21 @@ fn read_only_mount_is_refused_for_normal_delete() {
         return;
     };
     let root = PathBuf::from(root);
-    let file = root.join("read_only").join("keep.txt");
-    if !file.exists() {
-        return;
+    for name in ["read_only", "ro_bind"] {
+        let file = root.join(name).join("keep.txt");
+        if !file.exists() {
+            continue;
+        }
+        let err = remove_target(&file, NodeKind::File, id_of(&file), false, false).unwrap_err();
+        assert!(
+            matches!(err, DeleteError::Refused(DeleteReason::ReadOnlyFilesystem)),
+            "{name}: {err:?}"
+        );
+        assert!(
+            file.exists(),
+            "{name}: 読み取り専用マウントのファイルが削除された"
+        );
     }
-
-    let err = remove_target(&file, NodeKind::File, id_of(&file), false, false).unwrap_err();
-    assert!(
-        matches!(err, DeleteError::Refused(DeleteReason::ReadOnlyFilesystem)),
-        "{err:?}"
-    );
-    assert!(file.exists(), "読み取り専用マウントのファイルが削除された");
 }
 
 #[test]
@@ -79,27 +83,30 @@ fn read_only_mount_is_refused_for_recursive_delete() {
         return;
     };
     let root = PathBuf::from(root);
-    let ro = root.join("read_only");
-    let sub = ro.join("sub");
-    if !sub.exists() {
-        return;
-    }
+    for name in ["read_only", "ro_bind"] {
+        let ro = root.join(name);
+        let sub = ro.join("sub");
+        if !sub.exists() {
+            continue;
+        }
 
-    let outcome = dir_outcome(&ro, "sub");
-    let child = outcome.tree.node(outcome.tree.root).children[0];
-    let assessment = assess(
-        &sub,
-        child,
-        &outcome.tree,
-        &outcome,
-        RecursiveDeleteOptions::default(),
-        false,
-        false,
-    );
-    assert_eq!(
-        assessment.block,
-        Some(RecursiveDeleteBlock::ReadOnlyFilesystem)
-    );
+        let outcome = dir_outcome(&ro, "sub");
+        let child = outcome.tree.node(outcome.tree.root).children[0];
+        let assessment = assess(
+            &sub,
+            child,
+            &outcome.tree,
+            &outcome,
+            RecursiveDeleteOptions::default(),
+            false,
+            false,
+        );
+        assert_eq!(
+            assessment.block,
+            Some(RecursiveDeleteBlock::ReadOnlyFilesystem),
+            "{name}"
+        );
+    }
 }
 
 #[test]

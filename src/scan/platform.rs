@@ -470,19 +470,49 @@ pub fn is_mount_point(_path: &Path) -> bool {
 pub fn is_read_only_fs(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 
-    let Ok(cpath) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(cpath.as_ptr(), &mut st) } != 0 {
-        return false;
+    if let Ok(cpath) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(cpath.as_ptr(), &mut st) } == 0
+            && statvfs_flags_are_read_only(st.f_flag)
+        {
+            return true;
+        }
     }
-    statvfs_flags_are_read_only(st.f_flag)
+
+    // bind mount を `remount,ro,bind` した場合、superblock は書き込み可能の
+    // ままでもマウント単位で ro になる。mountinfo の per-mount options を見る。
+    #[cfg(target_os = "linux")]
+    if let Some(id) = mount_id(path) {
+        if let Ok(text) = std::fs::read_to_string("/proc/self/mountinfo") {
+            if text
+                .lines()
+                .find_map(|line| mountinfo_mount_is_read_only(line, id))
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+    }
+
+    false
 }
 
 #[cfg(unix)]
 fn statvfs_flags_are_read_only(flags: libc::c_ulong) -> bool {
     flags & (libc::ST_RDONLY as libc::c_ulong) != 0
+}
+
+/// `mountinfo` の 1 行が指定した mount ID で、マウント単位の ro かを返す。
+/// ID が一致しない行は `None`。
+#[cfg(target_os = "linux")]
+fn mountinfo_mount_is_read_only(line: &str, id: u64) -> Option<bool> {
+    let parts: Vec<&str> = line.split(' ').collect();
+    let line_id = parts.first()?.parse::<u64>().ok()?;
+    if line_id != id {
+        return None;
+    }
+    let options = parts.get(5)?;
+    Some(options.split(',').any(|opt| opt == "ro"))
 }
 
 /// Windows は読み取り専用ボリュームを削除前に判定しない。
@@ -1322,6 +1352,16 @@ mod tests {
         assert!(statvfs_flags_are_read_only(
             (libc::ST_RDONLY | libc::ST_NOSUID) as libc::c_ulong
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mountinfo_per_mount_read_only_is_detected() {
+        let ro = "250 140 0:60 / /mnt/ro ro,relatime - tmpfs tmpfs rw";
+        assert_eq!(mountinfo_mount_is_read_only(ro, 250), Some(true));
+        let rw = "251 140 0:61 / /mnt/rw rw,relatime - tmpfs tmpfs rw";
+        assert_eq!(mountinfo_mount_is_read_only(rw, 251), Some(false));
+        assert_eq!(mountinfo_mount_is_read_only(ro, 251), None);
     }
 
     #[cfg(target_os = "linux")]

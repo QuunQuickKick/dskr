@@ -72,15 +72,19 @@ jobs:
           mkdir -p "$root/parent/with_file" "$root/parent/empty_mount" \
             "$root/parent/bind_src" "$root/parent/bind_mnt" \
             "$root/recursive_victim/mnt" \
-            "$root/read_only" "$root/locked/empty_mount"
+            "$root/read_only" "$root/locked/empty_mount" \
+            "$root/ro_bind_src/sub" "$root/ro_bind"
           echo keep > "$root/parent/bind_src/keep.txt"
           echo keep > "$root/recursive_victim/keep.txt"
+          echo keep > "$root/ro_bind_src/keep.txt"
           sudo mount -t tmpfs tmpfs "$root/parent/with_file"
           sudo mount -t tmpfs tmpfs "$root/parent/empty_mount"
           sudo mount --bind "$root/parent/bind_src" "$root/parent/bind_mnt"
           sudo mount -t tmpfs tmpfs "$root/recursive_victim/mnt"
           sudo mount -t tmpfs tmpfs "$root/read_only"
           sudo mount -t tmpfs tmpfs "$root/locked/empty_mount"
+          sudo mount --bind "$root/ro_bind_src" "$root/ro_bind"
+          sudo mount -o remount,ro,bind "$root/ro_bind"
           echo keep | sudo tee "$root/parent/with_file/keep.txt" >/dev/null
           echo keep | sudo tee "$root/recursive_victim/mnt/keep.txt" >/dev/null
           echo keep | sudo tee "$root/read_only/keep.txt" >/dev/null
@@ -98,9 +102,12 @@ jobs:
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/parent/bind_mnt"
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/recursive_victim/mnt"
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/read_only"
+          mountpoint -q "$DSKR_MOUNT_TEST_ROOT/ro_bind"
           mountpoint -q "$DSKR_MOUNT_TEST_ROOT/locked/empty_mount"
           findmnt -no OPTIONS "$DSKR_MOUNT_TEST_ROOT/read_only" | grep -q '\bro\b'
+          findmnt -no OPTIONS "$DSKR_MOUNT_TEST_ROOT/ro_bind" | grep -q '\bro\b'
           test -d "$DSKR_MOUNT_TEST_ROOT/read_only/sub"
+          test -d "$DSKR_MOUNT_TEST_ROOT/ro_bind/sub"
       - run: cargo test --locked
       - name: Cleanup mount fixtures (Linux)
         if: always() && matrix.os == 'ubuntu-latest'
@@ -114,6 +121,7 @@ jobs:
             sudo umount "$root/parent/bind_mnt" 2>/dev/null || true
             sudo umount "$root/recursive_victim/mnt" 2>/dev/null || true
             sudo umount "$root/read_only" 2>/dev/null || true
+            sudo umount "$root/ro_bind" 2>/dev/null || true
             sudo umount "$root/locked/empty_mount" 2>/dev/null || true
             rm -rf "$root"
           fi
