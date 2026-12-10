@@ -329,7 +329,8 @@ comparison.
   allowlist. A FUSE mount backed by a local block device (for example ntfs-3g)
   is classified as local; network FUSE such as sshfs / rclone and autofs remain
   `Unknown` and deletion is refused. macOS first checks well-known network
-  names, then `MNT_LOCAL`, and finally `Unknown`. Filesystems that cannot be
+  names, then treats macFUSE / osxfuse by source (`/dev/*` is local, otherwise
+  `Unknown`), then `MNT_LOCAL`, and finally `Unknown`. Filesystems that cannot be
   determined from the type alone are treated as `Unknown` and deletion is
   refused.
 - A target directory that is a mount point is refused before the OS removal

@@ -123,8 +123,8 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   するため、ノード数と `MAX_NODES_DEFAULT` の上限が重要。
 - `src/scan/platform.rs` — Unix/Windows の割当サイズ、ハードリンク重複排除、
   ボリューム識別、マウントポイント / 読み取り専用 FS の判定、優先度処理を
-  `cfg` で分岐。Linux の FUSE はローカル block device 上のものだけ `Local`
-  として扱う。
+  `cfg` で分岐。Linux の FUSE と macOS の macFUSE は、ローカル block device
+  上のものだけ `Local` として扱う。
 - `src/output/` — report/tree/flat/Markdown/HTML。`src/report.rs` —
   ストリーミング JSON/CSV。
 - `src/app.rs` / `src/ui.rs` — TUI の状態と描画。

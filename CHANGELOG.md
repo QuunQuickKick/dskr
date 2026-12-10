@@ -27,6 +27,8 @@
   これにより `--local-only` の対象になり、`--allow-delete` 時の ID 収集と
   削除も可能になります。sshfs / rclone などのネットワーク FUSE は
   `Unknown` のまま削除を拒否します。iSCSI / NBD は判別できません。
+- macOS の macFUSE / osxfuse も source が `/dev/*` のときだけローカルとして
+  扱い、ネットワーク FUSE やイメージファイルは `Unknown` のままにしました。
 
 ### ドキュメント
 

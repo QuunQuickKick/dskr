@@ -678,26 +678,35 @@ pub fn classify_fs(path: &Path) -> FsInfo {
         return FsInfo::new(FsClass::Unknown, false);
     }
     let name = unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) }.to_string_lossy();
-    macos_fs_info(st.f_flags, name.as_ref())
+    let source = unsafe { CStr::from_ptr(st.f_mntfromname.as_ptr()) }.to_string_lossy();
+    macos_fs_info(st.f_flags, name.as_ref(), source.as_ref())
 }
 
 #[cfg(target_os = "macos")]
-fn macos_fs_info(flags: u32, fstypename: &str) -> FsInfo {
-    // 既存の --local-only 判定を維持する。
-    let local_only_network = matches!(
-        fstypename,
-        "nfs" | "smbfs" | "afpfs" | "webdav" | "ftp" | "cddafs" | "autofs"
-    );
-
-    // 明確なネットワーク名を最優先する。
-    let class = if matches!(
+fn macos_fs_info(flags: u32, fstypename: &str, source: &str) -> FsInfo {
+    let is_fuse = matches!(fstypename, "macfuse" | "osxfuse" | "fuse");
+    let is_network = matches!(
         fstypename,
         "nfs" | "smbfs" | "afpfs" | "webdav" | "ftp" | "cddafs"
-    ) {
+    );
+    let fuse_local = is_fuse && source.starts_with("/dev/");
+
+    // 既存の --local-only 判定を維持しつつ、ローカルと確認できない FUSE は
+    // 除外する。macFUSE は MNT_LOCAL を立てる場合があるため、source で判断する。
+    let local_only_network = is_network || fstypename == "autofs" || (is_fuse && !fuse_local);
+
+    // 明確なネットワーク名を最優先する。
+    let class = if is_network {
         FsClass::Network
     } else if fstypename == "autofs" {
         // autofs はトリガであり、マウント先の種別を保証しない。
         FsClass::Unknown
+    } else if is_fuse {
+        if fuse_local {
+            FsClass::Local
+        } else {
+            FsClass::Unknown
+        }
     } else if flags & (libc::MNT_LOCAL as u32) != 0 {
         FsClass::Local
     } else {
@@ -1411,24 +1420,38 @@ mod tests {
     fn macos_fs_classes_use_network_names_then_mnt_local() {
         let local = libc::MNT_LOCAL as u32;
         for name in ["apfs", "hfs", "exfat", "msdos"] {
-            let info = macos_fs_info(local, name);
+            let info = macos_fs_info(local, name, "/dev/disk1s1");
             assert_eq!(info.class, FsClass::Local, "{name}");
             assert!(!info.local_only_network, "{name}");
         }
 
         for name in ["nfs", "smbfs", "afpfs", "webdav", "ftp", "cddafs"] {
-            let info = macos_fs_info(0, name);
+            let info = macos_fs_info(0, name, "server:/path");
             assert_eq!(info.class, FsClass::Network, "{name}");
             assert!(info.local_only_network, "{name}");
         }
 
-        let autofs = macos_fs_info(local, "autofs");
+        let autofs = macos_fs_info(local, "autofs", "map");
         assert_eq!(autofs.class, FsClass::Unknown);
         assert!(autofs.local_only_network);
 
-        let unknown = macos_fs_info(0, "unknownfs");
+        let unknown = macos_fs_info(0, "unknownfs", "/dev/disk9");
         assert_eq!(unknown.class, FsClass::Unknown);
         assert!(!unknown.local_only_network);
+
+        for name in ["macfuse", "osxfuse", "fuse"] {
+            let block = macos_fs_info(local, name, "/dev/disk4s1");
+            assert_eq!(block.class, FsClass::Local, "{name}");
+            assert!(!block.local_only_network, "{name}");
+
+            let network = macos_fs_info(local, name, "user@host:/path");
+            assert_eq!(network.class, FsClass::Unknown, "{name}");
+            assert!(network.local_only_network, "{name}");
+
+            let image = macos_fs_info(local, name, "/tmp/disk.img");
+            assert_eq!(image.class, FsClass::Unknown, "{name}");
+            assert!(image.local_only_network, "{name}");
+        }
     }
 
     #[cfg(unix)]

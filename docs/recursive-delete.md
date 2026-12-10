@@ -135,6 +135,8 @@
 - Linux の FUSE は、ローカルのブロックデバイスを裏付けとする場合
   (ntfs-3g など) だけローカルとして扱う。イメージファイルを直接渡した
   FUSE や sshfs / rclone は `Unknown` のまま。
+- macOS の macFUSE / osxfuse も source が `/dev/*` のときだけローカルとし、
+  それ以外は `Unknown` とする。
 
 ## 6. ポリシー
 
