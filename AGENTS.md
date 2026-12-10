@@ -92,14 +92,15 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   本文は日本語とし、末尾に英語サマリ (安全情報を含む) を置く。
   `CHANGELOG.md` とコミット履歴から作成し、タグ push 後に Release ワークフローが
   作成したリリースへ `gh release edit --notes-file` で反映する。
-- **0.7.0 の削除方針:** 通常削除は従来どおり FileId 検証と保護パスを使う。
+- **0.7.0 の削除方針:** 通常削除は従来どおり FileId 検証と保護パスを使い、
+  マウントポイントと読み取り専用 FS は OS の削除 API を呼ぶ前に拒否する。
   再帰削除は `--allow-delete` と `--allow-recursive-delete` の両方を要求し、
   TUI 専用とする。OS 標準の `std::fs::remove_dir_all` に委ね、Unix は C
   相当（マウント先の内容も削除され得る）、Windows は B とする。
-  root / 管理者、保護パス、symlink / reparse 起点、マウントポイント起点は
-  ハード拒否する。Windows で管理者権限を判定できない場合は警告を表示する。
-  ネットワーク / `Unknown` とフィルタ走査は警告付きで許可する。子要素の
-  FileId 照合は行わない。
+  root / 管理者、保護パス、symlink / reparse 起点、マウントポイント起点、
+  読み取り専用 FS はハード拒否する。Windows で管理者権限を判定できない場合は
+  警告を表示する。ネットワーク / `Unknown` とフィルタ走査は警告付きで許可する。
+  子要素の FileId 照合は行わない。
   削除後は必ず再スキャンする。詳細は
   [docs/recursive-delete.md](docs/recursive-delete.md) に従う。
 - **既定値はテスト済みの仕様:** 隠しファイル / フォルダは既定で表示・集計する。
