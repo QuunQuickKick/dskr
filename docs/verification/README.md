@@ -20,7 +20,7 @@ The same policy applies to Windows, WSL, Linux, and macOS.
 | Environment | Record |
 |---|---|
 | Windows 11 / local NTFS | [windows.md](windows.md) |
-| WSL | not recorded |
+| WSL | [wsl.md](wsl.md) |
 | Linux (native) | not recorded |
 | macOS | not recorded |
 | CI (GitHub Actions) | not recorded |

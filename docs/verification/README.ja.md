@@ -18,7 +18,7 @@
 | 環境 | 記録 |
 |---|---|
 | Windows 11 / ローカル NTFS | [windows.md](windows.md) |
-| WSL | 未記録 |
+| WSL | [wsl.md](wsl.md) |
 | Linux (ネイティブ) | 未記録 |
 | macOS | 未記録 |
 | CI (GitHub Actions) | 未記録 |

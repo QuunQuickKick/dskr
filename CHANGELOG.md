@@ -40,14 +40,14 @@
 - フォルダの allocated / logical にディレクトリ自身の占有を含めないことと、
   `du` との差 (特に FAT / exFAT の大きなクラスタ) を ACCURACY に明記しました。
 - 環境ごとの検証結果を共有するため、`docs/verification/` に共通テンプレート、
-  サニタイズ方針、Windows 11 の記録を追加しました。リンク検査は
+  サニタイズ方針、Windows 11 と WSL2 の記録を追加しました。リンク検査は
   `docs/verification/` の Markdown を自動で対象にします。
 
 ### 検証
 
 - WSL2 の loop マウント上で FAT32 / exFAT / XFS / Btrfs / ntfs-3g を検証し、
-  allocated、スパース、ハードリンク、分類、削除拒否を確認しました。環境固有の
-  件数・ログはリポジトリ外で管理しています。
+  allocated、スパース、ハードリンク、分類、削除拒否を確認しました。詳細は
+  [docs/verification/wsl.md](docs/verification/wsl.md) に記録しています。
 - Linux の user namespace で読み取り専用 bind mount を検証しました。
 - Windows の読み取り専用ボリューム判定は、CI のコンパイルとフラグ単体テスト
   のみで、実機の読み取り専用ボリュームでは未検証です。
