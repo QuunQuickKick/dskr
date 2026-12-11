@@ -38,10 +38,150 @@ const BATCH_FLUSH_LIMIT: usize = 64;
 /// TUI 用の「現在のディレクトリ」表示を更新する間隔 (ディレクトリ数)。
 const CURRENT_DIR_UPDATE_INTERVAL: u64 = 64;
 
+/// 計測用のカウンタ (`feature = "probe"` のときだけ有効)。
+///
+/// `DSKR_PROBE=1` と `--features probe` を併用したときだけ、走査の最後に
+/// 1 行のサマリを stderr へ出します。通常ビルドには含まれません。
+#[cfg(feature = "probe")]
+mod probe {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    const MAX_WORKERS: usize = 64;
+
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+
+    static TREE_LOCK_NS: AtomicU64 = AtomicU64::new(0);
+    static TREE_LOCK_MAX_NS: AtomicU64 = AtomicU64::new(0);
+    static TREE_LOCK_COUNT: AtomicU64 = AtomicU64::new(0);
+    static BATCH_MAX: AtomicU64 = AtomicU64::new(0);
+    static PENDING_MAX: AtomicU64 = AtomicU64::new(0);
+    static META_COUNT: AtomicU64 = AtomicU64::new(0);
+    static AGGREGATE_NS: AtomicU64 = AtomicU64::new(0);
+    static WORKER_ENTRIES: [AtomicU64; MAX_WORKERS] = [const { AtomicU64::new(0) }; MAX_WORKERS];
+
+    pub fn enabled() -> bool {
+        *ENABLED.get_or_init(|| std::env::var_os("DSKR_PROBE").is_some())
+    }
+
+    fn add(counter: &AtomicU64, value: u64) {
+        counter.fetch_add(value, Ordering::Relaxed);
+    }
+
+    fn max(counter: &AtomicU64, value: u64) {
+        let mut current = counter.load(Ordering::Relaxed);
+        while value > current {
+            match counter.compare_exchange_weak(
+                current,
+                value,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    pub fn reset() {
+        for counter in [
+            &TREE_LOCK_NS,
+            &TREE_LOCK_MAX_NS,
+            &TREE_LOCK_COUNT,
+            &BATCH_MAX,
+            &PENDING_MAX,
+            &META_COUNT,
+            &AGGREGATE_NS,
+        ] {
+            counter.store(0, Ordering::Relaxed);
+        }
+        for counter in &WORKER_ENTRIES {
+            counter.store(0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn tree_lock(elapsed: Duration) {
+        if !enabled() {
+            return;
+        }
+        let ns = elapsed.as_nanos() as u64;
+        add(&TREE_LOCK_COUNT, 1);
+        add(&TREE_LOCK_NS, ns);
+        max(&TREE_LOCK_MAX_NS, ns);
+    }
+
+    pub fn batch(len: usize) {
+        if enabled() {
+            max(&BATCH_MAX, len as u64);
+        }
+    }
+
+    pub fn pending(value: u64) {
+        if enabled() {
+            max(&PENDING_MAX, value);
+        }
+    }
+
+    pub fn meta_call() {
+        if enabled() {
+            add(&META_COUNT, 1);
+        }
+    }
+
+    pub fn aggregate(elapsed: Duration) {
+        if enabled() {
+            add(&AGGREGATE_NS, elapsed.as_nanos() as u64);
+        }
+    }
+
+    pub fn worker_entry(id: usize) {
+        if enabled() {
+            add(&WORKER_ENTRIES[id % MAX_WORKERS], 1);
+        }
+    }
+
+    pub fn summary(nodes: usize, elapsed: Duration, threads: usize) {
+        if !enabled() {
+            return;
+        }
+        let count = TREE_LOCK_COUNT.load(Ordering::Relaxed);
+        let total = TREE_LOCK_NS.load(Ordering::Relaxed);
+        let avg_us = total.checked_div(count).unwrap_or(0) / 1_000;
+        let max_us = TREE_LOCK_MAX_NS.load(Ordering::Relaxed) / 1_000;
+        let workers: Vec<String> = (0..threads.min(MAX_WORKERS))
+            .map(|i| WORKER_ENTRIES[i].load(Ordering::Relaxed).to_string())
+            .collect();
+        eprintln!(
+            "probe: wall={}ms nodes={} tree_lock={{count={}, avg_us={}, max_us={}}} batch_max={} pending_max={} meta={} aggregate_us={} workers=[{}]",
+            elapsed.as_millis(),
+            nodes,
+            count,
+            avg_us,
+            max_us,
+            BATCH_MAX.load(Ordering::Relaxed),
+            PENDING_MAX.load(Ordering::Relaxed),
+            META_COUNT.load(Ordering::Relaxed),
+            AGGREGATE_NS.load(Ordering::Relaxed) / 1_000,
+            workers.join(","),
+        );
+    }
+}
+
 /// ロック取得。poison されていても中身を取り出して継続する
 /// (ワーカーのパニックで全体が連鎖停止しないように)。
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// ツリーのロックを取得する。`probe` 有効時だけ待ち時間を記録する。
+fn lock_tree(sh: &Shared) -> MutexGuard<'_, Tree> {
+    #[cfg(feature = "probe")]
+    let start = Instant::now();
+    let guard = lock(&sh.tree);
+    #[cfg(feature = "probe")]
+    probe::tree_lock(start.elapsed());
+    guard
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -517,6 +657,8 @@ fn root_drive_of(p: &Path) -> Option<u8> {
 /// TUI からは別スレッドで呼び出すことを想定。
 pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) -> ScanOutcome {
     let threads = cfg.threads.max(1);
+    #[cfg(feature = "probe")]
+    probe::reset();
     let (tx, rx) = unbounded::<Msg>();
 
     // Windows の長いパス (>260) は拡張長表記で走査する。表示・レポートは元の表記。
@@ -581,12 +723,12 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     }
 
     let mut handles = Vec::with_capacity(threads);
-    for _ in 0..threads {
+    for worker_id in 0..threads {
         let sh = shared.clone();
         let rx = rx.clone();
         match std::thread::Builder::new()
             .name("dskr-worker".into())
-            .spawn(move || worker(sh, rx))
+            .spawn(move || worker(sh, rx, worker_id))
         {
             Ok(h) => handles.push(h),
             Err(e) => {
@@ -604,7 +746,11 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         );
     } else {
         // ルートタスク投入
-        shared.pending.fetch_add(1, Ordering::Release);
+        let pending = shared.pending.fetch_add(1, Ordering::Release) + 1;
+        #[cfg(feature = "probe")]
+        probe::pending(pending);
+        #[cfg(not(feature = "probe"))]
+        let _ = pending;
         let _ = shared.tx.send(Msg::Dir {
             path: fs_root.clone(),
             node: root,
@@ -645,7 +791,11 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .filter_map(|(key, group)| (group.nodes.len() > 1).then_some((key, group.nodes)))
         .collect();
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
+    #[cfg(feature = "probe")]
+    let aggregate_start = Instant::now();
     tree.aggregate();
+    #[cfg(feature = "probe")]
+    probe::aggregate(aggregate_start.elapsed());
     // max_depth だけでなく、max_nodes による打ち切りもノード単位で立つ。
     // 全体レポートの truncated に反映する。
     let tree_truncated = tree.nodes.iter().any(|n| n.truncated);
@@ -653,6 +803,9 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .ok()
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
         .expect("scan: errors");
+
+    #[cfg(feature = "probe")]
+    probe::summary(tree.nodes.len(), shared.progress.elapsed(), threads);
 
     ScanOutcome {
         entries: shared.progress.entries.load(Ordering::Relaxed),
@@ -713,7 +866,7 @@ fn node_path(tree: &Tree, idx: u32) -> PathBuf {
     path
 }
 
-fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>) {
+fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usize) {
     loop {
         if sh.control.state() == ControlState::Cancelling {
             break;
@@ -733,7 +886,7 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>) {
                 // パニックしても pending を取りこぼさず、ワーカーも継続する
                 let guard = PendingGuard(&sh);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    process_dir(&sh, path, node, depth, identity)
+                    process_dir(&sh, path, node, depth, identity, worker_id)
                 }));
                 drop(guard);
                 if result.is_err() {
@@ -767,7 +920,10 @@ fn process_dir(
     node: u32,
     depth: u16,
     parent_identity: IdentityScope,
+    worker_id: usize,
 ) {
+    #[cfg(not(feature = "probe"))]
+    let _ = worker_id;
     // TUI 用の「現在のディレクトリ」表示。ディレクトリごとにロックと文字列
     // 確保をすると巨大な木で走査と競合するため、一定間隔でだけ更新する。
     let dirs = sh.progress.dirs.fetch_add(1, Ordering::Relaxed) + 1;
@@ -836,6 +992,8 @@ fn process_dir(
         };
         sh.pacer.acquire();
         sh.progress.entries.fetch_add(1, Ordering::Relaxed);
+        #[cfg(feature = "probe")]
+        probe::worker_entry(worker_id);
 
         let name = entry.file_name();
         if sh.cfg.skip_hidden && platform::is_hidden_name(&name) {
@@ -865,6 +1023,8 @@ fn process_dir(
             continue;
         }
 
+        #[cfg(feature = "probe")]
+        probe::meta_call();
         let md = match entry.metadata() {
             Ok(m) => m,
             Err(e) => {
@@ -1078,8 +1238,10 @@ impl Shared {
         }
         let mut links: Vec<(u32, (u64, u64))> = Vec::new();
         let mut complete = true;
+        #[cfg(feature = "probe")]
+        probe::batch(batch.len());
         {
-            let mut t = lock(&self.tree);
+            let mut t = lock_tree(self);
             for (name, n, hardlink, identity) in batch.drain(..) {
                 match self.push_locked(&mut t, parent, &name, n) {
                     Some(idx) => {
@@ -1418,7 +1580,7 @@ impl Shared {
         scope: IdentityScope,
     ) -> bool {
         let idx = {
-            let mut t = lock(&self.tree);
+            let mut t = lock_tree(self);
             match self.push_locked(&mut t, parent, &name, Node::dir(parent, depth, mtime)) {
                 Some(i) => {
                     // identity はリンク自身のスコープで既に判定済み。
@@ -1436,7 +1598,11 @@ impl Shared {
                 None => return false,
             }
         };
-        self.pending.fetch_add(1, Ordering::Release);
+        let pending = self.pending.fetch_add(1, Ordering::Release) + 1;
+        #[cfg(feature = "probe")]
+        probe::pending(pending);
+        #[cfg(not(feature = "probe"))]
+        let _ = pending;
         if self
             .tx
             .send(Msg::Dir {
@@ -1464,7 +1630,7 @@ impl Shared {
 
     fn mark_truncated(&self, node: u32) {
         self.truncated.store(true, Ordering::Relaxed);
-        let mut t = lock(&self.tree);
+        let mut t = lock_tree(self);
         t.nodes[node as usize].truncated = true;
     }
 
@@ -1480,7 +1646,7 @@ impl Shared {
             }
         }
         if let Some(n) = node {
-            let mut t = lock(&self.tree);
+            let mut t = lock_tree(self);
             t.nodes[n as usize].err_count += 1;
         }
     }
