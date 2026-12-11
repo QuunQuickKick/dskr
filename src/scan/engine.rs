@@ -374,6 +374,15 @@ pub struct ScanOutcome {
 
 type PendingNode = (Node, Option<(u64, u64)>, Option<NodeIdentity>);
 
+/// ハードリンク実体 (volume, index) ごとの計上状態。
+///
+/// ノード ID は走査の途中では確定しないため、`add_file` の時点でエントリを
+/// 作り `counted` で初回を判定する。ノードはバッチ登録時に追記する。
+struct HardlinkGroup {
+    counted: bool,
+    nodes: Vec<u32>,
+}
+
 #[derive(Clone, Copy)]
 struct NodeIdentity {
     id: FileId,
@@ -407,9 +416,9 @@ struct Shared {
     done_mu: Mutex<()>,
     done_cv: Condvar,
     tree: Arc<Mutex<Tree>>,
-    hardlinks: Mutex<HashMap<(u64, u64), ()>>,
-    /// 実際に重複するハードリンクの node 一覧 (スキャン完了後に確定)。
-    hardlink_groups: Mutex<HashMap<(u64, u64), Vec<u32>>>,
+    /// ハードリンク実体ごとの計上状態とノード一覧。
+    /// 初回発見の判定とノード追記を同じマップで行う。
+    hardlinks: Mutex<HashMap<(u64, u64), HardlinkGroup>>,
     visited: Mutex<HashSet<(u64, u64)>>,
     progress: Arc<Progress>,
     control: Arc<Control>,
@@ -542,7 +551,6 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         done_cv: Condvar::new(),
         tree: tree_arc,
         hardlinks: Mutex::new(HashMap::new()),
-        hardlink_groups: Mutex::new(HashMap::new()),
         visited: Mutex::new(visited),
         progress: progress.clone(),
         control: control.clone(),
@@ -628,12 +636,14 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .ok()
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
         .expect("scan: tree");
-    let mut hardlink_groups = shared
-        .hardlink_groups
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner);
     // 走査範囲内で実際に 2 本以上見つかったものだけを残す。
-    hardlink_groups.retain(|_, nodes| nodes.len() > 1);
+    let mut hardlink_groups: HashMap<(u64, u64), Vec<u32>> = shared
+        .hardlinks
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .into_iter()
+        .filter_map(|(key, group)| (group.nodes.len() > 1).then_some((key, group.nodes)))
+        .collect();
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
     tree.aggregate();
     // max_depth だけでなく、max_nodes による打ち切りもノード単位で立つ。
@@ -1103,9 +1113,11 @@ impl Shared {
             }
         }
         if !links.is_empty() {
-            let mut groups = lock(&self.hardlink_groups);
+            let mut groups = lock(&self.hardlinks);
             for (idx, key) in links {
-                groups.entry(key).or_default().push(idx);
+                if let Some(group) = groups.get_mut(&key) {
+                    group.nodes.push(idx);
+                }
             }
         }
         complete
@@ -1361,11 +1373,15 @@ impl Shared {
         let own_alloc = match info.hardlink {
             Some(key) => {
                 let mut m = lock(&self.hardlinks);
-                if let std::collections::hash_map::Entry::Vacant(e) = m.entry(key) {
-                    e.insert(());
-                    info.alloc
-                } else {
+                let group = m.entry(key).or_insert_with(|| HardlinkGroup {
+                    counted: false,
+                    nodes: Vec::new(),
+                });
+                if group.counted {
                     0 // 既に計上済みの実体
+                } else {
+                    group.counted = true;
+                    info.alloc
                 }
             }
             None => info.alloc,
@@ -1837,6 +1853,38 @@ mod tests {
         let out = run(c, Arc::new(Progress::new()), Arc::new(Control::new()));
         assert!(out.truncated);
         assert!(out.tree.nodes.len() <= 120);
+    }
+
+    #[test]
+    fn hardlink_alloc_is_counted_once() {
+        let dir = tempdir().unwrap();
+        let a = dir.path().join("a");
+        fs::write(&a, b"hello").unwrap();
+        fs::hard_link(&a, dir.path().join("b")).unwrap();
+
+        let out = run(
+            cfg(dir.path()),
+            Arc::new(Progress::new()),
+            Arc::new(Control::new()),
+        );
+        assert_eq!(out.hardlink_groups.len(), 1);
+        let nodes = out.hardlink_groups.values().next().unwrap();
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(out.tree.node(out.tree.root).file_count, 2);
+        // 割当サイズは代表 1 本だけに計上される。
+        let allocs: Vec<u64> = nodes
+            .iter()
+            .map(|&i| out.tree.node(i).own_alloc)
+            .collect();
+        assert_eq!(
+            allocs.iter().filter(|&&a| a > 0).count(),
+            1,
+            "割当は 1 本だけに計上: {allocs:?}"
+        );
+        assert_eq!(
+            out.tree.node(out.tree.root).total_alloc,
+            allocs.iter().copied().sum::<u64>()
+        );
     }
 
     #[test]
