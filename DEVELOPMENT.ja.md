@@ -39,6 +39,21 @@ cargo check --target aarch64-apple-darwin    # macOS クロスコンパイル確
 MSRV は 1.85 です。CI では Rust 1.85 で
 `cargo check --locked --all-targets` も実行します。
 
+### 計測用 probe
+
+走査エンジンの内訳を測るための `probe` feature があります。通常ビルドには
+含まれず、`DSKR_PROBE=1` を付けたときだけ走査の最後に 1 行のサマリを
+stderr へ出します。
+
+```sh
+cargo build --release --features probe
+DSKR_PROBE=1 ./target/release/dskr --no-tui --format report <root>
+```
+
+出力には wall、ノード数、Tree ロックの回数・平均・最大待ち、batch 最大長、
+pending 最大値、メタデータ取得回数、`aggregate()` の時間、Worker 別の
+処理件数が含まれます。
+
 ## 2. ソース構成
 
 ```

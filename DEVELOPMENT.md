@@ -39,6 +39,21 @@ cargo check --target aarch64-apple-darwin    # macOS cross-compile check
 The MSRV is 1.85. CI also runs `cargo check --locked --all-targets` with
 Rust 1.85.
 
+### Probe (measurement)
+
+The `probe` feature reports a one-line summary of the scan engine to stderr at
+the end of a scan. It is not part of normal builds; it is enabled only when
+`DSKR_PROBE=1` is set.
+
+```sh
+cargo build --release --features probe
+DSKR_PROBE=1 ./target/release/dskr --no-tui --format report <root>
+```
+
+The summary includes wall time, node count, Tree lock count / average / maximum
+wait, maximum batch length, maximum pending tasks, metadata calls,
+`aggregate()` time, and entries per worker.
+
 ## 2. Source layout
 
 ```
