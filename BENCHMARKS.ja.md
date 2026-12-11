@@ -136,11 +136,30 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 | `BENCH_DUA_CMD` | `dua aggregate` | dua のコマンド |
 | `BENCH_NCDU_CMD` | `ncdu -o` | ncdu の非対話コマンド |
 
-出力は TSV です。先頭に `#` コメントで OS・CPU・スレッド数・メモリ・ストレージ・ファイルシステム・キャッシュ状態・フィクスチャの形 (深さ、空ファイル比率、隠しファイル比率、ハードリンク有無)・dskr のバージョンと引数・コミットを記録します。Linux では `/proc` から RSS と I/O を取得し、macOS では `ps` から RSS/CPU を取得します (I/O は未対応)。Windows は WSL など bash が動く環境で実行してください。`-cancel` 行の `wall_ms` は、SIGINT を送ってから終了するまでの時間です。
+出力は TSV です。先頭に `#` コメントで OS・CPU・スレッド数・メモリ・ストレージ・ファイルシステム・キャッシュ状態・フィクスチャの形 (深さ、空ファイル比率、隠しファイル比率、ハードリンク有無)・dskr のバージョンと引数・コミットを記録します。Linux では `/proc` から RSS と I/O を取得し、macOS では `ps` から RSS/CPU を取得します (I/O は未対応)。Windows は WSL など bash が動く環境で実行できます。Windows ネイティブの計測は
+`scripts\bench-windows.ps1` を使います。`-cancel` 行の `wall_ms` は、SIGINT を送ってから終了するまでの時間です。
 
 特定のマウントで測る場合は、`BENCH_LABEL`、`BENCH_FSTYPE`、`BENCH_CLUSTER_BYTES`、`BENCH_IMAGE_BYTES`、`BENCH_MOUNT_OPTIONS`、`BENCH_SOURCE`、`BENCH_REDACT_ROOT`、`BENCH_BIN_SHA256` でメタデータを補足できます。出力では `uid=` / `gid=` の値と loop デバイス名をプレースホルダに置き換えます。ローカルの loop ファイルシステム用ハーネス (`local/linux-fs/`) がこれらを使います。このハーネスはパッケージには含まれません。
 
 gdu / dua / ncdu は同梱せず、自動インストールもしません。利用者が導入した実行ファイルだけを任意で呼び出し、未導入ならスキップします。
+
+## Windows (PowerShell)
+
+Windows ネイティブでは `scripts\bench-windows.ps1` を使います。空ファイルの
+フィクスチャを作り、wall time / 最大ワーキングセット / CPU 時間を測ります。
+
+```powershell
+cargo build --release --locked
+scripts\bench-windows.ps1 -CreateOnly -Sizes 100000,1000000
+scripts\bench-windows.ps1 -Bin <baseline>.exe,<improved>.exe `
+    -Label baseline,improved -Sizes 100000,1000000
+```
+
+`-Bin` を複数指定すると、同じ回の中で順番に実行します (A/B を交互に測る)。
+出力は TSV で、OS・CPU・スレッド数・メモリ・ファイルシステム・Defender の
+状態・dskr のバージョンと SHA-256 を `#` コメントに記録します。絶対パスは
+出力しません。ウォームアップの後に指定回数 (既定 5) 測り、中央値を表示します。
+cold cache と Defender の除外は自動化しません。
 
 ## 注意
 
