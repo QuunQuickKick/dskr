@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 
 /// 走査時と削除時の同一性を確認するためのファイル識別子。
@@ -39,7 +40,6 @@ pub enum NodeKind {
 pub struct Node {
     pub name: Box<OsStr>,
     pub parent: u32,
-    pub children: Vec<u32>,
     pub kind: NodeKind,
     /// ファイル/その他のノード自体のサイズ。ディレクトリは 0。
     pub own_alloc: u64,
@@ -61,7 +61,6 @@ impl Node {
         Node {
             name: name.into_boxed_os_str(),
             parent,
-            children: Vec::new(),
             kind: NodeKind::Dir,
             own_alloc: 0,
             own_logical: 0,
@@ -87,7 +86,6 @@ impl Node {
         Node {
             name: name.into_boxed_os_str(),
             parent,
-            children: Vec::new(),
             kind: NodeKind::File,
             own_alloc: alloc,
             own_logical: logical,
@@ -113,7 +111,6 @@ impl Node {
         Node {
             name: name.into_boxed_os_str(),
             parent,
-            children: Vec::new(),
             kind: NodeKind::Other,
             own_alloc: alloc,
             own_logical: logical,
@@ -134,7 +131,6 @@ impl Node {
         Node {
             name: name.into_boxed_os_str(),
             parent,
-            children: Vec::new(),
             kind: NodeKind::Blocked,
             own_alloc: 0,
             own_logical: 0,
@@ -153,6 +149,11 @@ impl Node {
 pub struct Tree {
     pub nodes: Vec<Node>,
     pub root: u32,
+    /// ディレクトリ番号 → 子ノード番号。
+    ///
+    /// 子を持つのはディレクトリだけなので、`Node` に `Vec` を持たせず
+    /// ディレクトリ分だけを疎に保持する (ファイル 1 件あたり 24 バイトの削減)。
+    children: HashMap<u32, Vec<u32>>,
     /// 削除時の同一性検証用のファイル ID。`--allow-delete` 時だけ設定する。
     /// 空のときは全ノードが `FileId::UNKNOWN` として扱われる。
     ids: Vec<FileId>,
@@ -166,9 +167,15 @@ impl Tree {
         Tree {
             nodes: vec![root_node],
             root: 0,
+            children: HashMap::new(),
             ids: Vec::new(),
             id_links: Vec::new(),
         }
+    }
+
+    /// ディレクトリ `idx` の子ノード一覧。子を持たない場合は空スライス。
+    pub fn children(&self, idx: u32) -> &[u32] {
+        self.children.get(&idx).map(|c| c.as_slice()).unwrap_or(&[])
     }
 
     /// ノードの識別情報を記録する。`UNKNOWN` は記録しない。
@@ -222,7 +229,7 @@ impl Tree {
         }
         let idx = self.nodes.len() as u32;
         self.nodes.push(node);
-        self.nodes[parent as usize].children.push(idx);
+        self.children.entry(parent).or_default().push(idx);
         Some(idx)
     }
 
@@ -248,10 +255,15 @@ impl Tree {
                 n.dir_count,
             )
         };
-        if !self.nodes[parent as usize].children.contains(&idx) {
-            return false;
+        {
+            let Some(children) = self.children.get_mut(&parent) else {
+                return false;
+            };
+            if !children.contains(&idx) {
+                return false;
+            }
+            children.retain(|&c| c != idx);
         }
-        self.nodes[parent as usize].children.retain(|&c| c != idx);
         let dir_delta = dc + u64::from(kind == NodeKind::Dir);
         let mut cur = parent;
         loop {
@@ -295,7 +307,14 @@ impl Tree {
     /// 子は必ず親より後のインデックスで作られるため、後ろから 1 回で足りる。
     pub fn aggregate(&mut self) {
         for i in (0..self.nodes.len()).rev() {
-            let children = std::mem::take(&mut self.nodes[i].children);
+            // 子を持つのはディレクトリだけなので、ファイルでは探索しない。
+            if self.nodes[i].kind != NodeKind::Dir {
+                continue;
+            }
+            let key = i as u32;
+            let Some(children) = self.children.remove(&key) else {
+                continue;
+            };
             let (mut ta, mut tl, mut fc, mut dc) = (0u64, 0u64, 0u64, 0u64);
             for &c in &children {
                 let ch = &self.nodes[c as usize];
@@ -307,12 +326,14 @@ impl Tree {
                     dc = dc.saturating_add(1);
                 }
             }
-            let n = &mut self.nodes[i];
-            n.total_alloc = n.total_alloc.saturating_add(ta);
-            n.total_logical = n.total_logical.saturating_add(tl);
-            n.file_count = n.file_count.saturating_add(fc);
-            n.dir_count = n.dir_count.saturating_add(dc);
-            n.children = children;
+            {
+                let n = &mut self.nodes[i];
+                n.total_alloc = n.total_alloc.saturating_add(ta);
+                n.total_logical = n.total_logical.saturating_add(tl);
+                n.file_count = n.file_count.saturating_add(fc);
+                n.dir_count = n.dir_count.saturating_add(dc);
+            }
+            self.children.insert(key, children);
         }
     }
 }
@@ -344,6 +365,14 @@ mod tests {
         t.set_id(0, FileId::UNKNOWN, false);
         assert_eq!(t.id(0), id);
         assert!(t.id_link_like(0));
+    }
+
+    #[test]
+    fn node_layout_stays_compact() {
+        // repr(Rust) のレイアウトは ABI 保証がないため等値では固定しない。
+        // children を Node から外した状態 (実測 88 B) を保つための上限。
+        let size = std::mem::size_of::<Node>();
+        assert!(size <= 96, "Node が大きくなりすぎています: {size}");
     }
 
     #[test]
@@ -385,7 +414,7 @@ mod tests {
         t.aggregate();
 
         assert!(t.detach(a));
-        assert!(!t.node(d).children.contains(&a));
+        assert!(!t.children(d).contains(&a));
         assert_eq!(t.node(d).total_alloc, 200);
         assert_eq!(t.node(d).total_logical, 220);
         assert_eq!(t.node(d).file_count, 1);
@@ -400,7 +429,7 @@ mod tests {
         assert_eq!(t.node(0).total_logical, 50);
         assert_eq!(t.node(0).file_count, 1);
         assert_eq!(t.node(0).dir_count, 0);
-        assert!(!t.node(0).children.contains(&d));
+        assert!(!t.children(0).contains(&d));
     }
 
     #[test]
@@ -408,7 +437,7 @@ mod tests {
         let mut t = Tree::with_root("root".into(), 0);
         assert!(!t.detach(0));
         assert!(!t.detach(99));
-        assert_eq!(t.node(0).children.len(), 0);
+        assert_eq!(t.children(0).len(), 0);
     }
 
     #[test]

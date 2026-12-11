@@ -1709,8 +1709,7 @@ mod tests {
         for name in names {
             cur = out
                 .tree
-                .node(cur)
-                .children
+                .children(cur)
                 .iter()
                 .copied()
                 .find(|&i| out.tree.node(i).name.to_string_lossy() == *name)?;
@@ -1833,14 +1832,14 @@ mod tests {
         assert!(!out.truncated);
         let root = out.tree.node(out.tree.root);
         assert_eq!(
-            root.children.len(),
+            out.tree.children(out.tree.root).len(),
             total as usize,
             "全ファイルが登録される"
         );
         assert_eq!(root.file_count, u64::from(total));
         assert_eq!(out.entries, u64::from(total));
         // 途中 flush で同じノードが二重登録されていないこと。
-        let mut seen = root.children.clone();
+        let mut seen = out.tree.children(out.tree.root).to_vec();
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), total as usize);

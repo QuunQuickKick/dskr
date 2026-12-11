@@ -235,7 +235,7 @@ pub fn sorted_children(
     dir: SortDir,
     show_allocated: bool,
 ) -> Vec<u32> {
-    let mut kids = tree.node(parent).children.clone();
+    let mut kids = tree.children(parent).to_vec();
     kids.sort_by(|&a, &b| compare_nodes(tree, a, b, field, dir, show_allocated));
     kids
 }
@@ -368,7 +368,7 @@ mod tests {
             .unwrap();
         }
         t.aggregate();
-        let ids: Vec<u32> = t.node(0).children.clone();
+        let ids: Vec<u32> = t.children(0).to_vec();
 
         let legacy = |dir: SortDir| -> Vec<String> {
             let mut ids = ids.clone();

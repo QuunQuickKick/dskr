@@ -159,7 +159,7 @@ fn subtree_indices(tree: &Tree, root: u32) -> Vec<u32> {
     let mut stack = vec![root];
     while let Some(idx) = stack.pop() {
         out.push(idx);
-        stack.extend(tree.node(idx).children.iter().copied());
+        stack.extend(tree.children(idx).iter().copied());
     }
     out
 }
@@ -172,7 +172,7 @@ fn subtree_has_scan_issue(tree: &Tree, idx: u32) -> bool {
         if node.truncated || node.err_count > 0 || node.kind == NodeKind::Blocked {
             return true;
         }
-        stack.extend(node.children.iter().copied());
+        stack.extend(tree.children(i).iter().copied());
     }
     false
 }
@@ -492,7 +492,7 @@ impl App {
     pub fn rebuild(&mut self) {
         let Some(t) = self.tree() else { return };
         let cur = self.cur();
-        let mut kids: Vec<u32> = t.node(cur).children.clone();
+        let mut kids: Vec<u32> = t.children(cur).to_vec();
         let f = self.filter.to_lowercase();
         if !f.is_empty() {
             kids.retain(|&i| t.node(i).name.to_string_lossy().to_lowercase().contains(&f));
@@ -609,7 +609,7 @@ impl App {
         let expected = t.id(idx);
         let expected_link_like = t.id_link_like(idx);
         #[cfg(not(windows))]
-        let has_children = !n.children.is_empty();
+        let has_children = !t.children(idx).is_empty();
 
         let through_link = has_link_ancestor(t, idx)
             || match has_current_link_ancestor(&self.root, &path) {
@@ -632,7 +632,7 @@ impl App {
         // Unix で --follow-links によりリンク先の子を持つノードは、リンク自身
         // だけを消す既存動作の対象外。再帰フラグの有無より先に拒否する。
         #[cfg(not(windows))]
-        if n.kind == NodeKind::Dir && !n.children.is_empty() && t.id_link_like(idx) {
+        if n.kind == NodeKind::Dir && !t.children(idx).is_empty() && t.id_link_like(idx) {
             self.message = Some(app_message(self.locale, &AppMsg::FollowedLinkNotDeletable));
             return;
         }
@@ -641,7 +641,7 @@ impl App {
         // 再帰削除の起点にはしない。
         let needs_recursive = n.kind == NodeKind::Dir
             && !t.id_link_like(idx)
-            && (!n.children.is_empty()
+            && (!t.children(idx).is_empty()
                 || subtree_has_scan_issue(t, idx)
                 || self.recursive_options.filtered_scan);
         if needs_recursive {
@@ -1650,8 +1650,7 @@ mod tests {
         let idx = {
             let t = app.tree().unwrap();
             let cur = app.cur();
-            t.node(cur)
-                .children
+            t.children(cur)
                 .iter()
                 .copied()
                 .find(|&i| t.node(i).name.to_string_lossy() == name)
@@ -1675,15 +1674,13 @@ mod tests {
 
         let t = app.tree().unwrap();
         let victim_idx = t
-            .node(0)
-            .children
+            .children(0)
             .iter()
             .copied()
             .find(|&i| t.node(i).name.to_string_lossy() == "victim")
             .unwrap();
         let file_idx = t
-            .node(victim_idx)
-            .children
+            .children(victim_idx)
             .iter()
             .copied()
             .find(|&i| t.node(i).name.to_string_lossy() == "a.bin")
@@ -2151,8 +2148,7 @@ mod tests {
         finish_real_scan(&mut app, dir.path());
         let a_idx = {
             let tree = app.tree().unwrap();
-            tree.node(tree.root)
-                .children
+            tree.children(tree.root)
                 .iter()
                 .copied()
                 .find(|&i| tree.node(i).name.to_string_lossy() == "a")
@@ -2310,8 +2306,7 @@ mod tests {
         assert!(app
             .tree()
             .unwrap()
-            .node(app.tree().unwrap().root)
-            .children
+            .children(app.tree().unwrap().root)
             .iter()
             .any(|&i| app.tree().unwrap().node(i).name.to_string_lossy() == "victim"));
     }

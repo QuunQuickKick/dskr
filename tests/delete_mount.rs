@@ -91,7 +91,7 @@ fn read_only_mount_is_refused_for_recursive_delete() {
         }
 
         let outcome = dir_outcome(&ro, "sub");
-        let child = outcome.tree.node(outcome.tree.root).children[0];
+        let child = outcome.tree.children(outcome.tree.root)[0];
         let assessment = assess(
             &sub,
             child,
@@ -199,7 +199,7 @@ fn bind_mount_root_is_refused_by_recursive_delete() {
         elapsed: Duration::from_millis(1),
         root: bind.clone(),
     };
-    let victim = outcome.tree.node(outcome.tree.root).children[0];
+    let victim = outcome.tree.children(outcome.tree.root)[0];
 
     let assessment = assess(
         &bind,
