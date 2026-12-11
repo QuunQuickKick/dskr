@@ -102,9 +102,9 @@ impl Control {
     pub fn resume(&self) {
         {
             let _g = lock(&self.wait);
-            let _ = self
-                .state
-                .compare_exchange(PAUSED, RUNNING, Ordering::AcqRel, Ordering::Acquire);
+            let _ =
+                self.state
+                    .compare_exchange(PAUSED, RUNNING, Ordering::AcqRel, Ordering::Acquire);
         }
         self.cv.notify_all();
     }
@@ -1832,7 +1832,11 @@ mod tests {
         assert!(!out.cancelled);
         assert!(!out.truncated);
         let root = out.tree.node(out.tree.root);
-        assert_eq!(root.children.len(), total as usize, "全ファイルが登録される");
+        assert_eq!(
+            root.children.len(),
+            total as usize,
+            "全ファイルが登録される"
+        );
         assert_eq!(root.file_count, u64::from(total));
         assert_eq!(out.entries, u64::from(total));
         // 途中 flush で同じノードが二重登録されていないこと。
@@ -1872,10 +1876,7 @@ mod tests {
         assert_eq!(nodes.len(), 2);
         assert_eq!(out.tree.node(out.tree.root).file_count, 2);
         // 割当サイズは代表 1 本だけに計上される。
-        let allocs: Vec<u64> = nodes
-            .iter()
-            .map(|&i| out.tree.node(i).own_alloc)
-            .collect();
+        let allocs: Vec<u64> = nodes.iter().map(|&i| out.tree.node(i).own_alloc).collect();
         assert_eq!(
             allocs.iter().filter(|&&a| a > 0).count(),
             1,
