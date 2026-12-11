@@ -49,6 +49,10 @@
   比較し、最大 RSS が 115.1 MiB → 96.4 MiB になりました。wall と CPU は
   誤差範囲です。詳細は
   [docs/verification/windows.md](docs/verification/windows.md)。
+- WSL2 (kernel 6.18, ext4) で、0.7.1 (`66cdde9`) から名前 Arena 適用後
+  (`d63e338`) までを比較しました。1,000,000 ファイルの最大 RSS は
+  148.3 MiB → 90.7 MiB、wall は 501 ms → 416 ms、CPU は 2.61 s →
+  2.05 s です。詳細は [docs/verification/wsl.md](docs/verification/wsl.md)。
 
 ## [0.7.1](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.1) (2026-12-11)
 
