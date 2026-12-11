@@ -1,9 +1,11 @@
 //! ドキュメント内のリンク先が存在することを検査する。
 //!
-//! 対象は dskr が管理する日英の文書。相対リンクはリポジトリ内のパスとして、
+//! 対象は dskr が管理する日英の文書と `docs/verification/` 配下の記録。
+//! 相対リンクはリポジトリ内のパスとして、
 //! GitHub の blob / raw URL は `main` 上のリポジトリ内パスとして確認する。
 //! 外部 URL、アンカーのみのリンク、コードブロック内の例は対象外。
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 const DOCS: &[&str] = &[
@@ -25,6 +27,27 @@ const GITHUB_RAW_PREFIX: &str = "https://raw.githubusercontent.com/QuunQuickKick
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// `docs/verification/` 配下の Markdown を列挙する。
+///
+/// 環境ごとの記録は後から追加されるため、固定リストではなく都度探索する。
+fn verification_docs(root: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(root.join("docs/verification")) else {
+        return Vec::new();
+    };
+    let mut docs: Vec<String> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .filter_map(|path| {
+            path.strip_prefix(root)
+                .ok()
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        })
+        .collect();
+    docs.sort();
+    docs
 }
 
 /// コードブロック外のインラインコードを取り除く。
@@ -107,8 +130,14 @@ fn document_links_exist() {
     let root = repo_root();
     let mut problems = Vec::new();
 
-    for doc in DOCS {
-        let path = root.join(doc);
+    let docs: Vec<String> = DOCS
+        .iter()
+        .map(|doc| (*doc).to_owned())
+        .chain(verification_docs(&root))
+        .collect();
+
+    for doc in docs {
+        let path = root.join(&doc);
         let doc_dir = path.parent().unwrap_or(&root);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{doc} を読み込めません: {error}"));
@@ -157,6 +186,15 @@ mod tests {
             without_inline_code("`[x](missing.md)` [y](README.md)"),
             "   [y](README.md)"
         );
+    }
+
+    #[test]
+    fn discovers_verification_docs() {
+        let docs = verification_docs(&repo_root());
+        assert!(!docs.is_empty());
+        assert!(docs
+            .iter()
+            .all(|doc| doc.starts_with("docs/verification/") && doc.ends_with(".md")));
     }
 
     #[test]

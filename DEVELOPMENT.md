@@ -7,7 +7,7 @@ data is in [BENCHMARKS.md](BENCHMARKS.md).
 
 > Japanese: [DEVELOPMENT.ja.md](DEVELOPMENT.ja.md)
 
-- Target version: 0.7.0
+- Target version: 0.7.1
 - Build hosts: Windows 10/11 (64-bit), macOS, Linux
 - MSRV: 1.85
 
@@ -185,8 +185,8 @@ installs to `/usr/bin/dskr`, `/usr/share/doc/dskr/`, and
 `/usr/share/licenses/dskr/`.
 
 ```sh
-sudo apt install ./dskr_0.7.0-1_amd64.deb
-sudo dnf install ./dskr-0.7.0-1.x86_64.rpm
+sudo apt install ./dskr_0.7.1-1_amd64.deb
+sudo dnf install ./dskr-0.7.1-1.x86_64.rpm
 ```
 
 Because the binary is static musl, it does not depend on the glibc version. The
@@ -322,6 +322,11 @@ gh release edit vX.Y.Z \
 
 ## 7. Real-machine verification
 
+Record results per environment under
+[docs/verification/](docs/verification/README.md). The format, sanitization
+rules, and update steps are shared across all environments. Do not commit logs
+or raw output.
+
 ### Windows
 
 Run `scripts\test-windows.ps1` on Windows 11 / local NTFS. It runs the release
@@ -426,8 +431,8 @@ cargo test --release --test windows_fs -- --nocapture
 
 Verification status: NTFS, exFAT, and FAT32 have been exercised on Windows 11
 with the VHDX harness. ReFS is not verified; Windows 11 Home and Pro cannot
-create ReFS volumes. Exact local test counts, environment details, and logs are
-kept outside the repository.
+create ReFS volumes. See the [Windows record](docs/verification/windows.md); keep raw
+logs outside the repository.
 
 Limitations: a VHDX is a fixed disk, not removable media. USB / SD card quirks
 (surprise removal, write caching, dirty bit, and `chkdsk`) are not covered. Use

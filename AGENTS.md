@@ -85,6 +85,10 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   追跡ファイルは `tests/privacy.rs` で絶対ユーザーパスを検査し、違反時も内容は
   CI ログに出さない。CI の artifact は `dist/dskr*` に限定する。共有時はパスを
   プレースホルダに置き換える。
+- **検証記録:** 実機 / WSL / CI の検証結果は `docs/verification/` に環境別
+  ファイルで記録する。共通の書式・サニタイズ方針・追記手順は
+  `docs/verification/README.ja.md` に従い、ログ・生出力・ユーザー名・
+  ホスト名・絶対パスをコミットしない。
 - **リリースノート:** `.github/RELEASE_NOTES_TEMPLATE.md` の構成に従う。
   先頭に「対象環境」を置き、Windows のハンドルベース削除は
   Windows 11 / ローカル NTFS に限定されることを明記する。Windows 全般で

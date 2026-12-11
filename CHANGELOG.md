@@ -6,7 +6,7 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
-## [Unreleased]
+## [0.7.1](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.1) (2026-12-11)
 
 ### 修正
 
@@ -39,18 +39,31 @@
   USAGE / ACCURACY / docs/recursive-delete.md に追記しました。
 - フォルダの allocated / logical にディレクトリ自身の占有を含めないことと、
   `du` との差 (特に FAT / exFAT の大きなクラスタ) を ACCURACY に明記しました。
+- 環境ごとの検証結果を共有するため、`docs/verification/` に共通テンプレート、
+  サニタイズ方針、Windows 11 と WSL2 の記録を追加しました。リンク検査は
+  `docs/verification/` の Markdown を自動で対象にします。
 
 ### 検証
 
 - WSL2 の loop マウント上で FAT32 / exFAT / XFS / Btrfs / ntfs-3g を検証し、
-  allocated、スパース、ハードリンク、分類、削除拒否を確認しました。環境固有の
-  件数・ログはリポジトリ外で管理しています。
+  allocated、スパース、ハードリンク、分類、削除拒否を確認しました。詳細は
+  [docs/verification/wsl.md](docs/verification/wsl.md) に記録しています。
 - Linux の user namespace で読み取り専用 bind mount を検証しました。
 - Windows の読み取り専用ボリューム判定は、CI のコンパイルとフラグ単体テスト
   のみで、実機の読み取り専用ボリュームでは未検証です。
 - Windows 11 の VHDX 上で NTFS / exFAT / FAT32 を検証しました。ReFS は
   未検証です。正確な環境・件数・ログはリポジトリ外で管理しています。
-- CI は Linux / macOS / Windows、MSRV、lint、パッケージを含めて成功しました。
+- 2026-12-11 に Windows 11 Home (build 26300) / ローカル NTFS / 非管理者で
+  `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、
+  `cargo test --locked`、`cargo build --release --locked` を確認しました。
+  `scripts\test-windows.ps1 -SkipUnc` は 35 PASS / 0 FAIL / 1 SKIP (UNC) で、
+  `dskr --version` は 0.7.1 です。
+- TUI の手動削除確認は 0.7.1 では未実施です。0.7.0 の実機結果と、削除経路の
+  単体 / CI テストを参照してください。
+- CI (run `48598308402`) は Linux / macOS / Windows、MSRV、lint、パッケージを
+  含む 10 ジョブが成功しました。初回は macOS の 2 ジョブがランナー割当前に
+  キャンセルされ、再実行で成功しています。詳細は
+  [docs/verification/ci.md](docs/verification/ci.md) に記録しています。
 
 ## [0.7.0](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.0) (2026-12-05)
 

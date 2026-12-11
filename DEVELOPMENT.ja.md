@@ -7,7 +7,7 @@ dskr のビルド、テスト、パッケージ作成、リリース手順をま
 
 > English: [DEVELOPMENT.md](DEVELOPMENT.md)
 
-- 対象バージョン: 0.7.0
+- 対象バージョン: 0.7.1
 - ビルド環境: Windows 10/11 (64bit)、macOS、Linux
 - MSRV: 1.85
 
@@ -181,8 +181,8 @@ dskr-<version>-linux-x86_64/
 `/usr/share/doc/dskr/`、`/usr/share/licenses/dskr/` に配置します。
 
 ```sh
-sudo apt install ./dskr_0.7.0-1_amd64.deb
-sudo dnf install ./dskr-0.7.0-1.x86_64.rpm
+sudo apt install ./dskr_0.7.1-1_amd64.deb
+sudo dnf install ./dskr-0.7.1-1.x86_64.rpm
 ```
 
 静的 musl のため glibc のバージョンに依存しません。musl libc と Rust 標準
@@ -314,6 +314,10 @@ gh release edit vX.Y.Z \
 
 ## 7. 実機での検証
 
+検証結果は環境ごとに [docs/verification/](docs/verification/README.ja.md) へ
+記録します。書式・サニタイズ方針・追記手順は全環境で共通です。ログと生出力は
+リポジトリに置きません。
+
 ### Windows
 
 Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行してください。
@@ -418,8 +422,9 @@ cargo test --release --test windows_fs -- --nocapture
 ```
 
 検証状況: Windows 11 の VHDX 上で NTFS / exFAT / FAT32 を検証済みです。
-ReFS は未検証で、Windows 11 Home / Pro では作成できません。正確な件数・
-環境・ログはリポジトリ外で管理しています。
+ReFS は未検証で、Windows 11 Home / Pro では作成できません。詳細は
+[Windows の記録](docs/verification/windows.md) を参照し、生ログはリポジトリ外で
+管理してください。
 
 制限: VHDX は固定ディスクであり、リムーバブル媒体ではありません。
 USB / SD カード特有の挙動 (サプライズリムーバル、書き込みキャッシュ、
