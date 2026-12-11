@@ -54,10 +54,6 @@ impl FsMeta {
         self.0.modified()
     }
 
-    pub fn file_type(&self) -> std::fs::FileType {
-        self.0.file_type()
-    }
-
     pub fn file_attributes(&self) -> u32 {
         use std::os::windows::fs::MetadataExt;
         self.0.file_attributes()

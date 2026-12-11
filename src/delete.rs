@@ -634,9 +634,10 @@ fn verify_target(
             })
         }
     })?;
-    let md = platform::meta_from_metadata(md);
     let ft = md.file_type();
-    let link_like = ft.is_symlink() || platform::is_reparse_point(&md);
+    let is_symlink = ft.is_symlink();
+    let md = platform::meta_from_metadata(md);
+    let link_like = is_symlink || platform::is_reparse_point(&md);
 
     if !expected.is_known() {
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
@@ -980,7 +981,7 @@ fn verify_deleted_status(
     expected_link_like: bool,
 ) -> Result<(), DeleteError> {
     let md = match fs::symlink_metadata(fs_path) {
-        Ok(md) => platform::meta_from_metadata(md),
+        Ok(md) => md,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => {
             return Err(DeleteError::unknown(DeleteReason::StatusCheckFailed {
@@ -989,7 +990,9 @@ fn verify_deleted_status(
         }
     };
 
-    let current_link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+    let is_symlink = md.file_type().is_symlink();
+    let md = platform::meta_from_metadata(md);
+    let current_link_like = is_symlink || platform::is_reparse_point(&md);
     let detail = if current_link_like != expected_link_like {
         DeleteStatusDetail::KindChanged
     } else {
@@ -1255,8 +1258,9 @@ mod tests {
 
     fn id_of(path: &Path) -> (FileId, bool) {
         let md = fs::symlink_metadata(path).unwrap();
+        let is_symlink = md.file_type().is_symlink();
         let md = platform::meta_from_metadata(md);
-        let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+        let link_like = is_symlink || platform::is_reparse_point(&md);
         let id = platform::file_id(&md, path, link_like).expect("ファイル ID を取得できる");
         (id, link_like)
     }

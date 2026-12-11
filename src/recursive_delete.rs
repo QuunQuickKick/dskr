@@ -128,7 +128,7 @@ pub fn assess(
     }
 
     let md = match fs::symlink_metadata(path) {
-        Ok(md) => crate::scan::platform::meta_from_metadata(md),
+        Ok(md) => md,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return RecursiveDeleteAssessment::blocked(RecursiveDeleteBlock::NotFound);
         }
@@ -137,7 +137,9 @@ pub fn assess(
         }
     };
 
-    if md.file_type().is_symlink() {
+    let is_symlink = md.file_type().is_symlink();
+    let md = crate::scan::platform::meta_from_metadata(md);
+    if is_symlink {
         return RecursiveDeleteAssessment::blocked(RecursiveDeleteBlock::SymlinkTarget);
     }
     if crate::scan::platform::is_reparse_point(&md) {

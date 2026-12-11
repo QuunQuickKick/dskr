@@ -210,8 +210,9 @@ fn has_current_link_ancestor(root: &Path, path: &Path) -> Result<bool, crate::l1
             std::fs::symlink_metadata(&current).map_err(|e| AppMsg::DeleteAncestorCheckFailed {
                 source: crate::oserror::OsError::from_io(&e).message().to_string(),
             })?;
+        let is_link = md.file_type().is_symlink();
         let md = crate::scan::platform::meta_from_metadata(md);
-        if md.file_type().is_symlink() || crate::scan::platform::is_reparse_point(&md) {
+        if is_link || crate::scan::platform::is_reparse_point(&md) {
             return Ok(true);
         }
     }
@@ -1602,8 +1603,10 @@ mod tests {
         for entry in entries {
             let name = entry.file_name();
             let path = entry.path();
-            let md = platform::meta_from_metadata(entry.metadata().unwrap());
-            let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+            let md = entry.metadata().unwrap();
+            let is_link = md.file_type().is_symlink();
+            let md = platform::meta_from_metadata(md);
+            let link_like = is_link || platform::is_reparse_point(&md);
             let id = platform::file_id(&md, &path, link_like);
             if md.is_dir() {
                 let d = tree
@@ -1614,9 +1617,10 @@ mod tests {
                 }
                 for child in std::fs::read_dir(&path).unwrap().flatten() {
                     let child_path = child.path();
-                    let cmd = platform::meta_from_metadata(child.metadata().unwrap());
-                    let child_link =
-                        cmd.file_type().is_symlink() || platform::is_reparse_point(&cmd);
+                    let cmd = child.metadata().unwrap();
+                    let child_is_link = cmd.file_type().is_symlink();
+                    let cmd = platform::meta_from_metadata(cmd);
+                    let child_link = child_is_link || platform::is_reparse_point(&cmd);
                     let cid = platform::file_id(&cmd, &child_path, child_link);
                     let child_name = child.file_name();
                     let n = Node::file(d, 2, cmd.len(), cmd.len(), 0);
