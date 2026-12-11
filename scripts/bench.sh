@@ -29,6 +29,10 @@ if [ -n "${HOME:-}" ]; then
 elif [ -n "${BENCH_BASE:-}" ]; then
     DISPLAY_BASE="<custom>"
 fi
+# 呼び出し側が表示用のパスを指定できる。マウント先の実パスを隠すために使う。
+if [ -n "${BENCH_DISPLAY_BASE:-}" ]; then
+    DISPLAY_BASE=$BENCH_DISPLAY_BASE
+fi
 SIZES=${BENCH_SIZES:-"10000 100000"}
 FILES_PER_DIR=${BENCH_FILES_PER_DIR:-100}
 FILE_SIZE=${BENCH_FILE_SIZE:-1024}
@@ -44,6 +48,15 @@ DUA_CMD=${BENCH_DUA_CMD:-"dua aggregate"}
 NCDU_CMD=${BENCH_NCDU_CMD:-"ncdu -o"}
 HIDDEN_RATIO=${BENCH_HIDDEN_RATIO:-0}
 DSKR_ARGS=${BENCH_DSKR_ARGS:-""}
+# メタデータ専用の任意項目。loop / FUSE などの実行環境を呼び出し側が補足する。
+LABEL=${BENCH_LABEL:-""}
+FSTYPE=${BENCH_FSTYPE:-"unknown"}
+CLUSTER_BYTES=${BENCH_CLUSTER_BYTES:-"unknown"}
+IMAGE_BYTES=${BENCH_IMAGE_BYTES:-"unknown"}
+MOUNT_OPTIONS=${BENCH_MOUNT_OPTIONS:-"unknown"}
+SOURCE=${BENCH_SOURCE:-"unknown"}
+REDACT_ROOT=${BENCH_REDACT_ROOT:-""}
+BIN_SHA256=${BENCH_BIN_SHA256:-""}
 
 TMP_OUT=$(mktemp -d "${TMPDIR:-/tmp}/dskr-bench-out.XXXXXX")
 trap 'rm -rf "$TMP_OUT"' EXIT
@@ -102,7 +115,7 @@ tool_version() {
 }
 
 print_metadata() {
-    local cpu fs cache mem storage threads empty
+    local cpu fs cache mem storage threads empty kernel wsl safe_options
     cpu="unknown"
     if [ -r /proc/cpuinfo ]; then
         cpu=$(awk -F: '/model name/{gsub(/^[ \t]+/, "", $2); print $2; exit}' /proc/cpuinfo)
@@ -112,6 +125,10 @@ print_metadata() {
     fs=$(df -h "$BASE" 2>/dev/null | tail -1 | tr -s ' ' || true)
     if [ -n "${HOME:-}" ]; then
         fs=${fs//"$HOME"/\~}
+    fi
+    # マウント先の実パスをメタデータに残さない。
+    if [ -n "$REDACT_ROOT" ]; then
+        fs=${fs//"$REDACT_ROOT"/<fs-root>}
     fi
     mem="unknown"
     if [ -r /proc/meminfo ]; then
@@ -131,7 +148,45 @@ print_metadata() {
             storage=$(lsblk -dno MODEL "$dev" 2>/dev/null | head -1 | tr -s ' ' || true)
         fi
     fi
+    # 呼び出し側が指定しない場合は、Linux の findmnt から補足する。
+    if [ "$FSTYPE" = "unknown" ] && command -v findmnt >/dev/null 2>&1; then
+        local detected_fstype
+        detected_fstype=$(findmnt -no FSTYPE --target "$BASE" 2>/dev/null | head -1 || true)
+        if [ -n "$detected_fstype" ]; then
+            FSTYPE=$detected_fstype
+        fi
+    fi
+    if [ "$MOUNT_OPTIONS" = "unknown" ] && command -v findmnt >/dev/null 2>&1; then
+        local detected_options
+        detected_options=$(findmnt -no OPTIONS --target "$BASE" 2>/dev/null | head -1 | tr -s ' ' || true)
+        if [ -n "$detected_options" ]; then
+            MOUNT_OPTIONS=$detected_options
+        fi
+    fi
+    if [ "$SOURCE" = "unknown" ] && command -v findmnt >/dev/null 2>&1; then
+        local detected_source
+        detected_source=$(findmnt -no SOURCE --target "$BASE" 2>/dev/null | head -1 || true)
+        case "$detected_source" in
+            /dev/loop*) SOURCE="loop-image" ;;
+            /dev/*) SOURCE="block-device" ;;
+            "") ;;
+            *) SOURCE="filesystem" ;;
+        esac
+    fi
+    if [ "$CLUSTER_BYTES" = "unknown" ]; then
+        local detected_cluster
+        detected_cluster=$(stat -f -c %S "$BASE" 2>/dev/null || true)
+        if [[ "$detected_cluster" =~ ^[0-9]+$ ]]; then
+            CLUSTER_BYTES=$detected_cluster
+        fi
+    fi
     threads=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo unknown)
+    kernel=$(uname -r 2>/dev/null || echo unknown)
+    wsl="no"
+    case "$kernel" in
+        *microsoft* | *WSL*) wsl="yes" ;;
+    esac
+    safe_options=$(printf '%s' "$MOUNT_OPTIONS" | sed -E 's/(uid|gid)=[0-9]+/\1=<id>/g')
     if [ "$FILE_SIZE" -eq 0 ]; then
         empty=100
     else
@@ -144,12 +199,22 @@ print_metadata() {
     fi
 
     printf '# generated_at=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    if [ -n "$LABEL" ]; then
+        printf '# label=%s\n' "$LABEL"
+    fi
     printf '# os=%s\n' "$(uname -srm 2>/dev/null || echo unknown)"
+    printf '# kernel=%s\n' "${kernel:-unknown}"
+    printf '# wsl=%s\n' "$wsl"
     printf '# cpu=%s\n' "${cpu:-unknown}"
     printf '# cpu_threads=%s\n' "${threads:-unknown}"
     printf '# memory=%s\n' "${mem:-unknown}"
     printf '# storage=%s\n' "${storage:-unknown}"
+    printf '# source=%s\n' "$SOURCE"
     printf '# fs=%s\n' "${fs:-unknown}"
+    printf '# fstype=%s\n' "$FSTYPE"
+    printf '# mount_options=%s\n' "${safe_options:-unknown}"
+    printf '# cluster_bytes=%s\n' "$CLUSTER_BYTES"
+    printf '# image_bytes=%s\n' "$IMAGE_BYTES"
     printf '# cache=%s\n' "$cache"
     printf '# layout=flat-dirs depth=2 files_per_dir=%s empty_ratio=%s%% hidden_ratio=%s%% hardlinks=0\n' \
         "$FILES_PER_DIR" "$empty" "$HIDDEN_RATIO"
@@ -160,6 +225,9 @@ print_metadata() {
     printf '# dskr_format=json\n'
     printf '# dskr_args=%s\n' "${DSKR_ARGS:-none}"
     printf '# dskr=%s\n' "$("$BIN" --version 2>/dev/null | head -1 || true)"
+    if [ -n "$BIN_SHA256" ]; then
+        printf '# dskr_sha256=%s\n' "$BIN_SHA256"
+    fi
     printf '# commit=%s\n' "$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     for tool in $TOOLS; do
         case "$tool" in

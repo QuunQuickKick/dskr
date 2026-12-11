@@ -12,50 +12,77 @@
 
 | 日付 | データ | 結果 |
 |---|---|---|
-| 2026-11-29 | 1,000,000 空ファイル (warm cache, Linux) | dskr 0.5.3: 約 0.49 秒 / 最大 RSS 148.2 MiB / キャンセル約 6 ms、du 9.7: 1.16 秒 |
-| 2026-11-29 | 100,000 隠しファイル (warm cache, Linux) | dskr 0.6.0: 95 ms / 20.7 MiB、`--exclude-hidden`: 70 ms / 4.0 MiB |
+| 2026-12-11 | 1,000,000 空ファイル (warm cache, Linux ext4) | dskr 0.7.1: 510 ms / 最大 RSS 148.1 MiB / キャンセル 5 ms、du 9.7: 1.20 秒 |
+| 2026-12-11 | 100,000 隠しファイル (warm cache, Linux ext4) | dskr 0.7.1: 89 ms / 20.9 MiB、`--exclude-hidden`: 64 ms / 4.0 MiB |
+| 2026-12-11 | loop イメージ上の 7 ファイルシステム (1,000〜10,000 ファイル) | dskr 0.7.1: 10k で vfat/exFAT/XFS/Btrfs は 63〜75 ms、ntfs-3g は 777 ms |
 
-## 2026-11-29 の比較測定
+## 2026-12-11 の比較測定 (v0.7.1)
 
-条件: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
-3 回の中央値 / 1 ディレクトリあたり 100 または 1,000 ファイル /
-深さ 2 / ハードリンクなし。
-バージョン: dskr `0.5.3` (`ca58e6a`)、gdu `5.25.0`、dua `3.0.3`、
-ncdu `1.22`、du (GNU coreutils) `9.7`。
+条件: Linux WSL2 / カーネル `6.18.58.1-microsoft-standard-WSL2` /
+Intel Core i5-11400H / 12 スレッド / 15.5 GiB / ext4 (`/dev/sdd`) /
+warm cache / 3 回の中央値 / 1 ディレクトリあたり 100 または 1,000 ファイル /
+深さ 2 / ハードリンクなし。バージョン: dskr `0.7.1` (Release アセット
+`dskr-0.7.1-linux-x86_64.tar.gz`、SHA256
+`7baa431c84265da37b65fc914b722e8b9aa322baec79776e5562fd4fb8e69c4e`)、
+gdu `5.25.0`、dua `3.0.3`、ncdu `1.22`、du (GNU coreutils) `9.7`。
 
 | データ | ツール | wall (ms) | 最大 RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
-| 10,000 × 1 KiB | dskr | 61 | 5.5 | 0.02 |
-| | du | 21 | 2.1 | 0.00 |
-| | gdu | 42 | 8.7 | 0.01 |
-| | dua | 42 | 3.7 | 0.08 |
+| 10,000 × 1 KiB | dskr | 62 | 5.8 | 0.02 |
+| | du | 21 | 2.2 | 0.00 |
+| | gdu | 44 | 8.8 | 0.02 |
+| | dua | 59 | 3.7 | 0.07 |
 | | ncdu | 21 | 2.5 | 0.00 |
-| 100,000 × 1 KiB | dskr | 88 | 18.8 | 0.28 |
-| | du | 120 | 2.4 | 0.09 |
-| | gdu | 75 | 63.7 | 0.35 |
-| | dua | 368 | 4.3 | 1.01 |
-| | ncdu | 135 | 2.6 | 0.09 |
-| 1,000,000 × 0 B | dskr | 491 | 148.2 | 2.73 |
-| | du | 1,162 | 2.6 | 1.12 |
-| | gdu | 435 | 582.7 | 3.57 |
-| | dua | 4,322 | 4.2 | 10.89 |
-| | ncdu | 1,168 | 2.5 | 1.14 |
+| 100,000 × 1 KiB | dskr | 90 | 18.6 | 0.28 |
+| | du | 122 | 2.3 | 0.10 |
+| | gdu | 71 | 50.0 | 0.28 |
+| | dua | 430 | 4.3 | 1.07 |
+| | ncdu | 139 | 2.5 | 0.09 |
+| 1,000,000 × 0 B | dskr | 510 | 148.1 | 2.70 |
+| | du | 1,204 | 2.6 | 1.17 |
 
-dskr の中止応答 (SIGINT 送信から終了まで): 10k 4 ms / 100k 3 ms /
-1M 6 ms (SIGINT は 20 ms / 30 ms / 100 ms 後に送信)。1M の JSON 出力は
-478 ms、CSV 出力は 563 ms (5 回の中央値) でした。
+dskr の中止応答 (SIGINT 送信から終了まで): 10k 1 ms / 100k 2 ms /
+1M 5 ms (SIGINT は 20 ms / 30 ms / 100 ms 後に送信)。
 
-## 隠しファイル (2026-11-29)
-
-条件: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
-3 回の中央値 / 100,000 × 0 B / 1 ディレクトリあたり 1,000 ファイル /
-深さ 2 / 全ファイルがドット始まり / ハードリンクなし。
-バージョン: dskr `0.6.0` (`9d806d6`)。
+隠しファイル: 100,000 × 0 B、1 ディレクトリあたり 1,000 ファイル、
+すべてドット始まり。
 
 | ケース | wall (ms) | 最大 RSS (MiB) | CPU (s) |
 |---|---:|---:|---:|
-| 既定 (隠しファイルを含む) | 95 | 20.7 | 0.30 |
-| `--exclude-hidden` | 70 | 4.0 | 0.17 |
+| 既定 (隠しファイルを含む) | 89 | 20.9 | 0.26 |
+| `--exclude-hidden` | 64 | 4.0 | 0.19 |
+
+## 2026-12-11 のファイルシステム比較 (WSL2 loop)
+
+条件: 上記と同じホストと dskr `0.7.1` Release / loop イメージは ext4 上 /
+warm cache / 3 回の中央値 / 1,000・5,000・10,000 × 1 KiB /
+1 ディレクトリあたり 100 ファイル / 深さ 2 / ハードリンクなし。
+マウントオプションは `uid=` と `gid=` を省略。
+
+| マウント | fstype | クラスタ | イメージ | 主なマウントオプション |
+|---|---|---:|---:|---|
+| `fat32-4k` | vfat | 4 KiB | 1 GiB | `fmask=0022,dmask=0022,iocharset=utf8` |
+| `fat32-32k` | vfat | 32 KiB | 3 GiB | 上と同じ |
+| `exfat-4k` | exFAT | 4 KiB | 1 GiB | `fmask=0022,dmask=0022,iocharset=utf8` |
+| `exfat-64k` | exFAT | 64 KiB | 2 GiB | 上と同じ |
+| `xfs` | XFS | 4 KiB | 1 GiB | `inode64,logbufs=8,logbsize=32k,noquota` |
+| `btrfs` | Btrfs | 4 KiB | 2 GiB | `discard=async,space_cache=v2` |
+| `ntfs-fuse` | ntfs-3g (FUSE) | 4 KiB | 1 GiB | `default_permissions,allow_other,blksize=4096` |
+
+| マウント | dskr 1k | dskr 5k | dskr 10k | du 1k | du 5k | du 10k | 10k RSS (MiB) | 10k CPU (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fat32-4k` | 66 | 68 | 70 | 22 | 22 | 22 | 2.3 | 0.24 |
+| `fat32-32k` | 64 | 70 | 70 | 22 | 22 | 22 | 2.3 | 0.23 |
+| `exfat-4k` | 64 | 72 | 73 | 22 | 43 | 40 | 2.3 | 0.30 |
+| `exfat-64k` | 67 | 73 | 75 | 22 | 43 | 42 | 2.3 | 0.31 |
+| `xfs` | 64 | 69 | 70 | 17 | 18 | 22 | 2.3 | 0.23 |
+| `btrfs` | 63 | 65 | 68 | 17 | 19 | 22 | 2.3 | 0.24 |
+| `ntfs-fuse` | 118 | 420 | 777 | 101 | 439 | 1,262 | 2.4 | 0.25 |
+
+この規模では dskr の wall time は起動と syscall のオーバーヘッドが支配的で、
+vfat・exFAT・XFS・Btrfs は近い値になった。ntfs-3g (FUSE) は明確に遅く、
+10,000 ファイルでは `du -s` の方が dskr より遅い。割当サイズは vfat/exFAT の
+クラスタ丸めで異なるため、この表は時間の比較でありサイズの比較ではない。
 
 ## ベンチマークの実行
 
@@ -97,6 +124,7 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 | `BENCH_REPEATS` | `3` | 計測回数 |
 | `BENCH_WARMUP` | `1` | ウォームアップ回数 |
 | `BENCH_BASE` | `$TMPDIR/dskr-bench` | フィクスチャ置き場 |
+| `BENCH_DISPLAY_BASE` | `BENCH_BASE` から導出 | メタデータに出すパス (マウントでは `<mount>/dskr-bench`) |
 | `BENCH_KEEP` | `1` | フィクスチャを残す |
 | `BENCH_DROP_CACHES` | `0` | Linux でページキャッシュを落とす (root) |
 | `BENCH_DU` | `1` | `du -s` も計測する |
@@ -110,6 +138,8 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 
 出力は TSV です。先頭に `#` コメントで OS・CPU・スレッド数・メモリ・ストレージ・ファイルシステム・キャッシュ状態・フィクスチャの形 (深さ、空ファイル比率、隠しファイル比率、ハードリンク有無)・dskr のバージョンと引数・コミットを記録します。Linux では `/proc` から RSS と I/O を取得し、macOS では `ps` から RSS/CPU を取得します (I/O は未対応)。Windows は WSL など bash が動く環境で実行してください。`-cancel` 行の `wall_ms` は、SIGINT を送ってから終了するまでの時間です。
 
+特定のマウントで測る場合は、`BENCH_LABEL`、`BENCH_FSTYPE`、`BENCH_CLUSTER_BYTES`、`BENCH_IMAGE_BYTES`、`BENCH_MOUNT_OPTIONS`、`BENCH_SOURCE`、`BENCH_REDACT_ROOT`、`BENCH_BIN_SHA256` でメタデータを補足できます。出力では `uid=` / `gid=` の値と loop デバイス名をプレースホルダに置き換えます。ローカルの loop ファイルシステム用ハーネス (`local/linux-fs/`) がこれらを使います。このハーネスはパッケージには含まれません。
+
 gdu / dua / ncdu は同梱せず、自動インストールもしません。利用者が導入した実行ファイルだけを任意で呼び出し、未導入ならスキップします。
 
 ## 注意
@@ -117,7 +147,7 @@ gdu / dua / ncdu は同梱せず、自動インストールもしません。利
 - cold cache は root 権限が必要なため未実施です。`sudo env BENCH_DROP_CACHES=1 scripts/bench.sh` で実行できます
 - ツールごとに既定のサイズ計測方式が異なります。dskr は allocated と logical の両方を持ち、du / gdu / dua / ncdu の既定は割当サイズです。dua は `-A`、ncdu は `--apparent-size` で見かけのサイズになります
 - ncdu はスキャンと export 生成、gdu / dua は一覧出力を含む時間です。dskr は JSON / CSV の出力を含みます
-- 0.6.0 以降、dskr は隠しファイルを既定で含みます。`BENCH_HIDDEN_RATIO=100` で
+- dskr は隠しファイルを既定で含みます。`BENCH_HIDDEN_RATIO=100` で
   隠しファイルが多い木を作り、`BENCH_DSKR_ARGS="--exclude-hidden"` で
   隠しファイルを除外できます
 - 比較するときは、同じハードウェア・同じファイル構成・同じキャッシュ状態で測ってください

@@ -13,49 +13,77 @@ environment-dependent.
 
 | Date | Data | Result |
 |---|---|---|
-| 2026-11-29 | 1,000,000 empty files (warm cache, Linux) | dskr 0.5.3: about 0.49 s / max RSS 148.2 MiB / cancel about 6 ms; du 9.7: 1.16 s |
-| 2026-11-29 | 100,000 hidden files (warm cache, Linux) | dskr 0.6.0: 95 ms / 20.7 MiB; `--exclude-hidden`: 70 ms / 4.0 MiB |
+| 2026-12-11 | 1,000,000 empty files (warm cache, Linux ext4) | dskr 0.7.1: 510 ms / max RSS 148.1 MiB / cancel 5 ms; du 9.7: 1.20 s |
+| 2026-12-11 | 100,000 hidden files (warm cache, Linux ext4) | dskr 0.7.1: 89 ms / 20.9 MiB; `--exclude-hidden`: 64 ms / 4.0 MiB |
+| 2026-12-11 | 7 filesystems on loop images (1,000–10,000 files) | dskr 0.7.1: 63–75 ms at 10k on vfat/exFAT/XFS/Btrfs; ntfs-3g 777 ms |
 
-## Comparison run on 2026-11-29
+## Comparison run on 2026-12-11 (v0.7.1)
 
-Conditions: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
-median of 3 runs / 100 or 1,000 files per directory / depth 2 / no hard links.
-Versions: dskr `0.5.3` (`ca58e6a`), gdu `5.25.0`, dua `3.0.3`, ncdu `1.22`,
-du (GNU coreutils) `9.7`.
+Conditions: Linux WSL2 / kernel `6.18.58.1-microsoft-standard-WSL2` /
+Intel Core i5-11400H / 12 threads / 15.5 GiB / ext4 (`/dev/sdd`) /
+warm cache / median of 3 runs / 100 or 1,000 files per directory / depth 2 /
+no hard links. Versions: dskr `0.7.1` (release asset
+`dskr-0.7.1-linux-x86_64.tar.gz`, SHA256
+`7baa431c84265da37b65fc914b722e8b9aa322baec79776e5562fd4fb8e69c4e`),
+gdu `5.25.0`, dua `3.0.3`, ncdu `1.22`, du (GNU coreutils) `9.7`.
 
 | Data | Tool | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
-| 10,000 × 1 KiB | dskr | 61 | 5.5 | 0.02 |
-| | du | 21 | 2.1 | 0.00 |
-| | gdu | 42 | 8.7 | 0.01 |
-| | dua | 42 | 3.7 | 0.08 |
+| 10,000 × 1 KiB | dskr | 62 | 5.8 | 0.02 |
+| | du | 21 | 2.2 | 0.00 |
+| | gdu | 44 | 8.8 | 0.02 |
+| | dua | 59 | 3.7 | 0.07 |
 | | ncdu | 21 | 2.5 | 0.00 |
-| 100,000 × 1 KiB | dskr | 88 | 18.8 | 0.28 |
-| | du | 120 | 2.4 | 0.09 |
-| | gdu | 75 | 63.7 | 0.35 |
-| | dua | 368 | 4.3 | 1.01 |
-| | ncdu | 135 | 2.6 | 0.09 |
-| 1,000,000 × 0 B | dskr | 491 | 148.2 | 2.73 |
-| | du | 1,162 | 2.6 | 1.12 |
-| | gdu | 435 | 582.7 | 3.57 |
-| | dua | 4,322 | 4.2 | 10.89 |
-| | ncdu | 1,168 | 2.5 | 1.14 |
+| 100,000 × 1 KiB | dskr | 90 | 18.6 | 0.28 |
+| | du | 122 | 2.3 | 0.10 |
+| | gdu | 71 | 50.0 | 0.28 |
+| | dua | 430 | 4.3 | 1.07 |
+| | ncdu | 139 | 2.5 | 0.09 |
+| 1,000,000 × 0 B | dskr | 510 | 148.1 | 2.70 |
+| | du | 1,204 | 2.6 | 1.17 |
 
-dskr cancel response (from SIGINT to exit): 10k 4 ms / 100k 3 ms / 1M 6 ms
-(SIGINT sent after 20 ms / 30 ms / 100 ms). JSON output for 1M took 478 ms and
-CSV 563 ms (median of 5 runs).
+dskr cancel response (from SIGINT to exit): 10k 1 ms / 100k 2 ms / 1M 5 ms
+(SIGINT sent after 20 ms / 30 ms / 100 ms).
 
-## Hidden files (2026-11-29)
-
-Conditions: Linux WSL2 / Intel Core i5-11400H / `/dev/sdd` / warm cache /
-median of 3 runs / 100,000 × 0 B / 1,000 files per directory / depth 2 /
-all files dot-prefixed / no hard links.
-Versions: dskr `0.6.0` (`9d806d6`).
+Hidden files: 100,000 × 0 B, 1,000 files per directory, all dot-prefixed.
 
 | Case | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---:|---:|---:|
-| Default (hidden files included) | 95 | 20.7 | 0.30 |
-| `--exclude-hidden` | 70 | 4.0 | 0.17 |
+| Default (hidden files included) | 89 | 20.9 | 0.26 |
+| `--exclude-hidden` | 64 | 4.0 | 0.19 |
+
+## Filesystem comparison on 2026-12-11 (WSL2 loop)
+
+Conditions: same host and dskr `0.7.1` release as above / loop images on ext4 /
+warm cache / median of 3 runs / 1,000, 5,000, and 10,000 × 1 KiB / 100 files
+per directory / depth 2 / no hard links. Mount options below omit `uid=` and
+`gid=`.
+
+| Mount | fstype | cluster | image | notable mount options |
+|---|---|---:|---:|---|
+| `fat32-4k` | vfat | 4 KiB | 1 GiB | `fmask=0022,dmask=0022,iocharset=utf8` |
+| `fat32-32k` | vfat | 32 KiB | 3 GiB | same as above |
+| `exfat-4k` | exFAT | 4 KiB | 1 GiB | `fmask=0022,dmask=0022,iocharset=utf8` |
+| `exfat-64k` | exFAT | 64 KiB | 2 GiB | same as above |
+| `xfs` | XFS | 4 KiB | 1 GiB | `inode64,logbufs=8,logbsize=32k,noquota` |
+| `btrfs` | Btrfs | 4 KiB | 2 GiB | `discard=async,space_cache=v2` |
+| `ntfs-fuse` | ntfs-3g (FUSE) | 4 KiB | 1 GiB | `default_permissions,allow_other,blksize=4096` |
+
+| Mount | dskr 1k | dskr 5k | dskr 10k | du 1k | du 5k | du 10k | 10k RSS (MiB) | 10k CPU (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fat32-4k` | 66 | 68 | 70 | 22 | 22 | 22 | 2.3 | 0.24 |
+| `fat32-32k` | 64 | 70 | 70 | 22 | 22 | 22 | 2.3 | 0.23 |
+| `exfat-4k` | 64 | 72 | 73 | 22 | 43 | 40 | 2.3 | 0.30 |
+| `exfat-64k` | 67 | 73 | 75 | 22 | 43 | 42 | 2.3 | 0.31 |
+| `xfs` | 64 | 69 | 70 | 17 | 18 | 22 | 2.3 | 0.23 |
+| `btrfs` | 63 | 65 | 68 | 17 | 19 | 22 | 2.3 | 0.24 |
+| `ntfs-fuse` | 118 | 420 | 777 | 101 | 439 | 1,262 | 2.4 | 0.25 |
+
+At these sizes dskr wall time is dominated by startup and syscall overhead;
+vfat, exFAT, XFS, and Btrfs are close. ntfs-3g (FUSE) is clearly slower, and
+`du -s` is slower than dskr at 10,000 files on ntfs-3g. Allocated size differs
+by filesystem because vfat/exFAT round to the cluster; these tables measure
+time, not size.
 
 ## Running benchmarks
 
@@ -99,6 +127,7 @@ Main environment variables:
 | `BENCH_REPEATS` | `3` | Number of measurements |
 | `BENCH_WARMUP` | `1` | Warm-up runs |
 | `BENCH_BASE` | `$TMPDIR/dskr-bench` | Fixture location |
+| `BENCH_DISPLAY_BASE` | derived from `BENCH_BASE` | Path shown in metadata (use `<mount>/dskr-bench` for mounts) |
 | `BENCH_KEEP` | `1` | Keep fixtures |
 | `BENCH_DROP_CACHES` | `0` | Drop the Linux page cache (root) |
 | `BENCH_DU` | `1` | Also measure `du -s` |
@@ -117,6 +146,13 @@ on macOS, RSS/CPU come from `ps` (I/O is not supported). On Windows, run it in
 an environment with bash such as WSL. The `wall_ms` of `-cancel` rows is the
 time from sending SIGINT to exit.
 
+For benchmarks on a specific mount, the metadata can be extended with
+`BENCH_LABEL`, `BENCH_FSTYPE`, `BENCH_CLUSTER_BYTES`, `BENCH_IMAGE_BYTES`,
+`BENCH_MOUNT_OPTIONS`, `BENCH_SOURCE`, `BENCH_REDACT_ROOT`, and
+`BENCH_BIN_SHA256`. `uid=` / `gid=` values and loop device names are replaced
+with placeholders in the output. The local loop-filesystem harness in
+`local/linux-fs/` uses these fields; it is not part of the package.
+
 gdu / dua / ncdu are not bundled and are never installed automatically. Only
 user-installed executables are called optionally; missing tools are skipped.
 
@@ -129,7 +165,7 @@ user-installed executables are called optionally; missing tools are skipped.
   `--apparent-size` for apparent size.
 - ncdu includes scan and export generation; gdu / dua include list output. dskr
   includes JSON / CSV output.
-- Since 0.6.0, dskr includes hidden files by default. Set
+- dskr includes hidden files by default. Set
   `BENCH_HIDDEN_RATIO=100` to create a hidden-heavy tree, and
   `BENCH_DSKR_ARGS="--exclude-hidden"` to exclude hidden files.
 - When comparing, use the same hardware, file layout, and cache state.
