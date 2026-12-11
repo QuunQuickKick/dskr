@@ -35,6 +35,9 @@ const BATCH_FLUSH_LIMIT: usize = 4096;
 #[cfg(test)]
 const BATCH_FLUSH_LIMIT: usize = 64;
 
+/// TUI 用の「現在のディレクトリ」表示を更新する間隔 (ディレクトリ数)。
+const CURRENT_DIR_UPDATE_INTERVAL: u64 = 64;
+
 /// ロック取得。poison されていても中身を取り出して継続する
 /// (ワーカーのパニックで全体が連鎖停止しないように)。
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -755,11 +758,13 @@ fn process_dir(
     depth: u16,
     parent_identity: IdentityScope,
 ) {
-    {
+    // TUI 用の「現在のディレクトリ」表示。ディレクトリごとにロックと文字列
+    // 確保をすると巨大な木で走査と競合するため、一定間隔でだけ更新する。
+    let dirs = sh.progress.dirs.fetch_add(1, Ordering::Relaxed) + 1;
+    if dirs == 1 || dirs % CURRENT_DIR_UPDATE_INTERVAL == 0 {
         let mut cur = lock(&sh.progress.current);
         *cur = path.to_string_lossy().into_owned();
     }
-    sh.progress.dirs.fetch_add(1, Ordering::Relaxed);
 
     sh.control.wait_if_paused();
     if sh.control.state() == ControlState::Cancelling {
