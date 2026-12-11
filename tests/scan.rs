@@ -37,8 +37,7 @@ fn scan(_root: &Path, c: EngineConfig) -> dskr::scan::ScanOutcome {
 
 fn child(out: &dskr::scan::ScanOutcome, name: &str) -> Option<u32> {
     out.tree
-        .node(out.tree.root)
-        .children
+        .children(out.tree.root)
         .iter()
         .copied()
         .find(|&i| out.tree.node(i).name.to_string_lossy() == name)
@@ -50,8 +49,7 @@ fn find_path(out: &dskr::scan::ScanOutcome, names: &[&str]) -> Option<u32> {
     for name in names {
         cur = out
             .tree
-            .node(cur)
-            .children
+            .children(cur)
             .iter()
             .copied()
             .find(|&i| out.tree.node(i).name.to_string_lossy() == *name)?;
@@ -212,16 +210,19 @@ fn follow_links_dedups_already_scanned_dir() {
         "サブツリーが二重計上されています (sub={sub_files}, link={link_files})"
     );
 
-    let (counted, skipped) = if sub_files == 1 {
-        (out.tree.node(sub_idx), out.tree.node(link_idx))
+    let (counted, skipped, skipped_idx) = if sub_files == 1 {
+        (out.tree.node(sub_idx), out.tree.node(link_idx), link_idx)
     } else {
-        (out.tree.node(link_idx), out.tree.node(sub_idx))
+        (out.tree.node(link_idx), out.tree.node(sub_idx), sub_idx)
     };
     assert_eq!(counted.kind, dskr::scan::NodeKind::Dir);
     assert_eq!(counted.total_logical, 100, "サブツリーの合計は 1 回分");
     assert_eq!(skipped.kind, dskr::scan::NodeKind::Other);
     assert_eq!(skipped.file_count, 0);
-    assert!(skipped.children.is_empty(), "辿られない側は中身を持たない");
+    assert!(
+        out.tree.children(skipped_idx).is_empty(),
+        "辿られない側は中身を持たない"
+    );
     assert_eq!(
         root.total_logical,
         100 + skipped.total_logical,
@@ -385,7 +386,7 @@ fn windows_junction_is_not_followed_by_default() {
         dskr::scan::NodeKind::Other,
         "ジャンクションは既定で辿らない"
     );
-    assert!(out.tree.node(link_idx).children.is_empty());
+    assert!(out.tree.children(link_idx).is_empty());
 }
 
 #[test]

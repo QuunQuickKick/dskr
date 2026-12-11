@@ -48,8 +48,7 @@ fn scan(root: &std::path::Path) -> ScanOutcome {
 
 fn child(out: &ScanOutcome, name: &str) -> u32 {
     out.tree
-        .node(out.tree.root)
-        .children
+        .children(out.tree.root)
         .iter()
         .copied()
         .find(|&i| &*out.tree.node(i).name == std::ffi::OsStr::new(name))

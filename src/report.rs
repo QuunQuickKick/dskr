@@ -141,7 +141,11 @@ pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -
 
 /// ノードの共通部分を書き、子を持つ場合は `children` 配列を開く。
 /// 戻り値が true のとき、呼び出し側が `]}` で閉じる必要がある。
-fn write_json_node_prefix(w: &mut dyn Write, n: &crate::scan::node::Node) -> io::Result<bool> {
+fn write_json_node_prefix(
+    w: &mut dyn Write,
+    n: &crate::scan::node::Node,
+    has_children: bool,
+) -> io::Result<bool> {
     let ty = match n.kind {
         NodeKind::Dir => "dir",
         NodeKind::File => "file",
@@ -168,7 +172,7 @@ fn write_json_node_prefix(w: &mut dyn Write, n: &crate::scan::node::Node) -> io:
         mtime,
         n.truncated,
     )?;
-    if n.kind == NodeKind::Dir && !n.children.is_empty() {
+    if n.kind == NodeKind::Dir && has_children {
         w.write_all(b",\"children\":[")?;
         Ok(true)
     } else {
@@ -181,18 +185,18 @@ fn write_json_node_prefix(w: &mut dyn Write, n: &crate::scan::node::Node) -> io:
 /// 再帰を使わないため、深いツリーでもスタックオーバーフローしない。
 fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
     let mut stack: Vec<(u32, usize)> = Vec::new();
-    if write_json_node_prefix(w, t.node(t.root))? {
+    if write_json_node_prefix(w, t.node(t.root), !t.children(t.root).is_empty())? {
         stack.push((t.root, 0));
     }
     while let Some(&(idx, next)) = stack.last() {
-        let children = &t.node(idx).children;
+        let children = t.children(idx);
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("json stack").1 += 1;
             if next > 0 {
                 w.write_all(b",")?;
             }
-            if write_json_node_prefix(w, t.node(child))? {
+            if write_json_node_prefix(w, t.node(child), !t.children(child).is_empty())? {
                 stack.push((child, 0));
             }
         } else {
@@ -276,11 +280,11 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
 
     // 再帰せず preorder で出力する。(node, 次の子, このノードに入る前のパス長)
     let mut stack: Vec<(u32, usize, usize)> = Vec::new();
-    if !tree.node(tree.root).children.is_empty() {
+    if !tree.children(tree.root).is_empty() {
         stack.push((tree.root, 0, 0));
     }
     while let Some(&(idx, next, parent_len)) = stack.last() {
-        let children = &tree.node(idx).children;
+        let children = tree.children(idx);
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("csv stack").1 += 1;
@@ -299,7 +303,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
                 meta.allocated_collected,
                 blocked,
             )?;
-            if tree.node(child).children.is_empty() {
+            if tree.children(child).is_empty() {
                 path.truncate(child_parent_len);
             } else {
                 stack.push((child, 0, child_parent_len));

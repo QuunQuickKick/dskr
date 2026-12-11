@@ -6,6 +6,43 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## 未リリース
+
+### 変更
+
+- 走査エンジンの per-entry コストを削減しました。
+  - `Control` の状態を `AtomicU8` にし、1 エントリあたり 2 回の Mutex 取得を
+    なくしました。一時停止の待機だけ既存の `Condvar` を使います。
+  - 走査完了の待ちを 50 ms スリープのポーリングから `pending` の通知に
+    変えました。通常完了は即座に、キャンセルは 5 ms 間隔で検出します。
+  - TUI 用の「現在のディレクトリ」更新を 64 ディレクトリごとに間引きました。
+- 巨大ディレクトリのファイル登録に 4,096 件の上限を設け、ピークメモリと
+  Tree Mutex の保持時間を有界にしました。上限未満のディレクトリは従来と
+  同じ順序で登録されます。
+- `Node` から子ノード一覧を外し、ディレクトリごとの疎な `HashMap` に移しました。
+  全ノードが持っていた `Vec<u32>` (24 バイト) をなくし、1,000,000 ファイルで
+  `Node` 本体が約 112 MiB から約 88 MiB になります (実測値は環境依存)。
+  ファイルは子リストの探索をスキップするため、集計の走査コストは増えません。
+- ハードリンクの計上状態とノード一覧を 1 つの `HashMap` に統合しました。
+
+### ドキュメント
+
+- JSON の `children` 配列の兄弟順が走査順であり、安定した仕様ではないことを
+  ACCURACY に追記しました。
+- Windows 用のベンチマークスクリプト `scripts\bench-windows.ps1` を追加し、
+  BENCHMARKS に使い方を追記しました。
+
+### 検証
+
+- Windows 11 (build 26300) / ローカル NTFS / Defender 有効 / warm cache /
+  通常ユーザーで、0.7.1 (`66cdde9`) と比較しました。1,000,000 ファイルの
+  最大 RSS は 136.6 MiB → 115.0 MiB、wall と CPU は誤差範囲でした。
+  詳細は [docs/verification/windows.md](docs/verification/windows.md)。
+- WSL2 (kernel 6.18, ext4) / warm cache / 通常ユーザーで、0.7.1
+  (`66cdde9`) と比較しました。1,000,000 ファイルの最大 RSS は
+  148.1 MiB → 124.8 MiB、wall は 498 ms → 462 ms、CPU は 2.72 s →
+  2.42 s でした。詳細は [docs/verification/wsl.md](docs/verification/wsl.md)。
+
 ## [0.7.1](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.1) (2026-12-11)
 
 ### 修正

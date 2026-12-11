@@ -261,7 +261,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
                 labels.filter_hint,
                 sanitize_display(&app.filter),
                 app.listing.len(),
-                tree.node(cur).children.len()
+                tree.children(cur).len()
             ));
         }
         t.push(' ');

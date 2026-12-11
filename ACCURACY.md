@@ -559,6 +559,9 @@ Memory usage is proportional to the number of nodes, and stack overflow from
 deep hierarchies does not occur.
 
 - JSON `tree` stores children in the parent node's `children` array.
+- Sibling order in the `children` array follows the scan registration order;
+  the text/TUI views sort by size. Large directories are registered in chunks,
+  so do not rely on sibling order as a stable contract.
 - CSV outputs one node per line after the header, starting with the root and
   then children.
 - CSV `path` is the full path from the root. Path building reuses a single

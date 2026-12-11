@@ -204,7 +204,7 @@ fn subtree_indices(tree: &Tree, root: u32) -> Vec<u32> {
     let mut stack = vec![root];
     while let Some(i) = stack.pop() {
         out.push(i);
-        for &child in &tree.node(i).children {
+        for &child in tree.children(i) {
             stack.push(child);
         }
     }
@@ -352,7 +352,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let outcome = outcome_with_dir(dir.path());
         let tree = &outcome.tree;
-        let victim = tree.node(tree.root).children[0];
+        let victim = tree.children(tree.root)[0];
         let assessment = assess(
             std::path::Path::new("/usr"),
             victim,
@@ -374,7 +374,7 @@ mod tests {
         fs::create_dir(dir.path().join("victim")).unwrap();
         let outcome = outcome_with_dir(dir.path());
         let tree = &outcome.tree;
-        let victim = tree.node(tree.root).children[0];
+        let victim = tree.children(tree.root)[0];
         let options = RecursiveDeleteOptions {
             elevation: ElevationStatus::Elevated,
             ..RecursiveDeleteOptions::default()
@@ -397,7 +397,7 @@ mod tests {
         fs::create_dir(dir.path().join("victim")).unwrap();
         let outcome = outcome_with_dir(dir.path());
         let tree = &outcome.tree;
-        let victim = tree.node(tree.root).children[0];
+        let victim = tree.children(tree.root)[0];
         let options = RecursiveDeleteOptions {
             elevation: ElevationStatus::Unknown,
             ..RecursiveDeleteOptions::default()
@@ -445,7 +445,7 @@ mod tests {
             std::os::unix::fs::symlink(&target, &link).unwrap();
             let outcome = outcome_with_dir(dir.path());
             let tree = &outcome.tree;
-            let victim = tree.node(tree.root).children[0];
+            let victim = tree.children(tree.root)[0];
             let assessment = assess(
                 &link,
                 victim,
@@ -465,7 +465,7 @@ mod tests {
         fs::create_dir(dir.path().join("victim")).unwrap();
         let outcome = outcome_with_dir(dir.path());
         let tree = &outcome.tree;
-        let victim = tree.node(tree.root).children[0];
+        let victim = tree.children(tree.root)[0];
         let assessment = assess(
             &dir.path().join("victim"),
             victim,
@@ -487,7 +487,7 @@ mod tests {
         fs::create_dir(dir.path().join("victim")).unwrap();
         let outcome = outcome_with_dir(dir.path());
         let tree = &outcome.tree;
-        let victim = tree.node(tree.root).children[0];
+        let victim = tree.children(tree.root)[0];
         let assessment = assess(
             &dir.path().join("victim"),
             victim,

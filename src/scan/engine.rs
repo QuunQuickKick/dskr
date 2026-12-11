@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,20 @@ pub const MAX_RECORDED_ERRORS: usize = 1000;
 /// (ファイルはバッチで直接ツリーへ追加する)。メモリ上限の目安は max_nodes。
 pub const MAX_NODES_DEFAULT: u64 = 5_000_000;
 
+/// 1 ディレクトリ分のバッチをツリーへ登録する上限。
+///
+/// 上限未満のディレクトリは従来どおり 1 回だけ登録される (順序も不変)。
+/// 上限を超える巨大ディレクトリだけが走査の途中で flush されるため、
+/// ピーク RSS と Tree Mutex の保持時間が有界になる。
+#[cfg(not(test))]
+const BATCH_FLUSH_LIMIT: usize = 4096;
+/// 単体テストでは小さい値で途中 flush を再現する。
+#[cfg(test)]
+const BATCH_FLUSH_LIMIT: usize = 64;
+
+/// TUI 用の「現在のディレクトリ」表示を更新する間隔 (ディレクトリ数)。
+const CURRENT_DIR_UPDATE_INTERVAL: u64 = 64;
+
 /// ロック取得。poison されていても中身を取り出して継続する
 /// (ワーカーのパニックで全体が連鎖停止しないように)。
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -37,53 +51,81 @@ pub enum ControlState {
     Cancelling,
 }
 
+/// `ControlState` を `AtomicU8` に格納するための表現。
+const RUNNING: u8 = 0;
+const PAUSED: u8 = 1;
+const CANCELLING: u8 = 2;
+
+/// 走査制御の状態。
+///
+/// 状態は `AtomicU8` だけが保持し、`Mutex<()>` は一時停止からの起床にだけ使う。
+/// 状態を 2 箇所に持たないことで、二重管理による不整合を避ける。
+///
+/// # 同期の不変条件
+///
+/// 1. `PAUSED` からの遷移 (`resume` / `cancel`) は必ず `wait` を保持して行う。
+/// 2. 待機側は `wait` を保持したまま状態を再確認してから `cv.wait` する。
+///
+/// この 2 つにより、状態確認と待機の間に `notify_all` が割り込んでも
+/// 起床が失われない (Lost Wakeup が起きない)。
 pub struct Control {
-    state: Mutex<ControlState>,
+    state: AtomicU8,
+    /// 待機専用。状態は持たない。
+    wait: Mutex<()>,
     cv: Condvar,
 }
 
 impl Control {
     pub fn new() -> Self {
         Control {
-            state: Mutex::new(ControlState::Running),
+            state: AtomicU8::new(RUNNING),
+            wait: Mutex::new(()),
             cv: Condvar::new(),
         }
     }
 
     pub fn state(&self) -> ControlState {
-        *lock(&self.state)
+        match self.state.load(Ordering::Acquire) {
+            PAUSED => ControlState::Paused,
+            CANCELLING => ControlState::Cancelling,
+            _ => ControlState::Running,
+        }
     }
 
     pub fn pause(&self) {
-        let mut s = lock(&self.state);
-        if *s == ControlState::Running {
-            *s = ControlState::Paused;
-        }
+        // Running のときだけ Paused へ。paused を待つ側はいないため通知しない。
+        let _ = self
+            .state
+            .compare_exchange(RUNNING, PAUSED, Ordering::AcqRel, Ordering::Acquire);
     }
 
     pub fn resume(&self) {
-        let mut s = lock(&self.state);
-        if *s == ControlState::Paused {
-            *s = ControlState::Running;
+        {
+            let _g = lock(&self.wait);
+            let _ =
+                self.state
+                    .compare_exchange(PAUSED, RUNNING, Ordering::AcqRel, Ordering::Acquire);
         }
-        drop(s);
         self.cv.notify_all();
     }
 
     pub fn cancel(&self) {
-        let mut s = lock(&self.state);
-        if *s != ControlState::Cancelling {
-            *s = ControlState::Cancelling;
+        {
+            let _g = lock(&self.wait);
+            // 一時停止中でもキャンセルが勝つ。
+            self.state.store(CANCELLING, Ordering::Release);
         }
-        drop(s);
         self.cv.notify_all();
     }
 
     /// 一時停止中なら再開またはキャンセルされるまでブロックする。
     fn wait_if_paused(&self) {
-        let mut s = lock(&self.state);
-        while *s == ControlState::Paused {
-            s = self.cv.wait(s).unwrap();
+        if self.state.load(Ordering::Acquire) != PAUSED {
+            return;
+        }
+        let mut g = lock(&self.wait);
+        while self.state.load(Ordering::Acquire) == PAUSED {
+            g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -332,6 +374,15 @@ pub struct ScanOutcome {
 
 type PendingNode = (Node, Option<(u64, u64)>, Option<NodeIdentity>);
 
+/// ハードリンク実体 (volume, index) ごとの計上状態。
+///
+/// ノード ID は走査の途中では確定しないため、`add_file` の時点でエントリを
+/// 作り `counted` で初回を判定する。ノードはバッチ登録時に追記する。
+struct HardlinkGroup {
+    counted: bool,
+    nodes: Vec<u32>,
+}
+
 #[derive(Clone, Copy)]
 struct NodeIdentity {
     id: FileId,
@@ -361,10 +412,13 @@ struct Shared {
     cfg: EngineConfig,
     tx: Sender<Msg>,
     pending: AtomicU64,
+    /// 完了通知用。`pending` が唯一の真実で、この mutex は待機専用。
+    done_mu: Mutex<()>,
+    done_cv: Condvar,
     tree: Arc<Mutex<Tree>>,
-    hardlinks: Mutex<HashMap<(u64, u64), ()>>,
-    /// 実際に重複するハードリンクの node 一覧 (スキャン完了後に確定)。
-    hardlink_groups: Mutex<HashMap<(u64, u64), Vec<u32>>>,
+    /// ハードリンク実体ごとの計上状態とノード一覧。
+    /// 初回発見の判定とノード追記を同じマップで行う。
+    hardlinks: Mutex<HashMap<(u64, u64), HardlinkGroup>>,
     visited: Mutex<HashSet<(u64, u64)>>,
     progress: Arc<Progress>,
     control: Arc<Control>,
@@ -493,9 +547,10 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     let shared = Arc::new(Shared {
         tx: tx.clone(),
         pending: AtomicU64::new(0),
+        done_mu: Mutex::new(()),
+        done_cv: Condvar::new(),
         tree: tree_arc,
         hardlinks: Mutex::new(HashMap::new()),
-        hardlink_groups: Mutex::new(HashMap::new()),
         visited: Mutex::new(visited),
         progress: progress.clone(),
         control: control.clone(),
@@ -557,16 +612,9 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
             identity: root_identity,
         });
 
-        // 完了 or キャンセル待ち
-        loop {
-            if shared.pending.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            if shared.control.state() == ControlState::Cancelling {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        // 完了 or キャンセル待ち。通常完了は通知で即座に検出し、
+        // キャンセルは 5ms のタイムアウトで確認する。
+        shared.wait_done(Duration::from_millis(5));
 
         // ワーカー停止
         for _ in 0..handles.len() {
@@ -588,12 +636,14 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .ok()
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
         .expect("scan: tree");
-    let mut hardlink_groups = shared
-        .hardlink_groups
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner);
     // 走査範囲内で実際に 2 本以上見つかったものだけを残す。
-    hardlink_groups.retain(|_, nodes| nodes.len() > 1);
+    let mut hardlink_groups: HashMap<(u64, u64), Vec<u32>> = shared
+        .hardlinks
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .into_iter()
+        .filter_map(|(key, group)| (group.nodes.len() > 1).then_some((key, group.nodes)))
+        .collect();
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
     tree.aggregate();
     // max_depth だけでなく、max_nodes による打ち切りもノード単位で立つ。
@@ -677,7 +727,7 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>) {
                 identity,
             }) => {
                 if sh.control.state() == ControlState::Cancelling {
-                    sh.pending.fetch_sub(1, Ordering::Release);
+                    sh.release_pending();
                     break;
                 }
                 // パニックしても pending を取りこぼさず、ワーカーも継続する
@@ -699,7 +749,7 @@ struct PendingGuard<'a>(&'a Shared);
 
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
-        self.0.pending.fetch_sub(1, Ordering::Release);
+        self.0.release_pending();
     }
 }
 
@@ -718,11 +768,13 @@ fn process_dir(
     depth: u16,
     parent_identity: IdentityScope,
 ) {
-    {
+    // TUI 用の「現在のディレクトリ」表示。ディレクトリごとにロックと文字列
+    // 確保をすると巨大な木で走査と競合するため、一定間隔でだけ更新する。
+    let dirs = sh.progress.dirs.fetch_add(1, Ordering::Relaxed) + 1;
+    if dirs == 1 || dirs % CURRENT_DIR_UPDATE_INTERVAL == 0 {
         let mut cur = lock(&sh.progress.current);
         *cur = path.to_string_lossy().into_owned();
     }
-    sh.progress.dirs.fetch_add(1, Ordering::Relaxed);
 
     sh.control.wait_if_paused();
     if sh.control.state() == ControlState::Cancelling {
@@ -754,6 +806,12 @@ fn process_dir(
             if sh.control.state() == ControlState::Cancelling {
                 break;
             }
+        }
+        // 巨大ディレクトリでもバッチを有界に保つ。上限に達していたら
+        // ここまでの分を登録してから次のエントリへ進む。
+        if batch.len() >= BATCH_FLUSH_LIMIT && !sh.flush_batch(node, &mut batch) {
+            // ノード上限に達した (親の truncated は push_locked が立てる)。
+            break;
         }
         #[cfg(test)]
         let entry_result = if readdir_fault::should_fail(&path) {
@@ -996,35 +1054,8 @@ fn process_dir(
         }
     }
 
-    if !batch.is_empty() {
-        let mut links: Vec<(u32, (u64, u64))> = Vec::new();
-        {
-            let mut t = lock(&sh.tree);
-            for (n, hardlink, identity) in batch {
-                match sh.push_locked(&mut t, node, n) {
-                    Some(idx) => {
-                        if sh.cfg.collect_identity() {
-                            if let Some(identity) = identity {
-                                if identity.id.is_known() {
-                                    t.set_id(idx, identity.id, identity.link_like);
-                                }
-                            }
-                        }
-                        if let Some(key) = hardlink {
-                            links.push((idx, key));
-                        }
-                    }
-                    None => break,
-                }
-            }
-        }
-        if !links.is_empty() {
-            let mut groups = lock(&sh.hardlink_groups);
-            for (idx, key) in links {
-                groups.entry(key).or_default().push(idx);
-            }
-        }
-    }
+    // 残りを登録する。上限超過で打ち切られていれば batch は空になっている。
+    sh.flush_batch(node, &mut batch);
 }
 
 /// 分類結果をキャッシュへ first-wins で格納する。
@@ -1048,6 +1079,84 @@ fn store_fs_info(
 }
 
 impl Shared {
+    /// バッチをツリーへ登録する。ノード上限に達した場合は false。
+    ///
+    /// Tree Mutex はバッチ単位で 1 回だけ取る。上限で打ち切った場合、
+    /// 残りのバッチは破棄される (呼び出し元は走査を止める)。
+    fn flush_batch(&self, parent: u32, batch: &mut Vec<PendingNode>) -> bool {
+        if batch.is_empty() {
+            return true;
+        }
+        let mut links: Vec<(u32, (u64, u64))> = Vec::new();
+        let mut complete = true;
+        {
+            let mut t = lock(&self.tree);
+            for (n, hardlink, identity) in batch.drain(..) {
+                match self.push_locked(&mut t, parent, n) {
+                    Some(idx) => {
+                        if self.cfg.collect_identity() {
+                            if let Some(identity) = identity {
+                                if identity.id.is_known() {
+                                    t.set_id(idx, identity.id, identity.link_like);
+                                }
+                            }
+                        }
+                        if let Some(key) = hardlink {
+                            links.push((idx, key));
+                        }
+                    }
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if !links.is_empty() {
+            let mut groups = lock(&self.hardlinks);
+            for (idx, key) in links {
+                if let Some(group) = groups.get_mut(&key) {
+                    group.nodes.push(idx);
+                }
+            }
+        }
+        complete
+    }
+
+    /// 未処理タスク数を 1 減らす。
+    ///
+    /// 0 への遷移を観測したスレッドだけが待機側を起こす。待機側は
+    /// `done_mu` を保持して「pending の確認 → 待機」を行うため、
+    /// 確認と待機の間に通知が割り込んでも起床は失われない。
+    fn release_pending(&self) {
+        if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+            let _g = lock(&self.done_mu);
+            self.done_cv.notify_all();
+        }
+    }
+
+    /// 未処理タスクが 0 になるか、キャンセルされるまで待つ。
+    ///
+    /// 通常完了は通知で即座に戻る。キャンセルは `tick` ごとに状態を確認する
+    /// (Control へ通知用の配線を増やさないためのタイムアウト方式)。
+    /// 通知漏れでハングしないよう、タイムアウトは常に設定する。
+    fn wait_done(&self, tick: Duration) {
+        let mut g = lock(&self.done_mu);
+        loop {
+            if self.pending.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            let (next, res) = self
+                .done_cv
+                .wait_timeout(g, tick)
+                .unwrap_or_else(|e| e.into_inner());
+            g = next;
+            if res.timed_out() && self.control.state() == ControlState::Cancelling {
+                return;
+            }
+        }
+    }
+
     /// ボリュームIDの取得が必要か (余計な stat を避ける)
     fn wants_volume(&self, is_link: bool) -> bool {
         self.cfg.one_file_system
@@ -1264,11 +1373,15 @@ impl Shared {
         let own_alloc = match info.hardlink {
             Some(key) => {
                 let mut m = lock(&self.hardlinks);
-                if let std::collections::hash_map::Entry::Vacant(e) = m.entry(key) {
-                    e.insert(());
-                    info.alloc
-                } else {
+                let group = m.entry(key).or_insert_with(|| HardlinkGroup {
+                    counted: false,
+                    nodes: Vec::new(),
+                });
+                if group.counted {
                     0 // 既に計上済みの実体
+                } else {
+                    group.counted = true;
+                    info.alloc
                 }
             }
             None => info.alloc,
@@ -1351,7 +1464,7 @@ impl Shared {
             })
             .is_err()
         {
-            self.pending.fetch_sub(1, Ordering::Release);
+            self.release_pending();
             return false;
         }
         true
@@ -1596,8 +1709,7 @@ mod tests {
         for name in names {
             cur = out
                 .tree
-                .node(cur)
-                .children
+                .children(cur)
                 .iter()
                 .copied()
                 .find(|&i| out.tree.node(i).name.to_string_lossy() == *name)?;
@@ -1630,6 +1742,149 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         false
+    }
+
+    #[test]
+    fn control_transitions_keep_cancel_winning() {
+        let c = Control::new();
+        assert_eq!(c.state(), ControlState::Running);
+        c.pause();
+        assert_eq!(c.state(), ControlState::Paused);
+        c.resume();
+        assert_eq!(c.state(), ControlState::Running);
+        c.pause();
+        c.cancel();
+        assert_eq!(c.state(), ControlState::Cancelling);
+        // キャンセル後に resume / pause しても Running には戻らない。
+        c.resume();
+        assert_eq!(c.state(), ControlState::Cancelling);
+        c.pause();
+        assert_eq!(c.state(), ControlState::Cancelling);
+    }
+
+    #[test]
+    fn cancel_releases_paused_waiter() {
+        let c = Arc::new(Control::new());
+        c.pause();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiter = c.clone();
+        let h = std::thread::spawn(move || {
+            waiter.wait_if_paused();
+            let _ = tx.send(());
+        });
+        // 再開もキャンセルもしていないので待機したまま。
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+        c.cancel();
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("cancel で待機が解除される");
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn cancel_stops_scan_promptly() {
+        let dir = tempdir().unwrap();
+        for i in 0..200 {
+            fs::write(dir.path().join(format!("f{i}")), b"x").unwrap();
+        }
+
+        let mut c = cfg(dir.path());
+        c.threads = 2;
+        // 走査を意図的に遅くして、キャンセルがポーリング待ちにならないことを見る。
+        c.rate_limit = 50;
+        let progress = Arc::new(Progress::new());
+        let control = Arc::new(Control::new());
+        let p = progress.clone();
+        let ctl = control.clone();
+        let handle = std::thread::spawn(move || run(c, p, ctl));
+
+        assert!(
+            wait_until(
+                || progress.entries.load(Ordering::Relaxed) > 0,
+                Duration::from_secs(2)
+            ),
+            "走査が開始されませんでした"
+        );
+
+        let start = Instant::now();
+        control.cancel();
+        let out = handle.join().unwrap();
+        assert!(out.cancelled);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "キャンセルから復帰まで {:?} かかりました",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn huge_directory_is_flushed_in_batches_without_losing_nodes() {
+        let dir = tempdir().unwrap();
+        let total = 200u32;
+        for i in 0..total {
+            fs::write(dir.path().join(format!("f{i:04}")), b"x").unwrap();
+        }
+        let out = run(
+            cfg(dir.path()),
+            Arc::new(Progress::new()),
+            Arc::new(Control::new()),
+        );
+        assert!(!out.cancelled);
+        assert!(!out.truncated);
+        let root = out.tree.node(out.tree.root);
+        assert_eq!(
+            out.tree.children(out.tree.root).len(),
+            total as usize,
+            "全ファイルが登録される"
+        );
+        assert_eq!(root.file_count, u64::from(total));
+        assert_eq!(out.entries, u64::from(total));
+        // 途中 flush で同じノードが二重登録されていないこと。
+        let mut seen = out.tree.children(out.tree.root).to_vec();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), total as usize);
+    }
+
+    #[test]
+    fn batch_flush_stops_at_max_nodes() {
+        let dir = tempdir().unwrap();
+        for i in 0..200u32 {
+            fs::write(dir.path().join(format!("f{i:04}")), b"x").unwrap();
+        }
+        let mut c = cfg(dir.path());
+        c.max_nodes = 120;
+        let out = run(c, Arc::new(Progress::new()), Arc::new(Control::new()));
+        assert!(out.truncated);
+        assert!(out.tree.nodes.len() <= 120);
+    }
+
+    #[test]
+    fn hardlink_alloc_is_counted_once() {
+        let dir = tempdir().unwrap();
+        let a = dir.path().join("a");
+        fs::write(&a, b"hello").unwrap();
+        fs::hard_link(&a, dir.path().join("b")).unwrap();
+
+        let out = run(
+            cfg(dir.path()),
+            Arc::new(Progress::new()),
+            Arc::new(Control::new()),
+        );
+        assert_eq!(out.hardlink_groups.len(), 1);
+        let nodes = out.hardlink_groups.values().next().unwrap();
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(out.tree.node(out.tree.root).file_count, 2);
+        // 割当サイズは代表 1 本だけに計上される。
+        let allocs: Vec<u64> = nodes.iter().map(|&i| out.tree.node(i).own_alloc).collect();
+        assert_eq!(
+            allocs.iter().filter(|&&a| a > 0).count(),
+            1,
+            "割当は 1 本だけに計上: {allocs:?}"
+        );
+        assert_eq!(
+            out.tree.node(out.tree.root).total_alloc,
+            allocs.iter().copied().sum::<u64>()
+        );
     }
 
     #[test]

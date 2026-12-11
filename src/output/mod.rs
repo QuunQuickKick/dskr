@@ -238,7 +238,7 @@ pub(crate) fn collect_top(
             }
         }
 
-        for &child in node.children.iter().rev() {
+        for &child in tree.children(idx).iter().rev() {
             stack.push((child, parts.len()));
         }
     }
@@ -298,7 +298,7 @@ pub(crate) fn collect_all(
             mtime: node.mtime,
             kind: node.kind,
         });
-        for &child in node.children.iter().rev() {
+        for &child in tree.children(idx).iter().rev() {
             stack.push((child, parts.len()));
         }
     }
@@ -482,7 +482,7 @@ pub(crate) fn count(n: u64) -> String {
 
 /// ツリーや一覧で利用する、ルートからの割合。
 pub(crate) fn sort_children_for(tree: &Tree, parent: u32, opts: &OutputOptions) -> Vec<u32> {
-    let mut kids = tree.node(parent).children.clone();
+    let mut kids = tree.children(parent).to_vec();
     kids.sort_by(|&a, &b| {
         crate::sort::compare_nodes(
             tree,
@@ -652,7 +652,7 @@ mod tests {
         while let Some(idx) = stack.pop() {
             let n = tree.node(idx);
             out.push(n.name.to_string_lossy().into_owned());
-            for &child in n.children.iter().rev() {
+            for &child in tree.children(idx).iter().rev() {
                 stack.push(child);
             }
         }
@@ -1121,8 +1121,9 @@ mod tests {
             assert_eq!(jn.errors, u64::from(n.err_count));
             assert_eq!(jn.mtime, if n.mtime == 0 { None } else { Some(n.mtime) });
             assert_eq!(jn.truncated, n.truncated);
-            assert_eq!(jn.children.len(), n.children.len());
-            for (child_json, &child_idx) in jn.children.iter().zip(&n.children) {
+            let children = outcome.tree.children(idx);
+            assert_eq!(jn.children.len(), children.len());
+            for (child_json, &child_idx) in jn.children.iter().zip(children) {
                 stack.push((child_json, child_idx));
             }
         }

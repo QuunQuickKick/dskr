@@ -142,8 +142,9 @@ Main environment variables:
 Output is TSV. Leading `#` comments record OS, CPU, threads, memory, storage,
 filesystem, cache state, fixture shape (depth, empty-file ratio, hidden ratio,
 hard links), and the dskr version, arguments, and commit. On Linux, RSS and I/O are read from `/proc`;
-on macOS, RSS/CPU come from `ps` (I/O is not supported). On Windows, run it in
-an environment with bash such as WSL. The `wall_ms` of `-cancel` rows is the
+on macOS, RSS/CPU come from `ps` (I/O is not supported). On Windows, you can run
+it in an environment with bash such as WSL, or use the native PowerShell harness
+`scripts\bench-windows.ps1`. The `wall_ms` of `-cancel` rows is the
 time from sending SIGINT to exit.
 
 For benchmarks on a specific mount, the metadata can be extended with
@@ -155,6 +156,25 @@ with placeholders in the output. The local loop-filesystem harness in
 
 gdu / dua / ncdu are not bundled and are never installed automatically. Only
 user-installed executables are called optionally; missing tools are skipped.
+
+## Windows (PowerShell)
+
+For native Windows measurements, use `scripts\bench-windows.ps1`. It creates
+empty-file fixtures and measures wall time, peak working set, and CPU time.
+
+```powershell
+cargo build --release --locked
+scripts\bench-windows.ps1 -CreateOnly -Sizes 100000,1000000
+scripts\bench-windows.ps1 -Bin <baseline>.exe,<improved>.exe `
+    -Label baseline,improved -Sizes 100000,1000000
+```
+
+When several `-Bin` values are given, they run in order within each repetition
+(interleaved A/B). The TSV output records OS, CPU, threads, memory, filesystem,
+Defender state, and each binary's version and SHA-256 as `#` comments. Absolute
+paths are not printed. It runs the warmup and then the requested number of
+repetitions (default 5) and prints medians. Cold cache and Defender exclusions
+are not automated.
 
 ## Notes
 
