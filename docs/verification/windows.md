@@ -6,8 +6,9 @@
   Intel Core i5-11400H / 15.5 GiB
 - Filesystem: local NTFS (4096 bytes/cluster), warm cache
 - Privilege: standard user
-- dskr: `perf/name-arena` (`a91dbb4`) と、`perf/windows-handle` の実験版
-  (採用せず。PR は close、ブランチは記録用)
+- dskr: `perf/name-arena` (`a91dbb4`) と、単一ハンドル化の実験版
+  (実験コードは未コミット。不採用のため破棄。`FsMeta` 抽象のみ
+  `perf/windows-handle` に残る)
 - Command:
   `scripts\bench-windows.ps1 -Bin <before>,<handle> -Label arena,handle -Sizes 100000,1000000 -Repeats 5 -Warmup 1`
 - Result: 1,000,000 ファイルの中央値 (5 回)
