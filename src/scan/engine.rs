@@ -389,6 +389,9 @@ struct Shared {
     cfg: EngineConfig,
     tx: Sender<Msg>,
     pending: AtomicU64,
+    /// 完了通知用。`pending` が唯一の真実で、この mutex は待機専用。
+    done_mu: Mutex<()>,
+    done_cv: Condvar,
     tree: Arc<Mutex<Tree>>,
     hardlinks: Mutex<HashMap<(u64, u64), ()>>,
     /// 実際に重複するハードリンクの node 一覧 (スキャン完了後に確定)。
@@ -521,6 +524,8 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     let shared = Arc::new(Shared {
         tx: tx.clone(),
         pending: AtomicU64::new(0),
+        done_mu: Mutex::new(()),
+        done_cv: Condvar::new(),
         tree: tree_arc,
         hardlinks: Mutex::new(HashMap::new()),
         hardlink_groups: Mutex::new(HashMap::new()),
@@ -585,16 +590,9 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
             identity: root_identity,
         });
 
-        // 完了 or キャンセル待ち
-        loop {
-            if shared.pending.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            if shared.control.state() == ControlState::Cancelling {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        // 完了 or キャンセル待ち。通常完了は通知で即座に検出し、
+        // キャンセルは 5ms のタイムアウトで確認する。
+        shared.wait_done(Duration::from_millis(5));
 
         // ワーカー停止
         for _ in 0..handles.len() {
@@ -705,7 +703,7 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>) {
                 identity,
             }) => {
                 if sh.control.state() == ControlState::Cancelling {
-                    sh.pending.fetch_sub(1, Ordering::Release);
+                    sh.release_pending();
                     break;
                 }
                 // パニックしても pending を取りこぼさず、ワーカーも継続する
@@ -727,7 +725,7 @@ struct PendingGuard<'a>(&'a Shared);
 
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
-        self.0.pending.fetch_sub(1, Ordering::Release);
+        self.0.release_pending();
     }
 }
 
@@ -1076,6 +1074,40 @@ fn store_fs_info(
 }
 
 impl Shared {
+    /// 未処理タスク数を 1 減らす。
+    ///
+    /// 0 への遷移を観測したスレッドだけが待機側を起こす。待機側は
+    /// `done_mu` を保持して「pending の確認 → 待機」を行うため、
+    /// 確認と待機の間に通知が割り込んでも起床は失われない。
+    fn release_pending(&self) {
+        if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+            let _g = lock(&self.done_mu);
+            self.done_cv.notify_all();
+        }
+    }
+
+    /// 未処理タスクが 0 になるか、キャンセルされるまで待つ。
+    ///
+    /// 通常完了は通知で即座に戻る。キャンセルは `tick` ごとに状態を確認する
+    /// (Control へ通知用の配線を増やさないためのタイムアウト方式)。
+    /// 通知漏れでハングしないよう、タイムアウトは常に設定する。
+    fn wait_done(&self, tick: Duration) {
+        let mut g = lock(&self.done_mu);
+        loop {
+            if self.pending.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            let (next, res) = self
+                .done_cv
+                .wait_timeout(g, tick)
+                .unwrap_or_else(|e| e.into_inner());
+            g = next;
+            if res.timed_out() && self.control.state() == ControlState::Cancelling {
+                return;
+            }
+        }
+    }
+
     /// ボリュームIDの取得が必要か (余計な stat を避ける)
     fn wants_volume(&self, is_link: bool) -> bool {
         self.cfg.one_file_system
@@ -1379,7 +1411,7 @@ impl Shared {
             })
             .is_err()
         {
-            self.pending.fetch_sub(1, Ordering::Release);
+            self.release_pending();
             return false;
         }
         true
@@ -1694,6 +1726,42 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(2))
             .expect("cancel で待機が解除される");
         h.join().unwrap();
+    }
+
+    #[test]
+    fn cancel_stops_scan_promptly() {
+        let dir = tempdir().unwrap();
+        for i in 0..200 {
+            fs::write(dir.path().join(format!("f{i}")), b"x").unwrap();
+        }
+
+        let mut c = cfg(dir.path());
+        c.threads = 2;
+        // 走査を意図的に遅くして、キャンセルがポーリング待ちにならないことを見る。
+        c.rate_limit = 50;
+        let progress = Arc::new(Progress::new());
+        let control = Arc::new(Control::new());
+        let p = progress.clone();
+        let ctl = control.clone();
+        let handle = std::thread::spawn(move || run(c, p, ctl));
+
+        assert!(
+            wait_until(
+                || progress.entries.load(Ordering::Relaxed) > 0,
+                Duration::from_secs(2)
+            ),
+            "走査が開始されませんでした"
+        );
+
+        let start = Instant::now();
+        control.cancel();
+        let out = handle.join().unwrap();
+        assert!(out.cancelled);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "キャンセルから復帰まで {:?} かかりました",
+            start.elapsed()
+        );
     }
 
     #[test]
