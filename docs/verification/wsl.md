@@ -1,5 +1,47 @@
 # WSL
 
+## 2026-12-11 - 名前 Arena の A/B ベンチマーク
+
+- Environment: WSL2, kernel 6.18.58.1-microsoft-standard-WSL2, x86_64 /
+  12 logical processors / Intel Core i5-11400H / 15.5 GiB
+- Filesystem: ext4 (`/dev/sdd`, root), 4096 bytes block, warm cache
+- Privilege: standard user
+- dskr: `66cdde9` (main), `11f192f` (before, engine `8204d0e`),
+  `d63e338` (arena, engine `a91dbb4`)
+- Command:
+  `BENCH_REPEATS=5 BENCH_SIZES="100000 1000000" BENCH_FILES_PER_DIR=1000 DSKR_BIN=<bin> scripts/bench.sh`
+- Result: medians of 5 runs (warmup 1), empty files, 1,000 files per directory
+
+  | Files | Revision | wall (ms) | Peak RSS (MiB) | CPU (s) |
+  |---:|---|---:|---:|---:|
+  | 100,000 | main | 87 | 20.7 | 0.26 |
+  | 100,000 | before | 61 | 18.0 | 0.20 |
+  | 100,000 | arena | 54 | 14.9 | 0.20 |
+  | 1,000,000 | main | 501 | 148.3 | 2.61 |
+  | 1,000,000 | before | 427 | 124.6 | 2.09 |
+  | 1,000,000 | arena | 416 | 90.7 | 2.05 |
+
+- Deltas at 1,000,000 files:
+  - main -> before: wall -14.8%, peak RSS -16.0%, CPU -19.9%
+  - before -> arena: wall -2.6%, peak RSS -27.2%, CPU -1.9%
+  - main -> arena: wall -17.0%, peak RSS -38.8%, CPU -21.5%
+- Notes:
+  - `scripts/bench.sh` writes `# commit=` from the repository that runs the
+    script, so every TSV shows `d63e338`. The measured revisions are the table
+    above.
+  - Wall time varies between sessions by roughly 8%: the same `before`
+    revision measured 462 ms in the previous entry. Peak RSS is stable; use
+    the same-session A/B for conclusions.
+  - Outliers: `before` 100,000 run 5 (52 ms) and `arena` 1,000,000 run 4
+    (2.29 s CPU). The medians are unaffected.
+  - `cargo test --locked` on the arena revision passed (313 tests, 0 failed)
+    on Linux.
+  - `-cancel` was not measured. Its `wall_ms` would be process-exit time,
+    not cooperative cancellation.
+- Limitations: WSL2 / ext4 only. Windows NTFS numbers use a different output
+  format and OS, so they are not directly comparable.
+- Logs: not committed (TSV under `<home>`, gitignored).
+
 ## 2026-12-11 - 性能改善ブランチの A/B ベンチマーク
 
 - Environment: WSL2, kernel 6.18.58.1-microsoft-standard-WSL2, x86_64 /

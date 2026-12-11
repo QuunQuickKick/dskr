@@ -144,6 +144,7 @@ pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -
 fn write_json_node_prefix(
     w: &mut dyn Write,
     n: &crate::scan::node::Node,
+    name: &std::ffi::OsStr,
     has_children: bool,
 ) -> io::Result<bool> {
     let ty = match n.kind {
@@ -162,7 +163,7 @@ fn write_json_node_prefix(
     write!(
         w,
         "{{\"name\":{},\"type\":{},\"allocated\":{},\"logical\":{},\"files\":{},\"dirs\":{},\"errors\":{},\"mtime\":{},\"truncated\":{}",
-        jstr(&n.name.to_string_lossy()),
+        jstr(&name.to_string_lossy()),
         jstr(ty),
         n.total_alloc,
         n.total_logical,
@@ -185,7 +186,12 @@ fn write_json_node_prefix(
 /// 再帰を使わないため、深いツリーでもスタックオーバーフローしない。
 fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
     let mut stack: Vec<(u32, usize)> = Vec::new();
-    if write_json_node_prefix(w, t.node(t.root), !t.children(t.root).is_empty())? {
+    if write_json_node_prefix(
+        w,
+        t.node(t.root),
+        t.name(t.root),
+        !t.children(t.root).is_empty(),
+    )? {
         stack.push((t.root, 0));
     }
     while let Some(&(idx, next)) = stack.last() {
@@ -196,7 +202,12 @@ fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
             if next > 0 {
                 w.write_all(b",")?;
             }
-            if write_json_node_prefix(w, t.node(child), !t.children(child).is_empty())? {
+            if write_json_node_prefix(
+                w,
+                t.node(child),
+                t.name(child),
+                !t.children(child).is_empty(),
+            )? {
                 stack.push((child, 0));
             }
         } else {
@@ -265,7 +276,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
     )?;
     let tree = &outcome.tree;
     // パスは 1 本のバッファを使い回す。行ごとの join / 再確保を避ける。
-    let mut path = tree.node(tree.root).name.to_string_lossy().into_owned();
+    let mut path = tree.name(tree.root).to_string_lossy().into_owned();
     write_csv_row(
         w,
         tree,
@@ -288,7 +299,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("csv stack").1 += 1;
-            let name = tree.node(child).name.to_string_lossy();
+            let name = tree.name(child).to_string_lossy();
             let child_parent_len = path.len();
             path.push(std::path::MAIN_SEPARATOR);
             path.push_str(name.as_ref());

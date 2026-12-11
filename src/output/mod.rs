@@ -199,7 +199,7 @@ pub(crate) fn collect_top(
         parts.truncate(depth);
         let is_root = idx == root;
         if !is_root {
-            parts.push(tree.node(idx).name.to_string_lossy().into_owned());
+            parts.push(tree.name(idx).to_string_lossy().into_owned());
         }
         let node = tree.node(idx);
         let include = match filter {
@@ -278,7 +278,7 @@ pub(crate) fn collect_all(
         parts.truncate(depth);
         let is_root = idx == root;
         if !is_root {
-            parts.push(tree.node(idx).name.to_string_lossy().into_owned());
+            parts.push(tree.name(idx).to_string_lossy().into_owned());
         }
         let node = tree.node(idx);
         let size = if metric_alloc {
@@ -503,6 +503,7 @@ mod tests {
     use crate::oserror::OsError;
     use crate::scan::engine::{ScanError, ScanErrorKind, ScanOutcome};
     use crate::scan::node::{Node, Tree};
+    use std::ffi::OsStr;
     use std::io::Write;
     use std::path::PathBuf;
     use std::time::Duration;
@@ -527,28 +528,44 @@ mod tests {
     }
 
     fn fixture() -> (ScanOutcome, ReportMeta) {
-        let mut tree = Tree::with_root("/root".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/root"), 0);
         let large = tree
-            .push_child_capped(0, Node::dir("large".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("large"), Node::dir(0, 1, 0), 100)
             .unwrap();
         tree.push_child_capped(
             large,
-            Node::file("a.bin".into(), large, 2, 1000, 1000, 10),
+            OsStr::new("a.bin"),
+            Node::file(large, 2, 1000, 1000, 10),
             100,
         )
         .unwrap();
         let small = tree
-            .push_child_capped(0, Node::dir("small".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("small"), Node::dir(0, 1, 0), 100)
             .unwrap();
-        tree.push_child_capped(small, Node::file("b.bin".into(), small, 2, 10, 10, 20), 100)
-            .unwrap();
-        tree.push_child_capped(0, Node::file("top.bin".into(), 0, 1, 500, 500, 30), 100)
-            .unwrap();
+        tree.push_child_capped(
+            small,
+            OsStr::new("b.bin"),
+            Node::file(small, 2, 10, 10, 20),
+            100,
+        )
+        .unwrap();
+        tree.push_child_capped(
+            0,
+            OsStr::new("top.bin"),
+            Node::file(0, 1, 500, 500, 30),
+            100,
+        )
+        .unwrap();
         let evil = tree
-            .push_child_capped(0, Node::dir("<script>|x".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("<script>|x"), Node::dir(0, 1, 0), 100)
             .unwrap();
-        tree.push_child_capped(evil, Node::file("a|b.txt".into(), evil, 2, 1, 1, 0), 100)
-            .unwrap();
+        tree.push_child_capped(
+            evil,
+            OsStr::new("a|b.txt"),
+            Node::file(evil, 2, 1, 1, 0),
+            100,
+        )
+        .unwrap();
         tree.aggregate();
 
         let outcome = ScanOutcome {
@@ -601,20 +618,22 @@ mod tests {
     }
 
     fn deep_outcome(depth: u16) -> ScanOutcome {
-        let mut tree = Tree::with_root("/root".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/root"), 0);
         let mut cur = 0;
         for i in 0..depth {
             cur = tree
                 .push_child_capped(
                     cur,
-                    Node::dir(format!("d{i}").into(), cur, i + 1, 0),
+                    OsStr::new(&format!("d{i}")),
+                    Node::dir(cur, i + 1, 0),
                     u64::from(depth) + 10,
                 )
                 .unwrap();
         }
         tree.push_child_capped(
             cur,
-            Node::file("leaf".into(), cur, depth + 1, 1, 1, 0),
+            OsStr::new("leaf"),
+            Node::file(cur, depth + 1, 1, 1, 0),
             u64::from(depth) + 10,
         )
         .unwrap();
@@ -650,8 +669,7 @@ mod tests {
         let mut out = Vec::new();
         let mut stack = vec![tree.root];
         while let Some(idx) = stack.pop() {
-            let n = tree.node(idx);
-            out.push(n.name.to_string_lossy().into_owned());
+            out.push(tree.name(idx).to_string_lossy().into_owned());
             for &child in tree.children(idx).iter().rev() {
                 stack.push(child);
             }
@@ -939,10 +957,10 @@ mod tests {
     fn blocked_dirs_are_labeled_not_links() {
         // -x 境界などで走査しない実ディレクトリは "(link)" ではなく
         // "(対象外)" と表示される。
-        let mut tree = Tree::with_root("/root".into(), 0);
-        tree.push_child_capped(0, Node::blocked("other-fs".into(), 0, 1, 0), 100)
+        let mut tree = Tree::with_root(OsStr::new("/root"), 0);
+        tree.push_child_capped(0, OsStr::new("other-fs"), Node::blocked(0, 1, 0), 100)
             .unwrap();
-        tree.push_child_capped(0, Node::other("l".into(), 0, 1, 0, 0, 0), 100)
+        tree.push_child_capped(0, OsStr::new("l"), Node::other(0, 1, 0, 0, 0), 100)
             .unwrap();
         tree.aggregate();
         let outcome = ScanOutcome {
@@ -1112,7 +1130,7 @@ mod tests {
         while let Some((jn, idx)) = stack.pop() {
             let n = outcome.tree.node(idx);
             seen += 1;
-            assert_eq!(jn.name, n.name.to_string_lossy());
+            assert_eq!(jn.name, outcome.tree.name(idx).to_string_lossy());
             assert_eq!(jn.kind, kind_label(n.kind));
             assert_eq!(jn.allocated, n.total_alloc);
             assert_eq!(jn.logical, n.total_logical);
@@ -1140,9 +1158,9 @@ mod tests {
             "tab\tname",
             "ctrl\u{1}name",
         ];
-        let mut tree = Tree::with_root("/root".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/root"), 0);
         for (i, name) in names.iter().enumerate() {
-            tree.push_child_capped(0, Node::file((*name).into(), 0, 1, 1, 1, i as i64), 100)
+            tree.push_child_capped(0, OsStr::new(*name), Node::file(0, 1, 1, 1, i as i64), 100)
                 .unwrap();
         }
         tree.aggregate();
@@ -1334,20 +1352,22 @@ mod tests {
         let (_, meta) = fixture();
         let depth = 1_000u16;
         let siblings = 5u16;
-        let mut tree = Tree::with_root("/root".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/root"), 0);
         let mut cur = 0;
         for i in 0..depth {
             cur = tree
                 .push_child_capped(
                     cur,
-                    Node::dir(format!("d{i}").into(), cur, i + 1, 0),
+                    OsStr::new(&format!("d{i}")),
+                    Node::dir(cur, i + 1, 0),
                     u64::from(depth) * u64::from(siblings + 2),
                 )
                 .unwrap();
             for j in 0..siblings {
                 tree.push_child_capped(
                     cur,
-                    Node::file(format!("s{i}-{j}").into(), cur, i + 1, 1, 1, 0),
+                    OsStr::new(&format!("s{i}-{j}")),
+                    Node::file(cur, i + 1, 1, 1, 0),
                     u64::from(depth) * u64::from(siblings + 2),
                 )
                 .unwrap();
@@ -1355,7 +1375,8 @@ mod tests {
         }
         tree.push_child_capped(
             cur,
-            Node::file("leaf".into(), cur, depth + 1, 1, 1, 0),
+            OsStr::new("leaf"),
+            Node::file(cur, depth + 1, 1, 1, 0),
             u64::from(depth) * u64::from(siblings + 2),
         )
         .unwrap();
@@ -1389,11 +1410,11 @@ mod tests {
     #[test]
     fn json_and_csv_escape_unicode_and_special_names() {
         let (_, meta) = fixture();
-        let mut tree = Tree::with_root("/root".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/root"), 0);
         let dir = tree
-            .push_child_capped(0, Node::dir("空 白,quote\"x".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("空 白,quote\"x"), Node::dir(0, 1, 0), 100)
             .unwrap();
-        tree.push_child_capped(dir, Node::file("a,b\"c".into(), dir, 2, 1, 1, 0), 100)
+        tree.push_child_capped(dir, OsStr::new("a,b\"c"), Node::file(dir, 2, 1, 1, 0), 100)
             .unwrap();
         tree.aggregate();
         let outcome = ScanOutcome {

@@ -4,7 +4,7 @@
 #[cfg(unix)]
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
@@ -372,7 +372,7 @@ pub struct ScanOutcome {
     pub root: PathBuf,
 }
 
-type PendingNode = (Node, Option<(u64, u64)>, Option<NodeIdentity>);
+type PendingNode = (OsString, Node, Option<(u64, u64)>, Option<NodeIdentity>);
 
 /// ハードリンク実体 (volume, index) ごとの計上状態。
 ///
@@ -529,7 +529,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     let root_mtime = root_md.as_ref().map(platform::mtime_secs).unwrap_or(0);
     let root_volume = platform::volume_of(&fs_root);
 
-    let initial_tree = Tree::with_root(cfg.root.as_os_str().to_owned(), root_mtime);
+    let initial_tree = Tree::with_root(cfg.root.as_os_str(), root_mtime);
     let tree_arc = Arc::new(Mutex::new(initial_tree));
     let root = lock(&tree_arc).root;
 
@@ -703,12 +703,12 @@ fn node_path(tree: &Tree, idx: u32) -> PathBuf {
         if n.parent == u32::MAX {
             break;
         }
-        names.push(n.name.clone());
+        names.push(tree.name(cur));
         cur = n.parent;
     }
-    let mut path = PathBuf::from(tree.node(tree.root).name.as_ref());
+    let mut path = PathBuf::from(tree.name(tree.root));
     for name in names.iter().rev() {
-        path.push(name.as_ref());
+        path.push(name);
     }
     path
 }
@@ -898,7 +898,8 @@ fn process_dir(
             if !sh.dir_allowed(&child_path, volume, false) {
                 let id = sh.identity(&md, &child_path, false, child_identity.allowed);
                 batch.push((
-                    Node::blocked(name, node, depth + 1, platform::mtime_secs(&md)),
+                    name,
+                    Node::blocked(node, depth + 1, platform::mtime_secs(&md)),
                     None,
                     id,
                 ));
@@ -907,14 +908,8 @@ fn process_dir(
             if sh.cfg.follow_links && !sh.mark_visited(&md, &child_path) {
                 let id = sh.identity(&md, &child_path, false, child_identity.allowed);
                 batch.push((
-                    Node::other(
-                        name,
-                        node,
-                        depth + 1,
-                        0,
-                        md.len(),
-                        platform::mtime_secs(&md),
-                    ),
+                    name,
+                    Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
                     None,
                     id,
                 ));
@@ -961,14 +956,8 @@ fn process_dir(
         );
         let leaf = || {
             (
-                Node::other(
-                    name.clone(),
-                    node,
-                    depth + 1,
-                    0,
-                    md.len(),
-                    platform::mtime_secs(&md),
-                ),
+                name.clone(),
+                Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
                 None,
                 leaf_id,
             )
@@ -1091,8 +1080,8 @@ impl Shared {
         let mut complete = true;
         {
             let mut t = lock(&self.tree);
-            for (n, hardlink, identity) in batch.drain(..) {
-                match self.push_locked(&mut t, parent, n) {
+            for (name, n, hardlink, identity) in batch.drain(..) {
+                match self.push_locked(&mut t, parent, &name, n) {
                     Some(idx) => {
                         if self.cfg.collect_identity() {
                             if let Some(identity) = identity {
@@ -1401,14 +1390,8 @@ impl Shared {
             None
         };
         batch.push((
-            Node::file(
-                name,
-                parent,
-                depth,
-                own_alloc,
-                logical,
-                platform::mtime_secs(md),
-            ),
+            name,
+            Node::file(parent, depth, own_alloc, logical, platform::mtime_secs(md)),
             info.hardlink,
             identity,
         ));
@@ -1436,7 +1419,7 @@ impl Shared {
     ) -> bool {
         let idx = {
             let mut t = lock(&self.tree);
-            match self.push_locked(&mut t, parent, Node::dir(name, parent, depth, mtime)) {
+            match self.push_locked(&mut t, parent, &name, Node::dir(parent, depth, mtime)) {
                 Some(i) => {
                     // identity はリンク自身のスコープで既に判定済み。
                     // リンク先のスコープ (scope) が不許可でも、ローカル上の
@@ -1470,13 +1453,13 @@ impl Shared {
         true
     }
 
-    fn push_locked(&self, t: &mut Tree, parent: u32, n: Node) -> Option<u32> {
+    fn push_locked(&self, t: &mut Tree, parent: u32, name: &OsStr, n: Node) -> Option<u32> {
         let max = if self.cfg.max_nodes == 0 {
             u64::MAX
         } else {
             self.cfg.max_nodes
         };
-        t.push_child_capped(parent, n, max)
+        t.push_child_capped(parent, name, n, max)
     }
 
     fn mark_truncated(&self, node: u32) {
@@ -1712,7 +1695,7 @@ mod tests {
                 .children(cur)
                 .iter()
                 .copied()
-                .find(|&i| out.tree.node(i).name.to_string_lossy() == *name)?;
+                .find(|&i| out.tree.name(i).to_string_lossy() == *name)?;
         }
         Some(cur)
     }

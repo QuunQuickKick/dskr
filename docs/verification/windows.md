@@ -1,5 +1,34 @@
 # Windows
 
+## 2026-12-11 - 名前 Arena の A/B ベンチマーク
+
+- Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB
+- Filesystem: local NTFS (4096 bytes/cluster), warm cache
+- Privilege: standard user
+- dskr: `perf/engine-improvements` (`11f192f`, engine code `8204d0e`) vs
+  `perf/name-arena` (`a91dbb4`)
+- Command:
+  `scripts\bench-windows.ps1 -Bin <before>,<arena> -Label before,arena -Sizes 100000,1000000 -Repeats 5 -Warmup 1`
+- Defender: real-time protection on, no exclusion (state recorded by the script)
+- Result: medians of 5 runs, empty files, 1,000 files per directory
+
+  | Files | Binary | wall (ms) | Peak RSS (MiB) | CPU (s) |
+  |---:|---|---:|---:|---:|
+  | 100,000 | before | 1,445 | 20.8 | 8.86 |
+  | 100,000 | arena | 1,460 | 19.4 | 9.05 |
+  | 1,000,000 | before | 14,402 | 115.1 | 89.73 |
+  | 1,000,000 | arena | 14,351 | 96.4 | 89.11 |
+
+  At 1,000,000 files the peak RSS drops by 18.7 MiB (-16%); wall and CPU time
+  are unchanged within noise. `Node` shrinks from 88 to 80 bytes, and each name
+  moves from an individual allocation to a chunked arena.
+
+- Not run: cold cache, Defender exclusion, other Windows versions.
+- Limitations: values are environment-dependent; do not compare directly with
+  the Linux numbers.
+- Logs: not committed (under `%TEMP%\dskr-bench`; TSV is gitignored).
+
 ## 2026-12-11 - 性能改善ブランチの A/B ベンチマーク
 
 - Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /

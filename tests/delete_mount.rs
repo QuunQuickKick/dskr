@@ -5,6 +5,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -129,8 +130,8 @@ fn mount_point_under_unwritable_parent_is_refused_as_mount_point() {
 }
 
 fn dir_outcome(root: &std::path::Path, name: &str) -> ScanOutcome {
-    let mut tree = Tree::with_root(root.as_os_str().to_owned(), 0);
-    tree.push_child_capped(0, Node::dir(name.into(), 0, 1, 0), 100)
+    let mut tree = Tree::with_root(root.as_os_str(), 0);
+    tree.push_child_capped(0, OsStr::new(name), Node::dir(0, 1, 0), 100)
         .unwrap();
     tree.aggregate();
     ScanOutcome {
@@ -181,8 +182,8 @@ fn bind_mount_root_is_refused_by_recursive_delete() {
         return;
     }
 
-    let mut tree = Tree::with_root(bind.as_os_str().to_owned(), 0);
-    tree.push_child_capped(0, Node::dir("victim".into(), 0, 1, 0), 100)
+    let mut tree = Tree::with_root(bind.as_os_str(), 0);
+    tree.push_child_capped(0, OsStr::new("victim"), Node::dir(0, 1, 0), 100)
         .unwrap();
     tree.aggregate();
     let outcome = ScanOutcome {

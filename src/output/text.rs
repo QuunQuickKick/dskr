@@ -302,7 +302,7 @@ fn render_children(
         let connector = if is_last { last } else { branch };
         let child_prefix = format!("{prefix}{}", if is_last { space } else { vertical });
         let node = tree.node(idx);
-        let name = display_name(node, opts.locale);
+        let name = display_name(node, tree.name(idx), opts.locale);
         let size = opts.metric(node);
         let pct = percent(size, total);
         let kind_color = match node.kind {
@@ -345,8 +345,12 @@ fn render_children(
     }
 }
 
-fn display_name(node: &crate::scan::node::Node, locale: crate::locale::Locale) -> String {
-    let mut name = sanitize(&node.name.to_string_lossy());
+fn display_name(
+    node: &crate::scan::node::Node,
+    name: &std::ffi::OsStr,
+    locale: crate::locale::Locale,
+) -> String {
+    let mut name = sanitize(&name.to_string_lossy());
     match node.kind {
         NodeKind::Dir => name.push('/'),
         NodeKind::Other => name.push_str(" (link)"),
