@@ -51,7 +51,7 @@ fn child(out: &ScanOutcome, name: &str) -> u32 {
         .children(out.tree.root)
         .iter()
         .copied()
-        .find(|&i| &*out.tree.name(i) == std::ffi::OsStr::new(name))
+        .find(|&i| out.tree.name(i) == std::ffi::OsStr::new(name))
         .expect("子ノードがある")
 }
 

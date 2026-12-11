@@ -1848,7 +1848,7 @@ mod tests {
         std::fs::write(&f1, b"x").unwrap();
         std::fs::hard_link(&f1, &f2).unwrap();
 
-        let mut tree = Tree::with_root(dir.path().as_os_str().to_owned(), 0);
+        let mut tree = Tree::with_root(dir.path().as_os_str(), 0);
         let n1 = tree
             .push_child_capped(0, OsStr::new("f1"), Node::file(0, 1, 100, 1, 0), 100)
             .unwrap();
@@ -1909,14 +1909,15 @@ mod tests {
         std::fs::write(&inside, b"x").unwrap();
         std::fs::hard_link(&inside, &outside).unwrap();
 
-        let mut tree = Tree::with_root(dir.path().as_os_str().to_owned(), 0);
+        let mut tree = Tree::with_root(dir.path().as_os_str(), 0);
         let sub_idx = tree
             .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
             .unwrap();
         let inside_idx = tree
             .push_child_capped(
                 sub_idx,
-                Node::file("inside".into(), sub_idx, 2, 100, 1, 0),
+                OsStr::new("inside"),
+                Node::file(sub_idx, 2, 100, 1, 0),
                 100,
             )
             .unwrap();
@@ -2083,7 +2084,7 @@ mod tests {
         let link = dir.path().join("link");
         symlink(&real, &link).unwrap();
 
-        let mut tree = Tree::with_root(dir.path().as_os_str().to_owned(), 0);
+        let mut tree = Tree::with_root(dir.path().as_os_str(), 0);
         if let Ok(md) = std::fs::symlink_metadata(dir.path()) {
             if let Some(id) = platform::file_id(&md, dir.path(), false) {
                 tree.set_id(0, id, false);
