@@ -289,11 +289,12 @@ pub fn elevation_status() -> ElevationStatus {
 mod tests {
     use super::*;
     use crate::scan::node::Node;
+    use std::ffi::OsStr;
     use std::time::Duration;
 
     fn outcome_with_dir(path: &Path) -> ScanOutcome {
-        let mut tree = Tree::with_root(path.as_os_str().to_owned(), 0);
-        tree.push_child_capped(0, Node::dir("victim".into(), 0, 1, 0), 100)
+        let mut tree = Tree::with_root(path.as_os_str(), 0);
+        tree.push_child_capped(0, OsStr::new("victim"), Node::dir(0, 1, 0), 100)
             .unwrap();
         let md = fs::symlink_metadata(path).unwrap();
         tree.set_id(

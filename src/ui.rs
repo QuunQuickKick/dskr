@@ -428,7 +428,7 @@ fn row(
         spans.push(Span::styled("  ", base));
     }
 
-    let mut name = sanitize_display(&n.name.to_string_lossy());
+    let mut name = sanitize_display(&tree.name(idx).to_string_lossy());
     match n.kind {
         NodeKind::Dir => name.push('/'),
         NodeKind::Other => name.push_str(" (link)"),
@@ -1210,6 +1210,7 @@ mod tests {
     use crate::scan::engine::{Control, Progress};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use std::ffi::OsStr;
     use std::sync::Arc;
 
     fn test_app() -> App {
@@ -1317,13 +1318,14 @@ mod tests {
 
     fn sample_outcome() -> crate::scan::ScanOutcome {
         use crate::scan::node::{Node, Tree};
-        let mut tree = Tree::with_root("/tmp".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 0);
         let dir = tree
-            .push_child_capped(0, Node::dir("sub".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
             .unwrap();
         tree.push_child_capped(
             dir,
-            Node::file("a.bin".into(), dir, 2, 100, 100, 1_704_067_200),
+            OsStr::new("a.bin"),
+            Node::file(dir, 2, 100, 100, 1_704_067_200),
             100,
         )
         .unwrap();
@@ -1835,20 +1837,21 @@ mod tests {
     #[test]
     fn count_column_is_aligned_regardless_of_name_width() {
         use crate::scan::node::{Node, Tree};
-        let mut tree = Tree::with_root("root".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("root"), 0);
         let short = tree
-            .push_child_capped(0, Node::dir("a".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("a"), Node::dir(0, 1, 0), 100)
             .unwrap();
-        tree.push_child_capped(short, Node::file("x".into(), short, 2, 10, 10, 0), 100)
+        tree.push_child_capped(short, OsStr::new("x"), Node::file(short, 2, 10, 10, 0), 100)
             .unwrap();
         let long = tree
             .push_child_capped(
                 0,
-                Node::dir("a-very-long-directory-name".into(), 0, 1, 0),
+                OsStr::new("a-very-long-directory-name"),
+                Node::dir(0, 1, 0),
                 100,
             )
             .unwrap();
-        tree.push_child_capped(long, Node::file("y".into(), long, 2, 20, 20, 0), 100)
+        tree.push_child_capped(long, OsStr::new("y"), Node::file(long, 2, 20, 20, 0), 100)
             .unwrap();
         tree.aggregate();
 
@@ -1922,16 +1925,16 @@ mod tests {
         use crate::scan::node::{Node, Tree};
         use std::time::Duration;
 
-        let mut tree = Tree::with_root("/tmp".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 0);
         let big = tree
-            .push_child_capped(0, Node::dir("big".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("big"), Node::dir(0, 1, 0), 100)
             .unwrap();
-        tree.push_child_capped(big, Node::file("x".into(), big, 2, 300, 300, 0), 100)
+        tree.push_child_capped(big, OsStr::new("x"), Node::file(big, 2, 300, 300, 0), 100)
             .unwrap();
         let small = tree
-            .push_child_capped(0, Node::dir("small".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("small"), Node::dir(0, 1, 0), 100)
             .unwrap();
-        tree.push_child_capped(small, Node::file("y".into(), small, 2, 10, 10, 0), 100)
+        tree.push_child_capped(small, OsStr::new("y"), Node::file(small, 2, 10, 10, 0), 100)
             .unwrap();
         tree.aggregate();
         let outcome = ScanOutcome {
@@ -1969,10 +1972,11 @@ mod tests {
         use crate::scan::node::{Node, Tree};
         use std::time::Duration;
 
-        let mut tree = Tree::with_root("/tmp".into(), 1_704_067_200);
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 1_704_067_200);
         tree.push_child_capped(
             0,
-            Node::file("a.txt".into(), 0, 1, 10, 10, 1_704_067_200),
+            OsStr::new("a.txt"),
+            Node::file(0, 1, 10, 10, 1_704_067_200),
             100,
         )
         .unwrap();
@@ -2011,8 +2015,8 @@ mod tests {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         use std::time::Duration;
 
-        let mut tree = Tree::with_root("/tmp".into(), 0);
-        tree.push_child_capped(0, Node::file("a".into(), 0, 1, 1, 1, 0), 100)
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 0);
+        tree.push_child_capped(0, OsStr::new("a"), Node::file(0, 1, 1, 1, 0), 100)
             .unwrap();
         tree.aggregate();
         let outcome = ScanOutcome {

@@ -40,7 +40,7 @@ fn child(out: &dskr::scan::ScanOutcome, name: &str) -> Option<u32> {
         .children(out.tree.root)
         .iter()
         .copied()
-        .find(|&i| out.tree.node(i).name.to_string_lossy() == name)
+        .find(|&i| out.tree.name(i).to_string_lossy() == name)
 }
 
 #[cfg(unix)]
@@ -52,7 +52,7 @@ fn find_path(out: &dskr::scan::ScanOutcome, names: &[&str]) -> Option<u32> {
             .children(cur)
             .iter()
             .copied()
-            .find(|&i| out.tree.node(i).name.to_string_lossy() == *name)?;
+            .find(|&i| out.tree.name(i).to_string_lossy() == *name)?;
     }
     Some(cur)
 }

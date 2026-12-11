@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 
 /// 走査時と削除時の同一性を確認するためのファイル識別子。
 ///
@@ -36,9 +36,92 @@ pub enum NodeKind {
     Blocked,
 }
 
+/// ファイル名を格納するアリーナのチャンクサイズ。
+const NAME_CHUNK_BYTES: usize = 1 << 20;
+/// チャンク数の上限。1 MiB × 65,535 = 64 GiB。
+const MAX_NAME_CHUNKS: usize = u16::MAX as usize;
+
+/// アリーナ内のファイル名への参照。
+#[derive(Clone, Copy, Debug)]
+struct NameRef {
+    /// チャンク内のバイト位置。
+    offset: u32,
+    /// バイト長。
+    len: u32,
+    /// チャンク番号。
+    chunk: u16,
+}
+
+impl NameRef {
+    /// 空の名前。`NameArena::new` がチャンク 0 を必ず作るため有効。
+    const EMPTY: NameRef = NameRef {
+        offset: 0,
+        len: 0,
+        chunk: 0,
+    };
+}
+
+/// ファイル名を連続領域に格納するアリーナ。
+///
+/// `OsStr` のエンコード済みバイト列をそのまま保持する (UTF-8 への変換はしない)。
+/// 1 MiB のチャンクを必要に応じて追加し、合計が上限を超えた場合だけ `None` を
+/// 返す。呼び出し側は走査を打ち切り、親に `truncated` を立てる。
+struct NameArena {
+    chunks: Vec<Vec<u8>>,
+}
+
+impl NameArena {
+    fn new() -> NameArena {
+        NameArena {
+            chunks: vec![Vec::with_capacity(NAME_CHUNK_BYTES)],
+        }
+    }
+
+    /// 名前を格納して参照を返す。アリーナの上限を超えた場合は `None`。
+    fn push(&mut self, name: &OsStr) -> Option<NameRef> {
+        let bytes = name.as_encoded_bytes();
+        if bytes.len() > u32::MAX as usize {
+            return None;
+        }
+        let need_chunk = self
+            .chunks
+            .last()
+            .is_none_or(|c| c.len() + bytes.len() > NAME_CHUNK_BYTES);
+        if need_chunk {
+            if self.chunks.len() >= MAX_NAME_CHUNKS {
+                return None;
+            }
+            let cap = NAME_CHUNK_BYTES.max(bytes.len());
+            self.chunks.push(Vec::with_capacity(cap));
+        }
+        let chunk = self.chunks.len() - 1;
+        let offset = self.chunks[chunk].len();
+        if offset > u32::MAX as usize {
+            return None;
+        }
+        self.chunks[chunk].extend_from_slice(bytes);
+        Some(NameRef {
+            offset: offset as u32,
+            len: bytes.len() as u32,
+            chunk: chunk as u16,
+        })
+    }
+
+    /// 参照を `OsStr` に戻す。
+    fn get(&self, r: NameRef) -> &OsStr {
+        let chunk = &self.chunks[r.chunk as usize];
+        let start = r.offset as usize;
+        let end = start.saturating_add(r.len as usize);
+        let bytes = chunk.get(start..end).unwrap_or(&[]);
+        // SAFETY: このアリーナには `OsStr::as_encoded_bytes()` の結果だけを
+        // 格納しているため、`from_encoded_bytes_unchecked` の前提を満たす。
+        unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+    }
+}
+
 /// アリーナ方式のツリーノード。インデックス (u32) で参照する。
 pub struct Node {
-    pub name: Box<OsStr>,
+    name: NameRef,
     pub parent: u32,
     pub kind: NodeKind,
     /// ファイル/その他のノード自体のサイズ。ディレクトリは 0。
@@ -57,9 +140,9 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn dir(name: OsString, parent: u32, depth: u16, mtime: i64) -> Node {
+    pub fn dir(parent: u32, depth: u16, mtime: i64) -> Node {
         Node {
-            name: name.into_boxed_os_str(),
+            name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Dir,
             own_alloc: 0,
@@ -75,16 +158,9 @@ impl Node {
         }
     }
 
-    pub fn file(
-        name: OsString,
-        parent: u32,
-        depth: u16,
-        alloc: u64,
-        logical: u64,
-        mtime: i64,
-    ) -> Node {
+    pub fn file(parent: u32, depth: u16, alloc: u64, logical: u64, mtime: i64) -> Node {
         Node {
-            name: name.into_boxed_os_str(),
+            name: NameRef::EMPTY,
             parent,
             kind: NodeKind::File,
             own_alloc: alloc,
@@ -100,16 +176,9 @@ impl Node {
         }
     }
 
-    pub fn other(
-        name: OsString,
-        parent: u32,
-        depth: u16,
-        alloc: u64,
-        logical: u64,
-        mtime: i64,
-    ) -> Node {
+    pub fn other(parent: u32, depth: u16, alloc: u64, logical: u64, mtime: i64) -> Node {
         Node {
-            name: name.into_boxed_os_str(),
+            name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Other,
             own_alloc: alloc,
@@ -127,9 +196,9 @@ impl Node {
 
     /// 走査しない実ディレクトリ (-x 境界・ネットワークFSなど)。
     /// 中身を調べていないためサイズは 0。
-    pub fn blocked(name: OsString, parent: u32, depth: u16, mtime: i64) -> Node {
+    pub fn blocked(parent: u32, depth: u16, mtime: i64) -> Node {
         Node {
-            name: name.into_boxed_os_str(),
+            name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Blocked,
             own_alloc: 0,
@@ -154,6 +223,8 @@ pub struct Tree {
     /// 子を持つのはディレクトリだけなので、`Node` に `Vec` を持たせず
     /// ディレクトリ分だけを疎に保持する (ファイル 1 件あたり 24 バイトの削減)。
     children: HashMap<u32, Vec<u32>>,
+    /// ファイル名のアリーナ。ノードは `NameRef` だけを持つ。
+    names: NameArena,
     /// 削除時の同一性検証用のファイル ID。`--allow-delete` 時だけ設定する。
     /// 空のときは全ノードが `FileId::UNKNOWN` として扱われる。
     ids: Vec<FileId>,
@@ -162,12 +233,16 @@ pub struct Tree {
 }
 
 impl Tree {
-    pub fn with_root(name: OsString, mtime: i64) -> Tree {
-        let root_node = Node::dir(name, u32::MAX, 0, mtime);
+    pub fn with_root(name: &OsStr, mtime: i64) -> Tree {
+        let mut names = NameArena::new();
+        let name_ref = names.push(name).unwrap_or(NameRef::EMPTY);
+        let mut root_node = Node::dir(u32::MAX, 0, mtime);
+        root_node.name = name_ref;
         Tree {
             nodes: vec![root_node],
             root: 0,
             children: HashMap::new(),
+            names,
             ids: Vec::new(),
             id_links: Vec::new(),
         }
@@ -176,6 +251,11 @@ impl Tree {
     /// ディレクトリ `idx` の子ノード一覧。子を持たない場合は空スライス。
     pub fn children(&self, idx: u32) -> &[u32] {
         self.children.get(&idx).map(|c| c.as_slice()).unwrap_or(&[])
+    }
+
+    /// ノードのファイル名。
+    pub fn name(&self, idx: u32) -> &OsStr {
+        self.names.get(self.nodes[idx as usize].name)
     }
 
     /// ノードの識別情報を記録する。`UNKNOWN` は記録しない。
@@ -222,12 +302,27 @@ impl Tree {
     /// 子ノードを追加してそのインデックスを返す。容量上限超過時は親に
     /// truncated を立てて None を返す。
     /// ノード番号は u32 のため、u32::MAX を超える件数は保持できない。
-    pub fn push_child_capped(&mut self, parent: u32, node: Node, max_nodes: u64) -> Option<u32> {
+    ///
+    /// 名前はこの時点でアリーナへ格納する。アリーナの上限を超えた場合も
+    /// 親に `truncated` を立てて None を返す (黙って名前を失わない)。
+    pub fn push_child_capped(
+        &mut self,
+        parent: u32,
+        name: &OsStr,
+        node: Node,
+        max_nodes: u64,
+    ) -> Option<u32> {
         if self.nodes.len() as u64 >= max_nodes || self.nodes.len() >= u32::MAX as usize {
             self.nodes[parent as usize].truncated = true;
             return None;
         }
+        let Some(name_ref) = self.names.push(name) else {
+            self.nodes[parent as usize].truncated = true;
+            return None;
+        };
         let idx = self.nodes.len() as u32;
+        let mut node = node;
+        node.name = name_ref;
         self.nodes.push(node);
         self.children.entry(parent).or_default().push(idx);
         Some(idx)
@@ -344,7 +439,7 @@ mod tests {
 
     #[test]
     fn file_ids_are_unknown_until_set() {
-        let mut t = Tree::with_root("root".into(), 0);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
         assert_eq!(t.id(0), FileId::UNKNOWN);
         assert_eq!(t.id(99), FileId::UNKNOWN);
 
@@ -370,22 +465,41 @@ mod tests {
     #[test]
     fn node_layout_stays_compact() {
         // repr(Rust) のレイアウトは ABI 保証がないため等値では固定しない。
-        // children を Node から外した状態 (実測 88 B) を保つための上限。
+        // 名前をアリーナへ移した状態 (実測 80 B) を保つための上限。
         let size = std::mem::size_of::<Node>();
-        assert!(size <= 96, "Node が大きくなりすぎています: {size}");
+        assert!(size <= 84, "Node が大きくなりすぎています: {size}");
+    }
+
+    #[test]
+    fn names_are_preserved_across_chunks() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let long = "x".repeat(300);
+        let mut expected = Vec::new();
+        for i in 0..5000 {
+            let name = format!("{i}-{long}");
+            let idx = t
+                .push_child_capped(0, OsStr::new(&name), Node::file(0, 1, 1, 1, 0), 10_000)
+                .unwrap();
+            expected.push((idx, name));
+        }
+        // 1 MiB のチャンクをまたいでも名前が壊れない。
+        for (idx, name) in expected {
+            assert_eq!(t.name(idx).to_string_lossy(), name);
+        }
+        assert_eq!(t.name(0), OsStr::new("root"));
     }
 
     #[test]
     fn aggregate_sums_subtree() {
-        let mut t = Tree::with_root("root".into(), 0);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
         let d = t
-            .push_child_capped(0, Node::dir("sub".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
             .unwrap();
-        t.push_child_capped(d, Node::file("a".into(), d, 2, 100, 100, 0), 100)
+        t.push_child_capped(d, OsStr::new("a"), Node::file(d, 2, 100, 100, 0), 100)
             .unwrap();
-        t.push_child_capped(d, Node::file("b".into(), d, 2, 200, 200, 0), 100)
+        t.push_child_capped(d, OsStr::new("b"), Node::file(d, 2, 200, 200, 0), 100)
             .unwrap();
-        t.push_child_capped(0, Node::file("c".into(), 0, 1, 50, 50, 0), 100)
+        t.push_child_capped(0, OsStr::new("c"), Node::file(0, 1, 50, 50, 0), 100)
             .unwrap();
         t.aggregate();
         let root = t.node(0);
@@ -400,16 +514,16 @@ mod tests {
 
     #[test]
     fn detach_updates_ancestor_totals_and_children() {
-        let mut t = Tree::with_root("root".into(), 0);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
         let d = t
-            .push_child_capped(0, Node::dir("sub".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
             .unwrap();
         let a = t
-            .push_child_capped(d, Node::file("a".into(), d, 2, 100, 120, 0), 100)
+            .push_child_capped(d, OsStr::new("a"), Node::file(d, 2, 100, 120, 0), 100)
             .unwrap();
-        t.push_child_capped(d, Node::file("b".into(), d, 2, 200, 220, 0), 100)
+        t.push_child_capped(d, OsStr::new("b"), Node::file(d, 2, 200, 220, 0), 100)
             .unwrap();
-        t.push_child_capped(0, Node::file("c".into(), 0, 1, 50, 50, 0), 100)
+        t.push_child_capped(0, OsStr::new("c"), Node::file(0, 1, 50, 50, 0), 100)
             .unwrap();
         t.aggregate();
 
@@ -434,7 +548,7 @@ mod tests {
 
     #[test]
     fn detach_refuses_root_and_out_of_range() {
-        let mut t = Tree::with_root("root".into(), 0);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
         assert!(!t.detach(0));
         assert!(!t.detach(99));
         assert_eq!(t.children(0).len(), 0);
@@ -442,12 +556,12 @@ mod tests {
 
     #[test]
     fn add_alloc_updates_own_and_ancestors() {
-        let mut t = Tree::with_root("root".into(), 0);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
         let d = t
-            .push_child_capped(0, Node::dir("sub".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
             .unwrap();
         let f = t
-            .push_child_capped(d, Node::file("a".into(), d, 2, 0, 10, 0), 100)
+            .push_child_capped(d, OsStr::new("a"), Node::file(d, 2, 0, 10, 0), 100)
             .unwrap();
         t.aggregate();
         assert_eq!(t.node(0).total_alloc, 0);
@@ -464,10 +578,10 @@ mod tests {
 
     #[test]
     fn cap_marks_truncated() {
-        let mut t = Tree::with_root("root".into(), 0);
-        let n = t.push_child_capped(0, Node::file("a".into(), 0, 1, 1, 1, 0), 2);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let n = t.push_child_capped(0, OsStr::new("a"), Node::file(0, 1, 1, 1, 0), 2);
         assert!(n.is_some());
-        let n2 = t.push_child_capped(0, Node::file("b".into(), 0, 1, 1, 1, 0), 2);
+        let n2 = t.push_child_capped(0, OsStr::new("b"), Node::file(0, 1, 1, 1, 0), 2);
         assert!(n2.is_none());
         assert!(t.node(0).truncated);
     }
@@ -476,11 +590,11 @@ mod tests {
     fn blocked_is_not_counted_as_dir() {
         // 走査していないディレクトリなので、集計にはディレクトリ数・サイズと
         // して現れない。
-        let mut t = Tree::with_root("root".into(), 0);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
         let b = t
-            .push_child_capped(0, Node::blocked("other-fs".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("other-fs"), Node::blocked(0, 1, 0), 100)
             .unwrap();
-        t.push_child_capped(0, Node::file("a".into(), 0, 1, 10, 10, 0), 100)
+        t.push_child_capped(0, OsStr::new("a"), Node::file(0, 1, 10, 10, 0), 100)
             .unwrap();
         t.aggregate();
         assert_eq!(t.blocked_count(), 1);

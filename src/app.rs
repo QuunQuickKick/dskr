@@ -480,10 +480,10 @@ impl App {
         let mut out = String::new();
         for (k, &i) in self.stack.iter().enumerate() {
             if k == 0 {
-                out.push_str(&t.node(i).name.to_string_lossy());
+                out.push_str(&t.name(i).to_string_lossy());
             } else {
                 out.push(std::path::MAIN_SEPARATOR);
-                out.push_str(&t.node(i).name.to_string_lossy());
+                out.push_str(&t.name(i).to_string_lossy());
             }
         }
         out
@@ -495,7 +495,7 @@ impl App {
         let mut kids: Vec<u32> = t.children(cur).to_vec();
         let f = self.filter.to_lowercase();
         if !f.is_empty() {
-            kids.retain(|&i| t.node(i).name.to_string_lossy().to_lowercase().contains(&f));
+            kids.retain(|&i| t.name(i).to_string_lossy().to_lowercase().contains(&f));
         }
         let field = self.sort_field;
         let dir = self.sort_dir;
@@ -562,12 +562,12 @@ impl App {
             if n.parent == u32::MAX {
                 break;
             }
-            names.push(n.name.clone());
+            names.push(t.name(cur));
             cur = n.parent;
         }
         let mut path = self.root.clone();
         for name in names.into_iter().rev() {
-            path.push(name.as_ref());
+            path.push(name);
         }
         path
     }
@@ -1525,6 +1525,7 @@ mod tests {
     use super::*;
     use crate::scan::node::{Node, Tree};
     use crate::scan::platform;
+    use std::ffi::OsStr;
     use std::time::Duration;
 
     fn test_app() -> App {
@@ -1543,13 +1544,14 @@ mod tests {
     }
 
     fn finish_scan(app: &mut App) {
-        let mut tree = Tree::with_root("/tmp".into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 0);
         let dir = tree
-            .push_child_capped(0, Node::dir("sub".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
             .unwrap();
         tree.push_child_capped(
             dir,
-            Node::file("a.bin".into(), dir, 2, 100, 100, 1_704_067_200),
+            OsStr::new("a.bin"),
+            Node::file(dir, 2, 100, 100, 1_704_067_200),
             100,
         )
         .unwrap();
@@ -1587,7 +1589,7 @@ mod tests {
 
     /// 実ディレクトリを 1 階層分だけ読み取ってツリーを作る。
     fn finish_real_scan(app: &mut App, root: &std::path::Path) {
-        let mut tree = Tree::with_root(root.as_os_str().to_owned(), 0);
+        let mut tree = Tree::with_root(root.as_os_str(), 0);
         if let Ok(md) = std::fs::symlink_metadata(root) {
             if let Some(id) = platform::file_id(&md, root, false) {
                 tree.set_id(0, id, false);
@@ -1603,7 +1605,7 @@ mod tests {
             let id = platform::file_id(&md, &path, link_like);
             if md.is_dir() {
                 let d = tree
-                    .push_child_capped(0, Node::dir(name, 0, 1, 0), 100)
+                    .push_child_capped(0, &name, Node::dir(0, 1, 0), 100)
                     .unwrap();
                 if let Some(id) = id {
                     tree.set_id(d, id, link_like);
@@ -1614,15 +1616,16 @@ mod tests {
                     let child_link =
                         cmd.file_type().is_symlink() || platform::is_reparse_point(&cmd);
                     let cid = platform::file_id(&cmd, &child_path, child_link);
-                    let n = Node::file(child.file_name(), d, 2, cmd.len(), cmd.len(), 0);
-                    let ci = tree.push_child_capped(d, n, 100).unwrap();
+                    let child_name = child.file_name();
+                    let n = Node::file(d, 2, cmd.len(), cmd.len(), 0);
+                    let ci = tree.push_child_capped(d, &child_name, n, 100).unwrap();
                     if let Some(cid) = cid {
                         tree.set_id(ci, cid, child_link);
                     }
                 }
             } else {
                 let idx = tree
-                    .push_child_capped(0, Node::file(name, 0, 1, md.len(), md.len(), 0), 100)
+                    .push_child_capped(0, &name, Node::file(0, 1, md.len(), md.len(), 0), 100)
                     .unwrap();
                 if let Some(id) = id {
                     tree.set_id(idx, id, link_like);
@@ -1653,7 +1656,7 @@ mod tests {
             t.children(cur)
                 .iter()
                 .copied()
-                .find(|&i| t.node(i).name.to_string_lossy() == name)
+                .find(|&i| t.name(i).to_string_lossy() == name)
                 .unwrap_or_else(|| panic!("{name} がありません"))
         };
         app.sel = app
@@ -1677,13 +1680,13 @@ mod tests {
             .children(0)
             .iter()
             .copied()
-            .find(|&i| t.node(i).name.to_string_lossy() == "victim")
+            .find(|&i| t.name(i).to_string_lossy() == "victim")
             .unwrap();
         let file_idx = t
             .children(victim_idx)
             .iter()
             .copied()
-            .find(|&i| t.node(i).name.to_string_lossy() == "a.bin")
+            .find(|&i| t.name(i).to_string_lossy() == "a.bin")
             .unwrap();
 
         assert_eq!(
@@ -1723,13 +1726,14 @@ mod tests {
         std::os::windows::fs::symlink_dir(&target, &link)
             .expect("ディレクトリシンボリックリンクを作成できる");
 
-        let mut tree = Tree::with_root(dir.path().as_os_str().to_owned(), 0);
+        let mut tree = Tree::with_root(dir.path().as_os_str(), 0);
         let link_idx = tree
-            .push_child_capped(0, Node::dir("link".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("link"), Node::dir(0, 1, 0), 100)
             .unwrap();
         tree.push_child_capped(
             link_idx,
-            Node::file("inside".into(), link_idx, 2, 10, 1, 0),
+            OsStr::new("inside"),
+            Node::file(link_idx, 2, 10, 1, 0),
             100,
         )
         .unwrap();
@@ -1756,7 +1760,7 @@ mod tests {
         app.sel = app
             .listing
             .iter()
-            .position(|&i| app.tree().unwrap().node(i).name.to_string_lossy() == "link")
+            .position(|&i| app.tree().unwrap().name(i).to_string_lossy() == "link")
             .unwrap();
         app.begin_delete();
         assert!(matches!(app.mode, Mode::ConfirmDelete));
@@ -1782,13 +1786,14 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
-        let mut tree = Tree::with_root(dir.path().as_os_str().to_owned(), 0);
+        let mut tree = Tree::with_root(dir.path().as_os_str(), 0);
         let link_idx = tree
-            .push_child_capped(0, Node::dir("link".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("link"), Node::dir(0, 1, 0), 100)
             .unwrap();
         tree.push_child_capped(
             link_idx,
-            Node::file("inside".into(), link_idx, 2, 10, 1, 0),
+            OsStr::new("inside"),
+            Node::file(link_idx, 2, 10, 1, 0),
             100,
         )
         .unwrap();
@@ -1815,7 +1820,7 @@ mod tests {
         app.sel = app
             .listing
             .iter()
-            .position(|&i| app.tree().unwrap().node(i).name.to_string_lossy() == "link")
+            .position(|&i| app.tree().unwrap().name(i).to_string_lossy() == "link")
             .unwrap();
         app.begin_delete();
 
@@ -1845,10 +1850,10 @@ mod tests {
 
         let mut tree = Tree::with_root(dir.path().as_os_str().to_owned(), 0);
         let n1 = tree
-            .push_child_capped(0, Node::file("f1".into(), 0, 1, 100, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("f1"), Node::file(0, 1, 100, 1, 0), 100)
             .unwrap();
         let n2 = tree
-            .push_child_capped(0, Node::file("f2".into(), 0, 1, 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("f2"), Node::file(0, 1, 0, 1, 0), 100)
             .unwrap();
         tree.aggregate();
         for (idx, path) in [(n1, &f1), (n2, &f2)] {
@@ -1877,7 +1882,7 @@ mod tests {
         app.sel = app
             .listing
             .iter()
-            .position(|&i| app.tree().unwrap().node(i).name.to_string_lossy() == "f1")
+            .position(|&i| app.tree().unwrap().name(i).to_string_lossy() == "f1")
             .unwrap();
         app.begin_delete();
         assert!(matches!(app.mode, Mode::ConfirmDelete));
@@ -1906,7 +1911,7 @@ mod tests {
 
         let mut tree = Tree::with_root(dir.path().as_os_str().to_owned(), 0);
         let sub_idx = tree
-            .push_child_capped(0, Node::dir("sub".into(), 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
             .unwrap();
         let inside_idx = tree
             .push_child_capped(
@@ -1916,7 +1921,7 @@ mod tests {
             )
             .unwrap();
         let outside_idx = tree
-            .push_child_capped(0, Node::file("outside".into(), 0, 1, 0, 1, 0), 100)
+            .push_child_capped(0, OsStr::new("outside"), Node::file(0, 1, 0, 1, 0), 100)
             .unwrap();
         tree.aggregate();
         for (idx, path) in [
@@ -2085,7 +2090,7 @@ mod tests {
             }
         }
         let link_idx = tree
-            .push_child_capped(0, Node::other("link".into(), 0, 1, 0, 0, 0), 100)
+            .push_child_capped(0, OsStr::new("link"), Node::other(0, 1, 0, 0, 0), 100)
             .unwrap();
         let link_md = std::fs::symlink_metadata(&link).unwrap();
         tree.set_id(
@@ -2096,7 +2101,8 @@ mod tests {
         let secret_idx = tree
             .push_child_capped(
                 link_idx,
-                Node::file("secret.txt".into(), link_idx, 2, 0, 5, 0),
+                OsStr::new("secret.txt"),
+                Node::file(link_idx, 2, 0, 5, 0),
                 100,
             )
             .unwrap();
@@ -2151,7 +2157,7 @@ mod tests {
             tree.children(tree.root)
                 .iter()
                 .copied()
-                .find(|&i| tree.node(i).name.to_string_lossy() == "a")
+                .find(|&i| tree.name(i).to_string_lossy() == "a")
                 .unwrap()
         };
         app.stack.push(a_idx);
@@ -2308,7 +2314,7 @@ mod tests {
             .unwrap()
             .children(app.tree().unwrap().root)
             .iter()
-            .any(|&i| app.tree().unwrap().node(i).name.to_string_lossy() == "victim"));
+            .any(|&i| app.tree().unwrap().name(i).to_string_lossy() == "victim"));
     }
 
     #[cfg(unix)]
@@ -2561,7 +2567,7 @@ mod tests {
     fn rescan_failure_only_for_root_enumeration_errors() {
         let root = PathBuf::from("/tmp/root");
         let outcome_with_error = |path: &str| {
-            let mut tree = Tree::with_root(root.as_os_str().to_owned(), 0);
+            let mut tree = Tree::with_root(root.as_os_str(), 0);
             tree.aggregate();
             ScanOutcome {
                 tree,
@@ -2596,7 +2602,7 @@ mod tests {
         app.finish_recursive_delete(RecursiveDeleteOutcome::Done);
         app.begin_rescan(Arc::new(Progress::new()), Arc::new(Control::new()));
 
-        let mut tree = Tree::with_root(PathBuf::from("/tmp").into(), 0);
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 0);
         tree.aggregate();
         app.finish(ScanOutcome {
             tree,

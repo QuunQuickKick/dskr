@@ -173,8 +173,8 @@ impl FromStr for SortSpec {
 /// `str::to_lowercase` だけが持つ文脈依存の語末 Σ → ς の変換に対応するため、
 /// Σ を含む名前では従来どおり文字列化して比較する。
 fn name_case_cmp(tree: &Tree, a: u32, b: u32) -> Ordering {
-    let al = tree.node(a).name.to_string_lossy();
-    let bl = tree.node(b).name.to_string_lossy();
+    let al = tree.name(a).to_string_lossy();
+    let bl = tree.name(b).to_string_lossy();
     if al.contains('Σ') || bl.contains('Σ') {
         return al.to_lowercase().cmp(&bl.to_lowercase());
     }
@@ -185,7 +185,7 @@ fn name_case_cmp(tree: &Tree, a: u32, b: u32) -> Ordering {
 
 /// 名前をバイト列で比較する (タイブレーク用)。
 fn name_raw_cmp(tree: &Tree, a: u32, b: u32) -> Ordering {
-    tree.node(a).name.as_ref().cmp(tree.node(b).name.as_ref())
+    tree.name(a).cmp(tree.name(b))
 }
 
 /// ノード a と b を指定条件で比較する。
@@ -244,19 +244,20 @@ pub fn sorted_children(
 mod tests {
     use super::*;
     use crate::scan::node::{Node, Tree};
+    use std::ffi::OsStr;
 
     fn fixture() -> (Tree, u32, u32, u32, u32) {
-        let mut t = Tree::with_root("root".into(), 0);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
         let a = t
-            .push_child_capped(0, Node::file("b.txt".into(), 0, 1, 100, 100, 100), 100)
+            .push_child_capped(0, OsStr::new("b.txt"), Node::file(0, 1, 100, 100, 100), 100)
             .unwrap();
         let b = t
-            .push_child_capped(0, Node::file("a.txt".into(), 0, 1, 300, 300, 300), 100)
+            .push_child_capped(0, OsStr::new("a.txt"), Node::file(0, 1, 300, 300, 300), 100)
             .unwrap();
         let c = t
-            .push_child_capped(0, Node::dir("c".into(), 0, 1, 200), 100)
+            .push_child_capped(0, OsStr::new("c"), Node::dir(0, 1, 200), 100)
             .unwrap();
-        t.push_child_capped(c, Node::file("z".into(), c, 2, 50, 50, 50), 100)
+        t.push_child_capped(c, OsStr::new("z"), Node::file(c, 2, 50, 50, 50), 100)
             .unwrap();
         t.aggregate();
         (t, a, b, c, 0)
@@ -264,7 +265,7 @@ mod tests {
 
     fn names(t: &Tree, ids: &[u32]) -> Vec<String> {
         ids.iter()
-            .map(|&i| t.node(i).name.to_string_lossy().into_owned())
+            .map(|&i| t.name(i).to_string_lossy().into_owned())
             .collect()
     }
 
@@ -358,11 +359,12 @@ mod tests {
             "10",
             "2",
         ];
-        let mut t = Tree::with_root("root".into(), 0);
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
         for (i, name) in names.iter().enumerate() {
             t.push_child_capped(
                 0,
-                Node::file((*name).into(), 0, 1, (i as u64) + 1, (i as u64) + 1, 0),
+                OsStr::new(*name),
+                Node::file(0, 1, (i as u64) + 1, (i as u64) + 1, 0),
                 100,
             )
             .unwrap();
@@ -373,13 +375,12 @@ mod tests {
         let legacy = |dir: SortDir| -> Vec<String> {
             let mut ids = ids.clone();
             ids.sort_by(|&a, &b| {
-                let la = t.node(a).name.to_string_lossy().to_lowercase();
-                let lb = t.node(b).name.to_string_lossy().to_lowercase();
+                let la = t.name(a).to_string_lossy().to_lowercase();
+                let lb = t.name(b).to_string_lossy().to_lowercase();
                 let ord = la.cmp(&lb).then_with(|| {
-                    t.node(a)
-                        .name
+                    t.name(a)
                         .to_string_lossy()
-                        .cmp(&t.node(b).name.to_string_lossy())
+                        .cmp(&t.name(b).to_string_lossy())
                 });
                 if dir == SortDir::Desc {
                     ord.reverse()
@@ -388,14 +389,14 @@ mod tests {
                 }
             });
             ids.iter()
-                .map(|&i| t.node(i).name.to_string_lossy().into_owned())
+                .map(|&i| t.name(i).to_string_lossy().into_owned())
                 .collect()
         };
 
         for dir in [SortDir::Asc, SortDir::Desc] {
             let got: Vec<String> = sorted_children(&t, 0, SortField::Name, dir, true)
                 .iter()
-                .map(|&i| t.node(i).name.to_string_lossy().into_owned())
+                .map(|&i| t.name(i).to_string_lossy().into_owned())
                 .collect();
             assert_eq!(got, legacy(dir), "dir={dir:?}");
         }

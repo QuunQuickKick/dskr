@@ -182,7 +182,7 @@ fn bind_mount_root_is_refused_by_recursive_delete() {
     }
 
     let mut tree = Tree::with_root(bind.as_os_str().to_owned(), 0);
-    tree.push_child_capped(0, Node::dir("victim".into(), 0, 1, 0), 100)
+    tree.push_child_capped(0, OsStr::new("victim"), Node::dir(0, 1, 0), 100)
         .unwrap();
     tree.aggregate();
     let outcome = ScanOutcome {
