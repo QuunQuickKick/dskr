@@ -8,6 +8,10 @@ authors = ["QQK <QuunQuickKick@users.noreply.github.com>"]
 license = "MIT"
 repository = "https://github.com/QuunQuickKick/dskr"
 
+[features]
+# 開発時のみ使う計測用カウンタ。通常ビルドには含まれない。
+probe = []
+
 [dependencies]
 ratatui = "0.29"
 crossterm = "0.28"
