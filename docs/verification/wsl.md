@@ -1,5 +1,39 @@
 # WSL
 
+## 2026-12-12 - probe 計測と Phase 5 の判断
+
+- Environment: WSL2, kernel 6.18.58.1-microsoft-standard-WSL2, x86_64 /
+  12 logical processors / Intel Core i5-11400H / 15.5 GiB
+- Filesystem: ext4 (`/dev/sdd`, root), 4096 bytes block, warm cache
+- Privilege: standard user
+- dskr: 0.7.1 at `3db8ff4` (main), built with `--features probe`
+- Command:
+  `DSKR_PROBE=1 target/release/dskr --no-tui --format report <root>`
+- Result: medians of 3 runs (warmup 1), empty files
+
+  | Case | wall (ms) | Tree lock count | avg (us) | max (us) | batch max | pending max | meta | aggregate (us) |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | 100k / 1,000 | 23 | 200 | 59 | 1,863 | 1,000 | 101 | 100,100 | 1,212 |
+  | 1M / 1,000 | 196 | 2,000 | 29 | 3,329 | 1,000 | 986 | 1,001,000 | 12,958 |
+  | 1M / 10 | 1,321 | 200,000 | 3 | 2,294 | 10 | 65 | 1,100,000 | 24,146 |
+
+- Worker balance at 1M: max/min 1.05-1.13. In the 1M / 10 case, one worker
+  enumerates the 100,000 directories under the root (about 100,000 entries)
+  and the other 11 handle about 90,000 each.
+- Conclusion: **Phase 5 (Tree Mutex batching, bounded queue, adaptive
+  parallelism) is not adopted.** The average Tree lock wait is 3-59 us,
+  the maximum is 1.5-4.9 ms, and the summed wait is about 4% of wall in the
+  1M / 10 case. Pending depth stays shallow (65-986) and worker balance is
+  good. The 6.7x wall increase from 1M / 1,000 to 1M / 10 is driven by
+  per-directory syscalls (100,000 `readdir` opens and directory metadata),
+  not by lock contention.
+- Note: `probe` measures lock *wait*, not hold time. Lock operations still
+  scale with directory count (two per directory), but removing the wait
+  alone cannot explain the wall difference.
+- Not run: cold cache, lock hold-time instrumentation.
+- Limitations: WSL2 / ext4 only. Values are environment-dependent.
+- Logs: not committed (probe logs under `<tmp>`).
+
 ## 2026-12-11 - 名前 Arena の A/B ベンチマーク
 
 - Environment: WSL2, kernel 6.18.58.1-microsoft-standard-WSL2, x86_64 /
