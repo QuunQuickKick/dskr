@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -37,53 +37,81 @@ pub enum ControlState {
     Cancelling,
 }
 
+/// `ControlState` を `AtomicU8` に格納するための表現。
+const RUNNING: u8 = 0;
+const PAUSED: u8 = 1;
+const CANCELLING: u8 = 2;
+
+/// 走査制御の状態。
+///
+/// 状態は `AtomicU8` だけが保持し、`Mutex<()>` は一時停止からの起床にだけ使う。
+/// 状態を 2 箇所に持たないことで、二重管理による不整合を避ける。
+///
+/// # 同期の不変条件
+///
+/// 1. `PAUSED` からの遷移 (`resume` / `cancel`) は必ず `wait` を保持して行う。
+/// 2. 待機側は `wait` を保持したまま状態を再確認してから `cv.wait` する。
+///
+/// この 2 つにより、状態確認と待機の間に `notify_all` が割り込んでも
+/// 起床が失われない (Lost Wakeup が起きない)。
 pub struct Control {
-    state: Mutex<ControlState>,
+    state: AtomicU8,
+    /// 待機専用。状態は持たない。
+    wait: Mutex<()>,
     cv: Condvar,
 }
 
 impl Control {
     pub fn new() -> Self {
         Control {
-            state: Mutex::new(ControlState::Running),
+            state: AtomicU8::new(RUNNING),
+            wait: Mutex::new(()),
             cv: Condvar::new(),
         }
     }
 
     pub fn state(&self) -> ControlState {
-        *lock(&self.state)
+        match self.state.load(Ordering::Acquire) {
+            PAUSED => ControlState::Paused,
+            CANCELLING => ControlState::Cancelling,
+            _ => ControlState::Running,
+        }
     }
 
     pub fn pause(&self) {
-        let mut s = lock(&self.state);
-        if *s == ControlState::Running {
-            *s = ControlState::Paused;
-        }
+        // Running のときだけ Paused へ。paused を待つ側はいないため通知しない。
+        let _ = self
+            .state
+            .compare_exchange(RUNNING, PAUSED, Ordering::AcqRel, Ordering::Acquire);
     }
 
     pub fn resume(&self) {
-        let mut s = lock(&self.state);
-        if *s == ControlState::Paused {
-            *s = ControlState::Running;
+        {
+            let _g = lock(&self.wait);
+            let _ = self
+                .state
+                .compare_exchange(PAUSED, RUNNING, Ordering::AcqRel, Ordering::Acquire);
         }
-        drop(s);
         self.cv.notify_all();
     }
 
     pub fn cancel(&self) {
-        let mut s = lock(&self.state);
-        if *s != ControlState::Cancelling {
-            *s = ControlState::Cancelling;
+        {
+            let _g = lock(&self.wait);
+            // 一時停止中でもキャンセルが勝つ。
+            self.state.store(CANCELLING, Ordering::Release);
         }
-        drop(s);
         self.cv.notify_all();
     }
 
     /// 一時停止中なら再開またはキャンセルされるまでブロックする。
     fn wait_if_paused(&self) {
-        let mut s = lock(&self.state);
-        while *s == ControlState::Paused {
-            s = self.cv.wait(s).unwrap();
+        if self.state.load(Ordering::Acquire) != PAUSED {
+            return;
+        }
+        let mut g = lock(&self.wait);
+        while self.state.load(Ordering::Acquire) == PAUSED {
+            g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -1630,6 +1658,42 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         false
+    }
+
+    #[test]
+    fn control_transitions_keep_cancel_winning() {
+        let c = Control::new();
+        assert_eq!(c.state(), ControlState::Running);
+        c.pause();
+        assert_eq!(c.state(), ControlState::Paused);
+        c.resume();
+        assert_eq!(c.state(), ControlState::Running);
+        c.pause();
+        c.cancel();
+        assert_eq!(c.state(), ControlState::Cancelling);
+        // キャンセル後に resume / pause しても Running には戻らない。
+        c.resume();
+        assert_eq!(c.state(), ControlState::Cancelling);
+        c.pause();
+        assert_eq!(c.state(), ControlState::Cancelling);
+    }
+
+    #[test]
+    fn cancel_releases_paused_waiter() {
+        let c = Arc::new(Control::new());
+        c.pause();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiter = c.clone();
+        let h = std::thread::spawn(move || {
+            waiter.wait_if_paused();
+            let _ = tx.send(());
+        });
+        // 再開もキャンセルもしていないので待機したまま。
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+        c.cancel();
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("cancel で待機が解除される");
+        h.join().unwrap();
     }
 
     #[test]
