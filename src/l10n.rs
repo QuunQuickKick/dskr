@@ -1157,9 +1157,9 @@ pub mod tui {
                 file_count: "ファイル数",
                 modified: "更新日時",
                 skipped_mark: "(対象外)",
-                body_scanning: "走査中… (進み具合は上部を参照)  Space: 一時停止  Esc: 中止  q: 終了",
-                body_deleting: "削除しています… (進捗と中止はありません)",
-                body_rescanning: "再帰削除後の再スキャン中… (中止できません)",
+                body_scanning: "走査中... (進み具合は上部を参照)  Space: 一時停止  Esc: 中止  q: 終了",
+                body_deleting: "削除しています... (進捗と中止はありません)",
+                body_rescanning: "再帰削除後の再スキャン中... (中止できません)",
                 body_no_results: "走査結果がありません (走査に失敗しました)",
                 truncated_children: "(子要素は上限により省略されています)",
                 no_children: "(子要素なし)",
@@ -1221,7 +1221,7 @@ pub mod tui {
                 depth_label: "深さ   : ",
                 no_tree: " (0 = ツリーなし)",
                 save_dest: " 保存先: ",
-                export_keys_1: " [Tab] 項目移動  [←/→] 形式変更  [↑/↓] ±1",
+                export_keys_1: " [Tab] 項目移動  [Left/Right] 形式変更  [Up/Down] +/-1",
                 export_keys_2: " [Enter] 次へ / 保存   [Esc] キャンセル",
             },
             Locale::En => Labels {
@@ -1253,9 +1253,9 @@ pub mod tui {
                 file_count: "Files",
                 modified: "Modified",
                 skipped_mark: "(skipped)",
-                body_scanning: "Scanning… (see the header for progress)  Space: pause  Esc: cancel  q: quit",
-                body_deleting: "Deleting… (no progress or cancellation)",
-                body_rescanning: "Rescanning after recursive deletion… (cannot cancel)",
+                body_scanning: "Scanning... (see the header for progress)  Space: pause  Esc: cancel  q: quit",
+                body_deleting: "Deleting... (no progress or cancellation)",
+                body_rescanning: "Rescanning after recursive deletion... (cannot cancel)",
                 body_no_results: "No scan results (the scan failed)",
                 truncated_children: "(children are omitted due to the node limit)",
                 no_children: "(no children)",
@@ -1317,7 +1317,7 @@ pub mod tui {
                 depth_label: "Depth   : ",
                 no_tree: " (0 = no tree)",
                 save_dest: " Save to: ",
-                export_keys_1: " [Tab] Move  [←/→] Format  [↑/↓] ±1",
+                export_keys_1: " [Tab] Move  [Left/Right] Format  [Up/Down] +/-1",
                 export_keys_2: " [Enter] Next / Save   [Esc] Cancel",
             },
         }
@@ -1416,17 +1416,17 @@ pub mod tui {
             Locale::Ja => vec![
                 "キー操作",
                 "",
-                "  j/k / ↑↓      項目を移動",
+                "  j/k / Up/Down  項目を移動",
                 "  PgUp/PgDn      ページ移動 (ヘルプ)",
                 "  Enter / l      フォルダを開く",
                 "  h / BS         一つ上へ (左キーも可)",
                 "  g / G          先頭 / 末尾へ",
                 "",
-                "  s              並び順 (サイズ→名前→ファイル数→更新日時)",
+                "  s              並び順 (サイズ > 名前 > ファイル数 > 更新日時)",
                 "  S              昇順 / 降順の反転",
-                "  a              合計の種類 (ディスク使用量 ⇔ 見かけのサイズ)",
-                "  u              表示単位 (自動→B→KiB→MiB→...)",
-                "  U              単位の基準 (IEC=1024基準 ⇔ SI=1000基準)",
+                "  a              合計の種類 (ディスク使用量 <-> 見かけのサイズ)",
+                "  u              表示単位 (自動 > B > KiB > MiB > ...)",
+                "  U              単位の基準 (IEC=1024基準 <-> SI=1000基準)",
                 "  /              名前で絞り込み (Enter 適用 / Esc 解除)",
                 "  E              エラー一覧",
                 "  e              結果を保存 (形式・件数・深さを指定)",
@@ -1437,28 +1437,28 @@ pub mod tui {
                 "  削除は確認ダイアログで確定します (ファイルは y、空のフォルダは yes 入力)",
                 "  削除は完全削除で、フォルダは空のときだけ削除されます",
                 "  削除できるのは現在のフォルダの子項目だけです (走査中は不可)",
-                "  削除確認が画面に収まらないときは ↑↓/PgUp/PgDn/Home/End でスクロールできます",
+                "  削除確認が画面に収まらないときは Up/Down/PgUp/PgDn/Home/End でスクロールできます",
                 "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
                 "  既定の並び順: サイズの大きい順",
                 "  隠しファイル・システムファイルも既定で表示・集計します (--exclude-hidden で除外)",
-                "  Esc で中止しても q → y で強制終了できます",
+                "  Esc で中止しても q -> y で強制終了できます",
                 "  更新日時は画面が広いときだけ表示されます",
-                "  保存設定: Tab で移動, ←→ で形式, ↑↓ で ±1, Enter で保存",
+                "  保存設定: Tab 移動, Left/Right 形式, Up/Down +/-1, Enter 保存",
             ],
             Locale::En => vec![
                 "Key bindings",
                 "",
-                "  j/k / ↑↓      Move selection",
+                "  j/k / Up/Down  Move selection",
                 "  PgUp/PgDn      Page (help)",
                 "  Enter / l      Open folder",
                 "  h / BS         Go up (left key also works)",
                 "  g / G          Top / bottom",
                 "",
-                "  s              Sort order (size→name→files→mtime)",
+                "  s              Sort order (size > name > files > mtime)",
                 "  S              Reverse ascending / descending",
-                "  a              Total kind (disk usage ⇔ apparent size)",
-                "  u              Display unit (Auto→B→KiB→MiB→...)",
-                "  U              Unit base (IEC=1024 ⇔ SI=1000)",
+                "  a              Total kind (disk usage <-> apparent size)",
+                "  u              Display unit (Auto > B > KiB > MiB > ...)",
+                "  U              Unit base (IEC=1024 <-> SI=1000)",
                 "  /              Filter by name (Enter apply / Esc clear)",
                 "  E              Error list",
                 "  e              Save results (format / count / depth)",
@@ -1469,13 +1469,13 @@ pub mod tui {
                 "  Deletion is confirmed in a dialog (files: y, empty folders: type yes)",
                 "  Deletion is permanent; folders are deleted only when empty",
                 "  Only children of the current folder can be deleted (not while scanning)",
-                "  If the confirmation does not fit, ↑↓/PgUp/PgDn/Home/End scroll it",
+                "  If the confirmation does not fit, Up/Down/PgUp/PgDn/Home/End scroll it",
                 "  Scanning: Space=pause/resume, Esc=cancel (shows partial results), q=cancel and quit",
                 "  Default order: largest first",
                 "  Hidden and system files are included by default (--exclude-hidden to skip)",
-                "  After Esc, q → y force-quits",
+                "  After Esc, q -> y force-quits",
                 "  Modified time is shown only on wide screens",
-                "  Save settings: Tab to move, ←→ format, ↑↓ ±1, Enter to save",
+                "  Save settings: Tab move, Left/Right format, Up/Down +/-1, Enter save",
             ],
         }
     }
@@ -1893,10 +1893,10 @@ mod tui_tests {
         // 削除確認のスクロールキーがヘルプに記載されていること。
         assert!(tui::help_lines(Locale::Ja)
             .iter()
-            .any(|l| l.contains("↑↓") && l.contains("スクロール")));
+            .any(|l| l.contains("Up/Down") && l.contains("スクロール")));
         assert!(tui::help_lines(Locale::En)
             .iter()
-            .any(|l| l.contains("↑↓") && l.contains("scroll")));
+            .any(|l| l.contains("Up/Down") && l.contains("scroll")));
     }
 
     #[test]
@@ -1971,7 +1971,7 @@ mod tui_tests {
             AppMsg::Paused,
             AppMsg::CancelRequested,
             AppMsg::SortChanged {
-                label: "Size↓".into(),
+                label: "Sizev".into(),
                 hint: true,
             },
             AppMsg::UnitChanged {

@@ -2,6 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::Path;
 
+use crate::format::ellipsis;
 use crate::oserror::OsError;
 
 /// ルートパスの分類・検証で発生するエラー。
@@ -165,13 +166,16 @@ pub fn short_path_display(s: &str, max: usize) -> String {
     if s.width() <= max {
         return s.to_string();
     }
+    // 日本語フォントで全角になり得る `…` は使わず、ASCII の `...` にする。
+    let tail = ellipsis(max);
+    let limit = max - tail.width();
     let mut cut = s;
-    while cut.width() > max.saturating_sub(1) {
+    while cut.width() > limit {
         let mut chars = cut.chars();
         chars.next();
         cut = chars.as_str();
     }
-    format!("…{cut}")
+    format!("{tail}{cut}")
 }
 
 /// 簡易 glob (`*` と `?` のみ)。セパレータも `*` に含まれる点に注意。
@@ -242,8 +246,14 @@ mod tests {
         assert_eq!(short_path_display("/a/b", 10), "/a/b");
         assert_eq!(
             short_path_display("/very/long/path/segments", 10),
-            "…/segments"
+            "...egments"
         );
+        assert_eq!(
+            short_path_display("/very/long/path/segments", 12),
+            ".../segments"
+        );
+        assert_eq!(short_path_display("/very/long/path/segments", 3), "...");
+        assert_eq!(short_path_display("/a", 1), ".");
         assert_eq!(short_path_display("x", 0), "");
     }
 

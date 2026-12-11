@@ -6,7 +6,7 @@ use ratatui::Frame;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, ExportFocus, Mode, EXPORT_FORMATS};
-use crate::format::{human_count, pct, sanitize_display};
+use crate::format::{ellipsis, human_count, pct, sanitize_display};
 use crate::path::short_path_display;
 use crate::recursive_delete::RecursiveDeleteRisk;
 use crate::scan::node::{NodeKind, Tree};
@@ -14,6 +14,10 @@ use crate::sort::SortField;
 use crate::timefmt;
 
 const SELECTED_BG: Color = Color::Rgb(45, 50, 70);
+/// 容量バーの塗り部分の背景色。
+const BAR_FILLED_BG: Color = Color::Cyan;
+/// 容量バーの未塗り部分の背景色。選択行の背景色とも区別できる暗色。
+const BAR_EMPTY_BG: Color = Color::Rgb(60, 65, 80);
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
@@ -291,7 +295,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     }
     if header_rows >= 2 {
         lines.push(Line::from(Span::styled(
-            "─".repeat(inner_w),
+            "-".repeat(inner_w),
             Style::new().fg(Color::DarkGray),
         )));
     }
@@ -336,7 +340,7 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
     let arrow = app.sort_dir.arrow();
 
     let size_label = if sort_field == SortField::Size {
-        format!("{}{arrow}", labels.size)
+        format!("{} {arrow}", labels.size)
     } else {
         labels.size.to_string()
     };
@@ -350,14 +354,14 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
     }
 
     let name_label = if sort_field == SortField::Name {
-        format!("{}{arrow}", labels.name)
+        format!("{} {arrow}", labels.name)
     } else {
         labels.name.to_string()
     };
     spans.push(Span::styled(pad_right(&name_label, cols.name), style));
 
     let count_label = if sort_field == SortField::Count {
-        format!("{}{arrow}", labels.file_count)
+        format!("{} {arrow}", labels.file_count)
     } else {
         labels.file_count.to_string()
     };
@@ -366,7 +370,7 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
 
     if cols.mtime > 0 {
         let mtime_label = if sort_field == SortField::Mtime {
-            format!("{}{arrow}", labels.modified)
+            format!("{} {arrow}", labels.modified)
         } else {
             labels.modified.to_string()
         };
@@ -375,6 +379,19 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
     }
 
     Line::from(spans)
+}
+
+/// 容量バーを文字ではなく背景色付きの空白で描く。
+///
+/// `█` / `░` は日本語フォントで全角グリフになり、端末の文字幅計算 (1セル) と
+/// 食い違って隣の名前カラムへはみ出すことがある。空白セルの背景色なら
+/// フォントのグリフ幅に依存しない。
+fn bar_spans(percent: f64, width: usize) -> [Span<'static>; 2] {
+    let filled = (((percent / 100.0) * width as f64).round() as usize).min(width);
+    [
+        Span::styled(" ".repeat(filled), Style::new().bg(BAR_FILLED_BG)),
+        Span::styled(" ".repeat(width - filled), Style::new().bg(BAR_EMPTY_BG)),
+    ]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -414,17 +431,7 @@ fn row(
     }
 
     if cols.bar > 0 {
-        let filled = ((p / 100.0) * cols.bar as f64).round() as usize;
-        let filled = filled.min(cols.bar);
-        let bar = format!("{}{}", "█".repeat(filled), "░".repeat(cols.bar - filled));
-        spans.push(Span::styled(
-            bar,
-            if filled > 0 {
-                base.fg(Color::Cyan)
-            } else {
-                dim
-            },
-        ));
+        spans.extend(bar_spans(p, cols.bar));
         spans.push(Span::styled("  ", base));
     }
 
@@ -691,9 +698,9 @@ fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
 /// 全ロケール共通の仕様:
 ///
 /// - パス以外の行 (安全注意・ブロック理由・エラー) は表示幅で折り返し、
-///   `…` で切らない。
+///   `...` で切らない。
 /// - 高さは内容に応じて伸縮し、端末高さを超える分は中央をスクロールする
-///   (`↑↓` / `PgUp` / `PgDn` / `Home` / `End`)。スクロール中はタイトルに
+///   (`Up/Down` / `PgUp` / `PgDn` / `Home` / `End`)。スクロール中はタイトルに
 ///   位置を表示する。
 /// - 上端に対象パス、下端に確認プロンプト / キー案内とエラーを固定する。
 ///   極小端末ではパス固定を先に外し、プロンプトと Esc 案内を最後まで残す。
@@ -919,7 +926,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let title = if scroll_max > 0 {
         format!(
-            " {} {}/{} [↑↓] ",
+            " {} {}/{} [Up/Down] ",
             title_label.trim(),
             scroll + 1,
             scroll_max + 1
@@ -1002,7 +1009,7 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let top_text = if top_enabled {
         format!("[ {} ]", app.export_top)
     } else {
-        "—".to_string()
+        "-".to_string()
     };
     lines.push(Line::from(vec![
         Span::styled(
@@ -1024,7 +1031,7 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let depth_text = if depth_enabled {
         format!("[ {} ]", app.export_depth)
     } else {
-        "—".to_string()
+        "-".to_string()
     };
     lines.push(Line::from(vec![
         Span::styled(
@@ -1110,17 +1117,19 @@ fn fit_width(s: &str, max: usize) -> String {
     if s.width() <= max {
         return s.to_string();
     }
+    let tail = ellipsis(max);
+    let limit = max - tail.width();
     let mut out = String::new();
     let mut w = 0usize;
     for c in s.chars() {
         let cw = c.width().unwrap_or(0);
-        if w + cw > max.saturating_sub(1) {
+        if w + cw > limit {
             break;
         }
         out.push(c);
         w += cw;
     }
-    out.push('…');
+    out.push_str(tail);
     out
 }
 
@@ -1247,7 +1256,11 @@ mod tests {
     fn padding_handles_wide_chars() {
         assert_eq!(pad_left("あ", 4).width(), 4);
         assert_eq!(pad_right("あ", 4).width(), 4);
-        assert_eq!(fit_width("abcdef", 4), "abc…");
+        assert_eq!(fit_width("abcdef", 4), "a...");
+        assert_eq!(fit_width("abcdef", 3), "...");
+        assert_eq!(fit_width("abcdef", 2), "..");
+        assert_eq!(fit_width("abcdef", 1), ".");
+        assert_eq!(fit_width("abcdef", 0), "");
         assert!(fit_width("あいうえお", 6).width() <= 6);
     }
 
@@ -1487,7 +1500,7 @@ mod tests {
             app.delete_scroll_max > 0,
             "40x10 ではスクロールが必要: {text}"
         );
-        assert!(text.contains("[↑↓]"), "位置表示がある: {text}");
+        assert!(text.contains("[Up/Down]"), "位置表示がある: {text}");
 
         let scroll_max = app.delete_scroll_max;
         for s in 0..=scroll_max {
@@ -1522,7 +1535,7 @@ mod tests {
             app.mode = Mode::ConfirmDelete;
             let text = render(&mut app, 80, 24);
             assert_eq!(app.delete_scroll_max, 0, "{locale:?}: {text}");
-            assert!(!text.contains("[↑↓]"), "{locale:?}: {text}");
+            assert!(!text.contains("[Up/Down]"), "{locale:?}: {text}");
             // TestBackend は全角文字の隣に空白セルを置くため、
             // 空白を詰めて比較する。
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -1656,6 +1669,104 @@ mod tests {
         assert_eq!(narrow.bar, 0);
         assert_eq!(narrow.mtime, 0);
         assert!(narrow.name > 0);
+    }
+
+    #[test]
+    fn bar_uses_background_colored_spaces() {
+        let quarter = bar_spans(25.0, 20);
+        assert_eq!(quarter[0].content.as_ref(), " ".repeat(5).as_str());
+        assert_eq!(quarter[1].content.as_ref(), " ".repeat(15).as_str());
+        assert_eq!(quarter[0].style.bg, Some(BAR_FILLED_BG));
+        assert_eq!(quarter[1].style.bg, Some(BAR_EMPTY_BG));
+        assert!(quarter.iter().all(|s| s.content.chars().all(|c| c == ' ')));
+
+        let full = bar_spans(100.0, 20);
+        assert_eq!(full[0].content.as_ref(), " ".repeat(20).as_str());
+        assert!(full[1].content.is_empty());
+
+        let empty = bar_spans(0.0, 20);
+        assert!(empty[0].content.is_empty());
+        assert_eq!(empty[1].content.as_ref(), " ".repeat(20).as_str());
+
+        let zero = bar_spans(50.0, 0);
+        assert!(zero[0].content.is_empty() && zero[1].content.is_empty());
+    }
+
+    /// 端末フォントのグリフ幅とアプリの計算が食い違いやすい文字か。
+    ///
+    /// East Asian Ambiguous (CJK フォントで全角になり得る) と、
+    /// 日本語フォントで全角になりやすいブロック要素を検出する。
+    fn is_ambiguous_glyph(ch: char) -> bool {
+        let narrow = ch.width().unwrap_or(0);
+        let cjk = ch.width_cjk().unwrap_or(0);
+        (cjk > narrow) || (0x2580..=0x259F).contains(&(ch as u32))
+    }
+
+    /// TUI に幅が曖昧な文字を出さないことを確認する。
+    ///
+    /// ratatui の Block が使う罫線 (U+2500..=U+257F) は、端末が1セルとして
+    /// 扱う前提なので許可する (QTerminal は自前描画する)。
+    fn assert_no_ambiguous_glyphs(text: &str, context: &str) {
+        for ch in text.chars() {
+            let cp = ch as u32;
+            if (0x2500..=0x257F).contains(&cp) {
+                continue;
+            }
+            assert!(
+                !is_ambiguous_glyph(ch),
+                "{context}: 幅が曖昧な文字 U+{cp:04X} {ch:?} が TUI に出ています"
+            );
+        }
+    }
+
+    #[test]
+    fn ambiguous_glyph_guard_detects_known_symbols() {
+        for ch in ['░', '█', '…', '↑', '±', '—', '─'] {
+            assert!(is_ambiguous_glyph(ch), "{ch:?} を検出できません");
+        }
+        assert!(!is_ambiguous_glyph('A'));
+        assert!(!is_ambiguous_glyph('あ'));
+    }
+
+    /// 通常・走査中・ヘルプ・削除確認・エクスポート・エラー一覧を ja/en で描画し、
+    /// 端末フォント依存で幅が崩れる文字が出ないことを確認する。
+    #[test]
+    fn tui_uses_no_width_ambiguous_glyphs() {
+        type Setup = (&'static str, fn(&mut App));
+        let setups: &[Setup] = &[
+            ("normal", |app| app.finish(sample_outcome())),
+            ("scanning", |app| app.scanning = true),
+            ("help", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::Help;
+            }),
+            ("delete", |app| {
+                app.allow_delete = true;
+                app.finish(sample_outcome());
+                app.delete_target = Some(delete_target(NodeKind::Dir, true, None));
+                app.mode = Mode::ConfirmDelete;
+            }),
+            ("export", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::ExportForm;
+            }),
+            ("errors", |app| {
+                app.finish(sample_outcome_with_error());
+                app.mode = Mode::Errors;
+            }),
+        ];
+
+        for locale in [crate::locale::Locale::En, crate::locale::Locale::Ja] {
+            for (name, setup) in setups {
+                for (w, h) in [(40u16, 12u16), (80, 24), (120, 40)] {
+                    let mut app = test_app();
+                    app.locale = locale;
+                    setup(&mut app);
+                    let text = render(&mut app, w, h);
+                    assert_no_ambiguous_glyphs(&text, &format!("{locale:?}/{name}/{w}x{h}"));
+                }
+            }
+        }
     }
 
     #[test]
@@ -1956,7 +2067,7 @@ mod tests {
         app.finish(outcome);
         let text = render(&mut app, 100, 24);
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("サイズ↓"));
+        assert!(compact.contains("サイズv"));
         assert!(compact.contains("割合"));
         assert!(compact.contains("名前"));
         assert!(compact.contains("ファイル数"));
@@ -2049,7 +2160,7 @@ mod tests {
         assert!(compact.contains("保存先"), "{text}");
         assert!(compact.contains("Tab"), "{text}");
         // JSON では top/depth が無効表示。
-        assert!(compact.contains("—"), "{text}");
+        assert!(compact.contains('-'), "{text}");
 
         app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
         assert_eq!(

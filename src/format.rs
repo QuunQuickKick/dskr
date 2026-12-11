@@ -178,6 +178,21 @@ pub fn pct(part: u64, total: u64) -> f64 {
     }
 }
 
+/// 末尾省略の記号。日本語フォントで全角になり得る `…` は使わない。
+const ELLIPSIS: &str = "...";
+
+/// `max` セルに収まる末尾省略の記号。
+///
+/// 幅が足りない場合はドットを減らし、常に `max` 以下にする。
+pub(crate) fn ellipsis(max: usize) -> &'static str {
+    match max {
+        0 => "",
+        1 => ".",
+        2 => "..",
+        _ => ELLIPSIS,
+    }
+}
+
 /// 端末へ出力する文字列を無害化する。
 ///
 /// ファイル名やエラーメッセージには ESC などの制御文字が含まれ得るため、
@@ -187,7 +202,9 @@ pub fn pct(part: u64, total: u64) -> f64 {
 pub fn sanitize_display(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        if c.is_control() {
+        // Unicode の行区切り (U+2028/U+2029) は端末によって改行として
+        // 描画され、TUI の行構造を壊すため制御文字と同じ扱いにする。
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
             // タブは空白、その他の制御文字は可視の代替文字にする
             out.push(if c == '\t' { ' ' } else { '?' });
             continue;
@@ -203,7 +220,7 @@ pub fn sanitize_display(s: &str) -> String {
 fn is_bidi_control(c: char) -> bool {
     matches!(
         c,
-        '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
     )
 }
 
@@ -242,6 +259,16 @@ mod tests {
     fn percentages() {
         assert_eq!(pct(50, 100), 50.0);
         assert_eq!(pct(1, 0), 0.0);
+    }
+
+    #[test]
+    fn ellipsis_fits_width() {
+        assert_eq!(ellipsis(0), "");
+        assert_eq!(ellipsis(1), ".");
+        assert_eq!(ellipsis(2), "..");
+        assert_eq!(ellipsis(3), "...");
+        assert_eq!(ellipsis(10), "...");
+        assert!(ellipsis(10).is_ascii());
     }
 
     #[test]
@@ -301,6 +328,10 @@ mod tests {
         assert!(s.starts_with("a?]52;c;ZXZpbA==?"));
         // 双方向制御文字は除去
         assert_eq!(sanitize_display("ab\u{202E}cd\u{2066}e"), "abcde");
+        // U+061C (Arabic letter mark) も双方向制御文字として除去
+        assert_eq!(sanitize_display("ab\u{061C}cd"), "abcd");
+        // Unicode の行区切りは '?' にする
+        assert_eq!(sanitize_display("a\u{2028}b\u{2029}c"), "a?b?c");
         // タブは空白
         assert_eq!(sanitize_display("a\tb"), "a b");
         // 通常の Unicode は保持
