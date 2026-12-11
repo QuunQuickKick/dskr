@@ -1,5 +1,35 @@
 # Windows
 
+## 2026-12-12 - 単一ハンドル走査の検証 (不採用)
+
+- Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB
+- Filesystem: local NTFS (4096 bytes/cluster), warm cache
+- Privilege: standard user
+- dskr: `perf/name-arena` (`a91dbb4`) と、`perf/windows-handle` の実験版
+  (採用せず。PR は close、ブランチは記録用)
+- Command:
+  `scripts\bench-windows.ps1 -Bin <before>,<handle> -Label arena,handle -Sizes 100000,1000000 -Repeats 5 -Warmup 1`
+- Result: 1,000,000 ファイルの中央値 (5 回)
+
+  | Variant | wall (ms) | Peak RSS (MiB) | CPU (s) |
+  |---|---:|---:|---:|
+  | before (1 ハンドル) | 14,303 | 96.3 | 89.00 |
+  | 単一ハンドル化 | 14,400 | 96.1 | 93.55 |
+
+- 結論: **不採用**。Rust の Windows 版 `DirEntry::metadata()` は
+  `FindFirstFile` のキャッシュ (属性・サイズ・時刻) を使い、ハンドルを
+  開きません。そのため変更前から「1 ファイル 1 ハンドル」で、割当サイズ・
+  FileId・リンク数の取得だけがハンドルを開いていました。実験版は同じ
+  1 ハンドルに `FileBasicInfo` / `FileStandardInfo` /
+  `BY_HANDLE_FILE_INFORMATION` の問い合わせを追加した分だけ遅くなりました。
+- 未実施: cold cache、Defender 除外。
+- 制限: これ以上の短縮にはファイル単位のハンドルを避ける必要があります。
+  例えば `NtQueryDirectoryFile` + `FileIdBothDirectoryInfo` で列挙時に
+  FileId・サイズ・割当サイズをまとめて取得する方式が候補ですが、ntdll の
+  unsafe 実装と再解析ポイントの扱いを含む別プロジェクトです。
+- Logs: not committed (under `%TEMP%\dskr-bench`; TSV is gitignored).
+
 ## 2026-12-11 - 名前 Arena の A/B ベンチマーク
 
 - Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /
