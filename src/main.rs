@@ -406,7 +406,9 @@ fn root_link_delete_reason(root: &Path) -> Option<dskr::delete::DeleteBlockReaso
         .filter(|c| !matches!(c, std::path::Component::CurDir))
         .collect();
     let md = fs::symlink_metadata(&normalized).ok()?;
-    if md.file_type().is_symlink() || dskr::scan::platform::is_reparse_point(&md) {
+    let is_link = md.file_type().is_symlink();
+    let md = dskr::scan::platform::meta_from_metadata(md);
+    if is_link || dskr::scan::platform::is_reparse_point(&md) {
         return Some(dskr::delete::DeleteBlockReason::RootIsLink);
     }
     None

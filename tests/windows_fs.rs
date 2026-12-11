@@ -121,7 +121,7 @@ fn allocation_matches_cluster_rounding_for_non_ntfs() {
         } else {
             fs::write(&path, vec![0xA5u8; size as usize]).unwrap();
         }
-        let md = fs::symlink_metadata(&path).unwrap();
+        let md = platform::meta_from_metadata(fs::symlink_metadata(&path).unwrap());
         let info = platform::file_size_info(&md, &path, true, true, true);
         let expected = if size == 0 {
             0
@@ -151,7 +151,7 @@ fn file_id_is_stable_when_available() {
 
     let file = dir.path().join("id.txt");
     fs::write(&file, b"x").unwrap();
-    let md = fs::symlink_metadata(&file).unwrap();
+    let md = platform::meta_from_metadata(fs::symlink_metadata(&file).unwrap());
     let first = platform::file_id(&md, &file, false);
     let second = platform::file_id(&md, &file, false);
     assert_eq!(first, second, "ファイルの FileId が呼び出しごとに変わる");
@@ -159,7 +159,7 @@ fn file_id_is_stable_when_available() {
 
     let sub = dir.path().join("sub");
     fs::create_dir(&sub).unwrap();
-    let md = fs::symlink_metadata(&sub).unwrap();
+    let md = platform::meta_from_metadata(fs::symlink_metadata(&sub).unwrap());
     let first = platform::file_id(&md, &sub, false);
     let second = platform::file_id(&md, &sub, false);
     assert_eq!(
@@ -183,7 +183,7 @@ fn normal_file_deletion_is_refused_on_non_ntfs() {
     let dir = temp_dir(&root, "dskr-winf-delete-");
     let file = dir.path().join("victim.txt");
     fs::write(&file, b"x").unwrap();
-    let md = fs::symlink_metadata(&file).unwrap();
+    let md = platform::meta_from_metadata(fs::symlink_metadata(&file).unwrap());
     let expected = platform::file_id(&md, &file, false).unwrap_or(FileId::UNKNOWN);
 
     let result = delete::remove_target(&file, NodeKind::File, expected, false, false);
@@ -206,7 +206,7 @@ fn empty_directory_outcome_is_consistent() {
     let dir = temp_dir(&root, "dskr-winf-empty-");
     let empty = dir.path().join("empty");
     fs::create_dir(&empty).unwrap();
-    let md = fs::symlink_metadata(&empty).unwrap();
+    let md = platform::meta_from_metadata(fs::symlink_metadata(&empty).unwrap());
     let expected = platform::file_id(&md, &empty, false).unwrap_or(FileId::UNKNOWN);
 
     let result = delete::remove_target(&empty, NodeKind::Dir, expected, false, false);

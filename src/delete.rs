@@ -588,7 +588,10 @@ pub(crate) fn is_hidden_target(path: &Path) -> bool {
         return true;
     }
     fs::symlink_metadata(deletable_path(path))
-        .map(|md| platform::has_hidden_or_system_attribute(&md))
+        .map(|md| {
+            let md = platform::meta_from_metadata(md);
+            platform::has_hidden_or_system_attribute(&md)
+        })
         .unwrap_or(false)
 }
 
@@ -618,7 +621,7 @@ fn verify_target(
     kind: NodeKind,
     expected: FileId,
     expected_link_like: bool,
-) -> Result<(NodeKind, fs::Metadata), DeleteError> {
+) -> Result<(NodeKind, platform::FsMeta), DeleteError> {
     let fs_path = deletable_path(path);
     let md = fs::symlink_metadata(&fs_path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -631,6 +634,7 @@ fn verify_target(
             })
         }
     })?;
+    let md = platform::meta_from_metadata(md);
     let ft = md.file_type();
     let link_like = ft.is_symlink() || platform::is_reparse_point(&md);
 
@@ -976,7 +980,7 @@ fn verify_deleted_status(
     expected_link_like: bool,
 ) -> Result<(), DeleteError> {
     let md = match fs::symlink_metadata(fs_path) {
-        Ok(md) => md,
+        Ok(md) => platform::meta_from_metadata(md),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => {
             return Err(DeleteError::unknown(DeleteReason::StatusCheckFailed {
@@ -1224,8 +1228,7 @@ fn remove_link_by_handle(
 
 /// リンク / ジャンクション / 特殊ファイル自体を削除する。再帰はしない。
 #[cfg(windows)]
-fn remove_link_or_leaf(path: &Path, md: &fs::Metadata) -> Result<(), DeleteError> {
-    use std::os::windows::fs::MetadataExt;
+fn remove_link_or_leaf(path: &Path, md: &platform::FsMeta) -> Result<(), DeleteError> {
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
     if md.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
         remove_empty_dir(path)
@@ -1235,7 +1238,7 @@ fn remove_link_or_leaf(path: &Path, md: &fs::Metadata) -> Result<(), DeleteError
 }
 
 #[cfg(not(windows))]
-fn remove_link_or_leaf(path: &Path, md: &fs::Metadata) -> Result<(), DeleteError> {
+fn remove_link_or_leaf(path: &Path, md: &platform::FsMeta) -> Result<(), DeleteError> {
     // リンクは symlink_metadata 上で is_dir() が false になるため、
     // ここで true になるのは実体のディレクトリ (別FSなどで中身を
     // 走査していない項目) だけ。再帰せず空のときだけ削除する。
@@ -1252,6 +1255,7 @@ mod tests {
 
     fn id_of(path: &Path) -> (FileId, bool) {
         let md = fs::symlink_metadata(path).unwrap();
+        let md = platform::meta_from_metadata(md);
         let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
         let id = platform::file_id(&md, path, link_like).expect("ファイル ID を取得できる");
         (id, link_like)

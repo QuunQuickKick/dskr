@@ -14,6 +14,66 @@ use crate::cli::IoPriority;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::HANDLE;
 
+/// 走査で使うメタデータの共通ビュー。
+///
+/// Unix では `std::fs::Metadata` そのもの。Windows では 1 回のハンドルから
+/// 取得した情報を保持する (現時点では `Metadata` を包むだけ)。
+#[cfg(unix)]
+pub type FsMeta = Metadata;
+
+#[cfg(windows)]
+pub struct FsMeta(Metadata);
+
+#[cfg(windows)]
+impl FsMeta {
+    pub fn from_metadata(md: Metadata) -> FsMeta {
+        FsMeta(md)
+    }
+
+    pub fn raw(&self) -> &Metadata {
+        &self.0
+    }
+
+    pub fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn is_dir(&self) -> bool {
+        self.0.is_dir()
+    }
+
+    pub fn is_file(&self) -> bool {
+        self.0.is_file()
+    }
+
+    pub fn modified(&self) -> std::io::Result<std::time::SystemTime> {
+        self.0.modified()
+    }
+
+    pub fn file_type(&self) -> std::fs::FileType {
+        self.0.file_type()
+    }
+
+    pub fn file_attributes(&self) -> u32 {
+        use std::os::windows::fs::MetadataExt;
+        self.0.file_attributes()
+    }
+}
+
+#[cfg(unix)]
+pub fn meta_from_metadata(md: Metadata) -> FsMeta {
+    md
+}
+
+#[cfg(windows)]
+pub fn meta_from_metadata(md: Metadata) -> FsMeta {
+    FsMeta::from_metadata(md)
+}
+
 /// ファイル自体のサイズ情報。割当サイズとハードリンク重複排除用のキー。
 ///
 /// Windows では 1 回のハンドルオープンで両方を取得する (F3 最適化)。
@@ -37,7 +97,7 @@ pub struct FileSizeInfo {
 ///   失敗時・不審な値時は別ハンドルの `AllocationSize` にフォールバックする。
 ///   `DSKR_NO_MERGED_HANDLE` を設定すると常にフォールバック経路を使う。
 pub fn file_size_info(
-    md: &Metadata,
+    md: &FsMeta,
     path: &Path,
     want_alloc: bool,
     want_hardlink: bool,
@@ -88,7 +148,7 @@ pub fn file_size_info(
 /// フォールバック経路 (別ハンドルで AllocationSize を取得)。
 #[cfg(windows)]
 fn fallback_size_info(
-    md: &Metadata,
+    md: &FsMeta,
     path: &Path,
     want_alloc: bool,
     want_hardlink: bool,
@@ -127,7 +187,7 @@ fn merged_handle_disabled() -> bool {
 
 #[cfg(windows)]
 fn file_size_info_by_handle(
-    md: &Metadata,
+    md: &FsMeta,
     path: &Path,
     want_alloc: bool,
     want_hardlink: bool,
@@ -271,7 +331,7 @@ fn handle_file_info(path: &Path, hardlink_only: bool) -> Option<(u64, u64)> {
 /// Windows は `path` を開いて `(volume serial, file index)` を返す。
 /// `link_like` が true のときはリンク先を辿らず、リンク自身の ID を返す。
 #[cfg(unix)]
-pub fn file_id(md: &Metadata, _path: &Path, _link_like: bool) -> Option<FileId> {
+pub fn file_id(md: &FsMeta, _path: &Path, _link_like: bool) -> Option<FileId> {
     use std::os::unix::fs::MetadataExt;
     let (volume, index) = (md.dev(), md.ino());
     if volume == 0 || index == 0 {
@@ -281,7 +341,7 @@ pub fn file_id(md: &Metadata, _path: &Path, _link_like: bool) -> Option<FileId> 
 }
 
 #[cfg(windows)]
-pub fn file_id(_md: &Metadata, path: &Path, link_like: bool) -> Option<FileId> {
+pub fn file_id(_md: &FsMeta, path: &Path, link_like: bool) -> Option<FileId> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -340,26 +400,26 @@ pub fn volume_of(path: &Path) -> Option<u64> {
 
 /// ディレクトリ実体の識別キー (リンク追従時のループ検出用)。
 #[cfg(unix)]
-pub fn dir_key(md: &Metadata, _path: &Path) -> Option<(u64, u64)> {
+pub fn dir_key(md: &FsMeta, _path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     Some((md.dev(), md.ino()))
 }
 
 #[cfg(windows)]
-pub fn dir_key(_md: &Metadata, path: &Path) -> Option<(u64, u64)> {
+pub fn dir_key(_md: &FsMeta, path: &Path) -> Option<(u64, u64)> {
     file_info_by_handle(path)
 }
 
 /// 再解析ポイント (ジャンクション / マウントポイント / クラウドフォルダ) か。
 #[cfg(windows)]
-pub fn is_reparse_point(md: &Metadata) -> bool {
+pub fn is_reparse_point(md: &FsMeta) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    md.raw().file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 #[cfg(not(windows))]
-pub fn is_reparse_point(_md: &Metadata) -> bool {
+pub fn is_reparse_point(_md: &FsMeta) -> bool {
     false
 }
 
@@ -394,7 +454,7 @@ impl FsInfo {
 
 /// メタデータからファイルシステムの識別子 (Unix の st_dev) を取り出す。
 /// 追加の stat は行わない。Windows では None。
-pub fn metadata_volume(md: &Metadata) -> Option<u64> {
+pub fn metadata_volume(md: &FsMeta) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -835,33 +895,33 @@ pub fn is_hidden_name(name: &OsStr) -> bool {
 /// Windows は HIDDEN / SYSTEM 属性、macOS は UF_HIDDEN フラグを見る。
 /// それ以外の OS には対応する属性がないため false。
 #[cfg(windows)]
-pub fn has_hidden_or_system_attribute(md: &Metadata) -> bool {
+pub fn has_hidden_or_system_attribute(md: &FsMeta) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-    md.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
+    md.raw().file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
 }
 
 #[cfg(target_os = "macos")]
-pub fn has_hidden_or_system_attribute(md: &Metadata) -> bool {
+pub fn has_hidden_or_system_attribute(md: &FsMeta) -> bool {
     use std::os::macos::fs::MetadataExt;
     const UF_HIDDEN: u32 = 0x8000;
     md.st_flags() & UF_HIDDEN != 0
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn has_hidden_or_system_attribute(_md: &Metadata) -> bool {
+pub fn has_hidden_or_system_attribute(_md: &FsMeta) -> bool {
     false
 }
 
 /// クラウド プレースホルダ (OneDrive 等) の属性を持つか。
 #[cfg(windows)]
-pub fn is_cloud_placeholder(md: &Metadata) -> bool {
+pub fn is_cloud_placeholder(md: &FsMeta) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
     const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x40000;
     const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
-    let a = md.file_attributes();
+    let a = md.raw().file_attributes();
     a & (FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
         | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
@@ -869,12 +929,12 @@ pub fn is_cloud_placeholder(md: &Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_cloud_placeholder(_md: &Metadata) -> bool {
+pub fn is_cloud_placeholder(_md: &FsMeta) -> bool {
     false
 }
 
 /// mtime をエポック秒へ (取得できない場合は 0。JSON では null になる)。
-pub fn mtime_secs(md: &Metadata) -> i64 {
+pub fn mtime_secs(md: &FsMeta) -> i64 {
     use std::time::UNIX_EPOCH;
     md.modified()
         .ok()
@@ -1358,12 +1418,12 @@ mod tests {
         let twin = dir.path().join("b");
         std::fs::hard_link(&file, &twin).unwrap();
 
-        let md = std::fs::symlink_metadata(&file).unwrap();
+        let md = meta_from_metadata(std::fs::symlink_metadata(&file).unwrap());
         let id = file_id(&md, &file, false).expect("ID を取得できる");
         assert!(id.is_known());
         assert_eq!(Some(id), file_id(&md, &file, false));
 
-        let twin_md = std::fs::symlink_metadata(&twin).unwrap();
+        let twin_md = meta_from_metadata(std::fs::symlink_metadata(&twin).unwrap());
         assert_eq!(Some(id), file_id(&twin_md, &twin, false));
     }
 
@@ -1727,7 +1787,7 @@ mod win_real_env_tests {
     );
 
     fn compare_one(case: &Case) -> Comparison {
-        let md = fs::symlink_metadata(&case.path).unwrap();
+        let md = meta_from_metadata(fs::symlink_metadata(&case.path).unwrap());
         let old_alloc = get_compressed_size(&case.path);
         let old_key = hardlink_info_by_handle(&case.path);
         let new = file_size_info(&md, &case.path, true, true, false);
@@ -1810,7 +1870,7 @@ mod win_real_env_tests {
         let names: Vec<PathBuf> = cases.iter().map(|c| c.path.clone()).collect();
         let mds: Vec<_> = names
             .iter()
-            .map(|p| fs::symlink_metadata(p).unwrap())
+            .map(|p| meta_from_metadata(fs::symlink_metadata(p).unwrap()))
             .collect();
         for _ in 0..rounds {
             for (p, md) in names.iter().zip(&mds) {
@@ -1870,7 +1930,7 @@ mod win_real_env_tests {
         }
         f.write_all(b"tail").unwrap();
         drop(f);
-        let md = fs::symlink_metadata(&path).unwrap();
+        let md = meta_from_metadata(fs::symlink_metadata(&path).unwrap());
         let old_alloc = get_compressed_size(&path).unwrap();
         let new = file_size_info(&md, &path, true, true, false);
         println!(
@@ -1948,6 +2008,7 @@ mod win_real_env_tests {
             let Ok(md) = fs::symlink_metadata(p) else {
                 continue;
             };
+            let md = meta_from_metadata(md);
             let t0 = Instant::now();
             let old_alloc = get_compressed_size(p).unwrap_or(md.len());
             old_elapsed += t0.elapsed();

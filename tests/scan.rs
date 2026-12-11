@@ -660,12 +660,12 @@ fn identity_is_collected_only_when_requested() {
     c.want_identity = true;
     let out = scan(dir.path(), c);
     let a = child(&out, "a.txt").unwrap();
-    let md = fs::symlink_metadata(&file).unwrap();
+    let md = dskr::scan::platform::meta_from_metadata(fs::symlink_metadata(&file).unwrap());
     let expected = dskr::scan::platform::file_id(&md, &file, false).unwrap();
     assert_eq!(out.tree.id(a), expected);
 
     let sub_idx = child(&out, "sub").unwrap();
-    let sub_md = fs::symlink_metadata(&sub).unwrap();
+    let sub_md = dskr::scan::platform::meta_from_metadata(fs::symlink_metadata(&sub).unwrap());
     let sub_id = dskr::scan::platform::file_id(&sub_md, &sub, false).unwrap();
     assert_eq!(out.tree.id(sub_idx), sub_id);
 
@@ -786,9 +786,9 @@ fn followed_link_records_link_identity_not_target() {
     let out = scan(dir.path(), c);
     let link_idx = child(&out, "link").unwrap();
 
-    let link_md = fs::symlink_metadata(&link).unwrap();
+    let link_md = dskr::scan::platform::meta_from_metadata(fs::symlink_metadata(&link).unwrap());
     let link_id = dskr::scan::platform::file_id(&link_md, &link, true).unwrap();
-    let target_md = fs::metadata(&target).unwrap();
+    let target_md = dskr::scan::platform::meta_from_metadata(fs::metadata(&target).unwrap());
     let target_id = dskr::scan::platform::file_id(&target_md, &target, false).unwrap();
 
     assert_ne!(link_id, target_id);

@@ -6,7 +6,6 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -525,7 +524,9 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     #[cfg(not(windows))]
     let fs_root: PathBuf = cfg.root.clone();
 
-    let root_md = fs::metadata(&fs_root).ok();
+    let root_md = fs::metadata(&fs_root)
+        .ok()
+        .map(platform::meta_from_metadata);
     let root_mtime = root_md.as_ref().map(platform::mtime_secs).unwrap_or(0);
     let root_volume = platform::volume_of(&fs_root);
 
@@ -866,7 +867,7 @@ fn process_dir(
         }
 
         let md = match entry.metadata() {
-            Ok(m) => m,
+            Ok(m) => platform::meta_from_metadata(m),
             Err(e) => {
                 sh.record_error(
                     &child_path,
@@ -985,7 +986,7 @@ fn process_dir(
                 batch.push(leaf());
                 continue;
             }
-            match fs::metadata(&child_path) {
+            match fs::metadata(&child_path).map(platform::meta_from_metadata) {
                 Ok(tmd) if tmd.is_dir() => {
                     if !sh.dir_allowed(&child_path, volume, true) {
                         batch.push(leaf());
@@ -1155,7 +1156,7 @@ impl Shared {
 
     /// メタデータから得たボリュームID。テストではモックで差し替える。
     #[cfg(unix)]
-    fn fs_volume(&self, path: &Path, md: &Metadata) -> Option<u64> {
+    fn fs_volume(&self, path: &Path, md: &platform::FsMeta) -> Option<u64> {
         #[cfg(test)]
         if let Some(mock) = self.cfg.fs_mock {
             return (mock.volume)(path);
@@ -1199,7 +1200,12 @@ impl Shared {
     /// - 異なる st_dev なら分類し、Local のときだけ許可
     /// - 親が不許可なら分類せず不許可を継承
     #[cfg(unix)]
-    fn identity_scope(&self, path: &Path, md: &Metadata, parent: IdentityScope) -> IdentityScope {
+    fn identity_scope(
+        &self,
+        path: &Path,
+        md: &platform::FsMeta,
+        parent: IdentityScope,
+    ) -> IdentityScope {
         let volume = self.fs_volume(path, md);
         if !self.cfg.collect_identity() || !parent.allowed {
             return IdentityScope {
@@ -1215,7 +1221,12 @@ impl Shared {
     }
 
     #[cfg(not(unix))]
-    fn identity_scope(&self, _path: &Path, _md: &Metadata, parent: IdentityScope) -> IdentityScope {
+    fn identity_scope(
+        &self,
+        _path: &Path,
+        _md: &platform::FsMeta,
+        parent: IdentityScope,
+    ) -> IdentityScope {
         IdentityScope {
             allowed: parent.allowed && self.cfg.collect_identity(),
             volume: None,
@@ -1224,7 +1235,7 @@ impl Shared {
 
     /// ルートのスコープ。ルートの分類に失敗した場合は安全側で不許可。
     #[cfg(unix)]
-    fn root_identity_scope(&self, path: &Path, md: Option<&Metadata>) -> IdentityScope {
+    fn root_identity_scope(&self, path: &Path, md: Option<&platform::FsMeta>) -> IdentityScope {
         let volume = md.and_then(|m| self.fs_volume(path, m));
         if !self.cfg.collect_identity() || md.is_none() {
             return IdentityScope {
@@ -1240,7 +1251,7 @@ impl Shared {
     }
 
     #[cfg(not(unix))]
-    fn root_identity_scope(&self, _path: &Path, _md: Option<&Metadata>) -> IdentityScope {
+    fn root_identity_scope(&self, _path: &Path, _md: Option<&platform::FsMeta>) -> IdentityScope {
         IdentityScope {
             allowed: self.cfg.collect_identity(),
             volume: None,
@@ -1292,7 +1303,7 @@ impl Shared {
     }
 
     /// リンク追従時の重複・循環検出。初出なら true。
-    fn mark_visited(&self, md: &Metadata, path: &Path) -> bool {
+    fn mark_visited(&self, md: &platform::FsMeta, path: &Path) -> bool {
         match platform::dir_key(md, path) {
             Some(k) => lock(&self.visited).insert(k),
             None => true,
@@ -1308,7 +1319,7 @@ impl Shared {
     /// 削除時の同一性検証用 ID。要求されていない、またはスコープ外なら None。
     fn identity(
         &self,
-        md: &Metadata,
+        md: &platform::FsMeta,
         path: &Path,
         link_like: bool,
         allowed: bool,
@@ -1329,7 +1340,7 @@ impl Shared {
         name: OsString,
         parent: u32,
         depth: u16,
-        md: &Metadata,
+        md: &platform::FsMeta,
         path: &Path,
         id_override: Option<NodeIdentity>,
         identity_allowed: bool,
@@ -2091,9 +2102,10 @@ mod tests {
         // ファイルリンクはリンク自身の ID を保持し、リンク先の ID は使わない。
         let link_idx = find_node(&out, &["to_net_file"]).unwrap();
         let link_path = root.join("to_net_file");
-        let link_md = std::fs::symlink_metadata(&link_path).unwrap();
+        let link_md = platform::meta_from_metadata(std::fs::symlink_metadata(&link_path).unwrap());
         let link_id = platform::file_id(&link_md, &link_path, true).unwrap();
-        let target_md = std::fs::metadata(outside.join("net2/n.txt")).unwrap();
+        let target_md =
+            platform::meta_from_metadata(std::fs::metadata(outside.join("net2/n.txt")).unwrap());
         let target_id = platform::file_id(&target_md, &outside.join("net2/n.txt"), false).unwrap();
         assert_eq!(out.tree.id(link_idx), link_id);
         assert_ne!(link_id, target_id);

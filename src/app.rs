@@ -210,6 +210,7 @@ fn has_current_link_ancestor(root: &Path, path: &Path) -> Result<bool, crate::l1
             std::fs::symlink_metadata(&current).map_err(|e| AppMsg::DeleteAncestorCheckFailed {
                 source: crate::oserror::OsError::from_io(&e).message().to_string(),
             })?;
+        let md = crate::scan::platform::meta_from_metadata(md);
         if md.file_type().is_symlink() || crate::scan::platform::is_reparse_point(&md) {
             return Ok(true);
         }
@@ -1591,6 +1592,7 @@ mod tests {
     fn finish_real_scan(app: &mut App, root: &std::path::Path) {
         let mut tree = Tree::with_root(root.as_os_str(), 0);
         if let Ok(md) = std::fs::symlink_metadata(root) {
+            let md = platform::meta_from_metadata(md);
             if let Some(id) = platform::file_id(&md, root, false) {
                 tree.set_id(0, id, false);
             }
@@ -1600,7 +1602,7 @@ mod tests {
         for entry in entries {
             let name = entry.file_name();
             let path = entry.path();
-            let md = entry.metadata().unwrap();
+            let md = platform::meta_from_metadata(entry.metadata().unwrap());
             let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
             let id = platform::file_id(&md, &path, link_like);
             if md.is_dir() {
@@ -1612,7 +1614,7 @@ mod tests {
                 }
                 for child in std::fs::read_dir(&path).unwrap().flatten() {
                     let child_path = child.path();
-                    let cmd = child.metadata().unwrap();
+                    let cmd = platform::meta_from_metadata(child.metadata().unwrap());
                     let child_link =
                         cmd.file_type().is_symlink() || platform::is_reparse_point(&cmd);
                     let cid = platform::file_id(&cmd, &child_path, child_link);
@@ -1738,7 +1740,7 @@ mod tests {
         )
         .unwrap();
         tree.aggregate();
-        let md = std::fs::symlink_metadata(&link).unwrap();
+        let md = platform::meta_from_metadata(std::fs::symlink_metadata(&link).unwrap());
         tree.set_id(link_idx, platform::file_id(&md, &link, true).unwrap(), true);
 
         let mut app = test_app_at(dir.path(), true);
@@ -1798,7 +1800,7 @@ mod tests {
         )
         .unwrap();
         tree.aggregate();
-        let md = std::fs::symlink_metadata(&link).unwrap();
+        let md = platform::meta_from_metadata(std::fs::symlink_metadata(&link).unwrap());
         tree.set_id(link_idx, platform::file_id(&md, &link, true).unwrap(), true);
 
         let mut app = test_app_at(dir.path(), true);

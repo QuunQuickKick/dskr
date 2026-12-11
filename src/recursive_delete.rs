@@ -128,7 +128,7 @@ pub fn assess(
     }
 
     let md = match fs::symlink_metadata(path) {
-        Ok(md) => md,
+        Ok(md) => crate::scan::platform::meta_from_metadata(md),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return RecursiveDeleteAssessment::blocked(RecursiveDeleteBlock::NotFound);
         }
@@ -296,7 +296,7 @@ mod tests {
         let mut tree = Tree::with_root(path.as_os_str(), 0);
         tree.push_child_capped(0, OsStr::new("victim"), Node::dir(0, 1, 0), 100)
             .unwrap();
-        let md = fs::symlink_metadata(path).unwrap();
+        let md = crate::scan::platform::meta_from_metadata(fs::symlink_metadata(path).unwrap());
         tree.set_id(
             0,
             crate::scan::platform::file_id(&md, path, false).unwrap(),
