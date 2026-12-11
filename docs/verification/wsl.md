@@ -1,5 +1,46 @@
 # WSL
 
+## 2026-12-11 - 性能改善ブランチの A/B ベンチマーク
+
+- Environment: WSL2, kernel 6.18.58.1-microsoft-standard-WSL2, x86_64 /
+  12 logical processors / Intel Core i5-11400H / 15.5 GiB
+- Filesystem: ext4 (`/dev/sdd`, root), 4096 bytes block, warm cache
+- Privilege: standard user
+- dskr: 0.7.1 (`66cdde9`) vs `perf/engine-improvements` (`485d277`)
+- Command:
+  `BENCH_REPEATS=5 BENCH_SIZES="100000 1000000" BENCH_FILES_PER_DIR=1000 DSKR_BIN=<bin> scripts/bench.sh`
+- Result: medians of 5 runs (warmup 1), empty files, 1,000 files per directory
+
+  | Files | Binary | wall (ms) | Peak RSS (MiB) | CPU (s) |
+  |---:|---|---:|---:|---:|
+  | 100,000 | baseline | 87 | 20.8 | 0.28 |
+  | 100,000 | improved | 65 | 18.2 | 0.23 |
+  | 1,000,000 | baseline | 498 | 148.1 | 2.72 |
+  | 1,000,000 | improved | 462 | 124.8 | 2.42 |
+
+- Deltas (baseline -> improved):
+  - 100,000: wall -25.3%, peak RSS -2.64 MiB (-12.7%), CPU -0.05 s
+  - 1,000,000: wall -7.2%, peak RSS -23.3 MiB (-15.7%), CPU -0.30 s
+- Notes:
+  - `scripts/bench.sh` writes `# commit=` from the repository that runs the
+    script, so the baseline TSV also shows `485d277`. The baseline binary was
+    built at `66cdde9` in a separate worktree.
+  - One improved 100,000 run sampled `cpu_s=0` (the last tick was missed);
+    the median is unaffected.
+  - The baseline 1,000,000 peak RSS (148.1 MiB) matches the existing
+    `BENCHMARKS` record for 0.7.1. The baseline 100,000 peak is 20.8 MiB
+    versus 18.6 MiB in that record; the fixture shape or environment may
+    differ, so use the same-run A/B for comparisons.
+  - The wall gain at 100,000 is consistent with removing the completion
+    poll (up to 50 ms); the 1,000,000 gain is consistent with removing the
+    per-entry `Control` mutex. Both are hypotheses, not isolated
+    measurements.
+  - `-cancel` was not measured. Its `wall_ms` would be process-exit time,
+    not cooperative cancellation.
+- Limitations: WSL2 / ext4 only. Windows NTFS numbers use a different output
+  format and OS, so they are not directly comparable.
+- Logs: not committed (TSV under `<home>`, gitignored).
+
 ## 2026-12-10 - dskr 0.7.1
 
 - Environment: WSL2, Debian GNU/Linux 13 (trixie), kernel 6.18.58.1-microsoft-standard-WSL2, x86_64
