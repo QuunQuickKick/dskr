@@ -24,6 +24,17 @@ pub const MAX_RECORDED_ERRORS: usize = 1000;
 /// (ファイルはバッチで直接ツリーへ追加する)。メモリ上限の目安は max_nodes。
 pub const MAX_NODES_DEFAULT: u64 = 5_000_000;
 
+/// 1 ディレクトリ分のバッチをツリーへ登録する上限。
+///
+/// 上限未満のディレクトリは従来どおり 1 回だけ登録される (順序も不変)。
+/// 上限を超える巨大ディレクトリだけが走査の途中で flush されるため、
+/// ピーク RSS と Tree Mutex の保持時間が有界になる。
+#[cfg(not(test))]
+const BATCH_FLUSH_LIMIT: usize = 4096;
+/// 単体テストでは小さい値で途中 flush を再現する。
+#[cfg(test)]
+const BATCH_FLUSH_LIMIT: usize = 64;
+
 /// ロック取得。poison されていても中身を取り出して継続する
 /// (ワーカーのパニックで全体が連鎖停止しないように)。
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -781,6 +792,12 @@ fn process_dir(
                 break;
             }
         }
+        // 巨大ディレクトリでもバッチを有界に保つ。上限に達していたら
+        // ここまでの分を登録してから次のエントリへ進む。
+        if batch.len() >= BATCH_FLUSH_LIMIT && !sh.flush_batch(node, &mut batch) {
+            // ノード上限に達した (親の truncated は push_locked が立てる)。
+            break;
+        }
         #[cfg(test)]
         let entry_result = if readdir_fault::should_fail(&path) {
             Err(std::io::Error::other("injected readdir error"))
@@ -1022,35 +1039,8 @@ fn process_dir(
         }
     }
 
-    if !batch.is_empty() {
-        let mut links: Vec<(u32, (u64, u64))> = Vec::new();
-        {
-            let mut t = lock(&sh.tree);
-            for (n, hardlink, identity) in batch {
-                match sh.push_locked(&mut t, node, n) {
-                    Some(idx) => {
-                        if sh.cfg.collect_identity() {
-                            if let Some(identity) = identity {
-                                if identity.id.is_known() {
-                                    t.set_id(idx, identity.id, identity.link_like);
-                                }
-                            }
-                        }
-                        if let Some(key) = hardlink {
-                            links.push((idx, key));
-                        }
-                    }
-                    None => break,
-                }
-            }
-        }
-        if !links.is_empty() {
-            let mut groups = lock(&sh.hardlink_groups);
-            for (idx, key) in links {
-                groups.entry(key).or_default().push(idx);
-            }
-        }
-    }
+    // 残りを登録する。上限超過で打ち切られていれば batch は空になっている。
+    sh.flush_batch(node, &mut batch);
 }
 
 /// 分類結果をキャッシュへ first-wins で格納する。
@@ -1074,6 +1064,48 @@ fn store_fs_info(
 }
 
 impl Shared {
+    /// バッチをツリーへ登録する。ノード上限に達した場合は false。
+    ///
+    /// Tree Mutex はバッチ単位で 1 回だけ取る。上限で打ち切った場合、
+    /// 残りのバッチは破棄される (呼び出し元は走査を止める)。
+    fn flush_batch(&self, parent: u32, batch: &mut Vec<PendingNode>) -> bool {
+        if batch.is_empty() {
+            return true;
+        }
+        let mut links: Vec<(u32, (u64, u64))> = Vec::new();
+        let mut complete = true;
+        {
+            let mut t = lock(&self.tree);
+            for (n, hardlink, identity) in batch.drain(..) {
+                match self.push_locked(&mut t, parent, n) {
+                    Some(idx) => {
+                        if self.cfg.collect_identity() {
+                            if let Some(identity) = identity {
+                                if identity.id.is_known() {
+                                    t.set_id(idx, identity.id, identity.link_like);
+                                }
+                            }
+                        }
+                        if let Some(key) = hardlink {
+                            links.push((idx, key));
+                        }
+                    }
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if !links.is_empty() {
+            let mut groups = lock(&self.hardlink_groups);
+            for (idx, key) in links {
+                groups.entry(key).or_default().push(idx);
+            }
+        }
+        complete
+    }
+
     /// 未処理タスク数を 1 減らす。
     ///
     /// 0 への遷移を観測したスレッドだけが待機側を起こす。待機側は
@@ -1762,6 +1794,44 @@ mod tests {
             "キャンセルから復帰まで {:?} かかりました",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn huge_directory_is_flushed_in_batches_without_losing_nodes() {
+        let dir = tempdir().unwrap();
+        let total = 200u32;
+        for i in 0..total {
+            fs::write(dir.path().join(format!("f{i:04}")), b"x").unwrap();
+        }
+        let out = run(
+            cfg(dir.path()),
+            Arc::new(Progress::new()),
+            Arc::new(Control::new()),
+        );
+        assert!(!out.cancelled);
+        assert!(!out.truncated);
+        let root = out.tree.node(out.tree.root);
+        assert_eq!(root.children.len(), total as usize, "全ファイルが登録される");
+        assert_eq!(root.file_count, u64::from(total));
+        assert_eq!(out.entries, u64::from(total));
+        // 途中 flush で同じノードが二重登録されていないこと。
+        let mut seen = root.children.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), total as usize);
+    }
+
+    #[test]
+    fn batch_flush_stops_at_max_nodes() {
+        let dir = tempdir().unwrap();
+        for i in 0..200u32 {
+            fs::write(dir.path().join(format!("f{i:04}")), b"x").unwrap();
+        }
+        let mut c = cfg(dir.path());
+        c.max_nodes = 120;
+        let out = run(c, Arc::new(Progress::new()), Arc::new(Control::new()));
+        assert!(out.truncated);
+        assert!(out.tree.nodes.len() <= 120);
     }
 
     #[test]
