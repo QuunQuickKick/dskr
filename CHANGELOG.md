@@ -23,6 +23,9 @@
   全ノードが持っていた `Vec<u32>` (24 バイト) をなくし、1,000,000 ファイルで
   `Node` 本体が約 112 MiB から約 88 MiB になります (実測値は環境依存)。
   ファイルは子リストの探索をスキップするため、集計の走査コストは増えません。
+- ファイル名をチャンク式アリーナに移し、`Node` を 88 バイトから 80 バイトに
+  しました。名前ごとの個別確保がなくなり、大量ファイル時のメモリと
+  アロケータ負荷を削減します。
 - ハードリンクの計上状態とノード一覧を 1 つの `HashMap` に統合しました。
 
 ### ドキュメント
@@ -42,6 +45,10 @@
   (`66cdde9`) と比較しました。1,000,000 ファイルの最大 RSS は
   148.1 MiB → 124.8 MiB、wall は 498 ms → 462 ms、CPU は 2.72 s →
   2.42 s でした。詳細は [docs/verification/wsl.md](docs/verification/wsl.md)。
+- Windows 11 / ローカル NTFS で、名前 Arena 適用前後の 1,000,000 ファイルを
+  比較し、最大 RSS が 115.1 MiB → 96.4 MiB になりました。wall と CPU は
+  誤差範囲です。詳細は
+  [docs/verification/windows.md](docs/verification/windows.md)。
 
 ## [0.7.1](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.1) (2026-12-11)
 
