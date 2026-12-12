@@ -1,5 +1,51 @@
 # WSL
 
+## 2026-12-12 - Linux musl 走査の pure Rust 高速化
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB
+- Filesystem: ext4 (`/dev/sdd`), 4096 bytes block, warm cache
+- Privilege: 標準ユーザー
+- dskr: `perf/pure-rust-reader` (`1299f73`)、Linux musl release build。
+  ベンチマーク用バイナリの SHA256
+  `eddc9da6ecd159524f8f911c1df26b50032f6f0a4d8cae7146c5adff25955096`
+- Command: `RUSTUP_TOOLCHAIN=1.100.1 cargo build --release --locked --target x86_64-unknown-linux-musl`
+  で作成したバイナリを `scripts/bench.sh` で 5 回中央値 (warmup 1)。
+  100,000 ファイル (100 files/dir, 1 KiB)、
+  1,000,000 空ファイル (1,000 files/dir)、隠し 100,000 個
+  (1,000 files/dir, すべてドット始まり)
+- Result: PASS
+
+  | 段階 | 100k wall | 1M wall | 隠し 100k | 100k CPU | 1M CPU |
+  |---|---:|---:|---:|---:|---:|
+  | baseline musl (std) | 367 ms | 3,305 ms | 363 ms | 2.23 s | 20.31 s |
+  | Phase 1: getdents64 | 262 ms | 2,180 ms | 242 ms | 1.28 s | 11.00 s |
+  | Phase 2: PathBuf 再利用 | 209 ms | 1,428 ms | 172 ms | 0.60 s | 4.85 s |
+  | Phase 3: 借用名 + arena + batch 再利用 | 144 ms | 1,138 ms | 127 ms | 0.32 s | 3.08 s |
+  | glibc reference | 64 ms | 400 ms | 48 ms | 0.21 s | 1.96 s |
+
+  - 隠しファイル `--exclude-hidden`: musl 19 ms / glibc 19 ms。
+  - 最大 RSS: 100k 10.4 MiB、1M 86.4 MiB (glibc 12.8 / 88.3 MiB)。
+  - スレッドスケーリング (100k, musl): `-j 1` 238 ms / `-j 4` 144 ms /
+    `-j 12` 144 ms。
+  - `getdents64` 回数 (100k): 2,002 (glibc と同じ)。`lstat` は 101,000。
+  - 比較用の mimalloc ブランチ (`perf/musl-mimalloc`) は 100k 130 ms /
+    1M 1,116 ms / 隠し 100k 130 ms、RSS 11.3 / 88.8 MiB。pure Rust は
+    1M でほぼ同等、100k で約 10% 遅いが、C 依存と第三者ライセンスが不要。
+  - 検証: `cargo test` (host / musl)、`cargo clippy --all-targets`
+    (host / musl)、`cargo +1.85.0 check` (host / musl)、
+    `cargo fmt --check`、`scripts/build-linux.sh --all`、
+    `scripts/verify-linux-packages.sh` - PASS
+- Not run: Linux ネイティブ / macOS / Windows 実機、CI、cold cache、
+  sudo が必要な mount / FUSE 実機テスト
+- Limitations: WSL2 / ext4 のこのホスト固有。custom reader は Linux musl
+  のみで、glibc / macOS / Windows は std 経路。glibc との差は残る
+  (100k 144 vs 64 ms、1M 1.14 vs 0.40 s)。残差は musl malloc のロック、
+  tree の確保・ロック、`lstat` と `statx` の差による。
+- Logs: not committed (`local/logs/phase1-*`、`phase1b-*`、`phase2a-*`、
+  `phase3-*`、`phase3b-*`、`phase3c-*`、`phase3d-*`)
+
 ## 2026-12-12 - 0.7.3 スクリーンショット更新
 
 - Environment: WSL2, Debian GNU/Linux 13 (trixie), Xvfb + xterm

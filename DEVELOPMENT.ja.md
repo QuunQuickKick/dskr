@@ -532,6 +532,9 @@ universal2、Windows の zip も CI で作成・検証します。Windows ラン
 検査します。Linux のテストジョブでは tmpfs / bind mount、読み取り専用の
 tmpfs と bind mount、loop デバイスとイメージファイル上の ntfs-3g も
 用意します。ntfs-3g のフィクスチャは `/dev/fuse` がない場合は省略します。
+Linux のジョブでは、musl ターゲットの依存グラフ、MSRV 1.85 の musl
+チェック、静的 musl バイナリの network client symbol 検査も行います
+(musl libc 由来の `sendto` / `recvfrom` は除外)。
 
 ## 関連ドキュメント
 

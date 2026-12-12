@@ -541,7 +541,9 @@ network syscall is present, and that `remove_dir_all` is allowed only in
 `src/recursive_delete.rs`. On Linux, the test job also prepares tmpfs / bind
 mounts, read-only tmpfs and bind mounts, and ntfs-3g mounts backed by a loop
 device and by an image file. The ntfs-3g fixtures are skipped when `/dev/fuse`
-is unavailable.
+is unavailable. The Linux jobs also check the musl target dependency graph,
+run an MSRV 1.85 musl check, and reject network client symbols in the static
+musl binary (`sendto` / `recvfrom` from musl libc are allowed).
 
 ## Related documents
 

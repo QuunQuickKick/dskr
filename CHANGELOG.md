@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+### 変更
+
+- Linux musl のディレクトリ走査を `getdents64` と 64 KiB のワーカー
+  再利用バッファに変更しました。ファイル名はワーカーローカルの arena に
+  置き、子パス `PathBuf` とバッチも再利用することで、1 エントリあたりの
+  ヒープ確保を削減しています。glibc / macOS / Windows は従来の std 経路の
+  ままです。WSL2 の 100,000 ファイルで wall 367 ms → 144 ms、
+  1,000,000 ファイルで 3.31 s → 1.14 s、隠しファイル 100,000 個で
+  363 ms → 127 ms になりました。
+
 ## [0.7.3](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.3) (2026-12-12)
 
 ### 修正
