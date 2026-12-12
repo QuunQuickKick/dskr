@@ -1,5 +1,27 @@
 # CI
 
+## 2026-12-12 - dskr 0.7.4
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #22) and Release (tag `v0.7.4`)
+- Runs: `48986862474` (CI), `48987069316` (Release)
+- Commit: `8221855` (release merge), `99d7159` (version bump)
+- Result: CI 10 / 10 jobs PASS; Release workflow PASS
+  - `lint` (including `--features probe`, musl dependency check, and static
+    musl network symbol check)
+  - `msrv` (including the musl target check)
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`
+  - `linux-packages` / `macos-packages`
+  - `windows-build-script` / `windows-unc-error-handling` / `windows-unc-smoke`
+  - The Ubuntu test job ran the tmpfs / bind / read-only / ntfs-3g mount
+    fixtures and passed.
+  - Release assets: Linux tar.gz / .deb / .rpm, macOS universal2 tar.gz,
+    Windows zip, each with SHA-256
+- Notes: release notes use the template (Japanese body with the supported
+  environment first, plus an English summary). The notes include the 0.7.4
+  static musl and local glibc measurements.
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-12 - dskr 0.7.3
 
 - Environment: GitHub Actions
