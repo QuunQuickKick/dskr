@@ -181,6 +181,6 @@ jobs:
             gh release upload "$tag" dist/* --clobber
             echo "既存リリースに成果物を追加しました: $tag"
           else
-            gh release create "$tag" --title "$tag" --generate-notes dist/*
+            gh release create "$tag" --title "dskr $tag" --generate-notes dist/*
             echo "リリースを作成しました: $tag"
           fi
