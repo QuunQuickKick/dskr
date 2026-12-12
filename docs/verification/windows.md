@@ -1,5 +1,36 @@
 # Windows
 
+## 2026-12-13 - v0.7.4 の gdu / dua 比較ベンチマーク
+
+- Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 31.7 GiB
+- Filesystem: local NTFS (4096 bytes/cluster), warm cache
+- Privilege: standard user
+- dskr: 0.7.4 (`dskr-0.7.4-windows-x86_64.zip`, SHA-256 検証済み)
+- Tools: gdu 6.0.0 / dua 3.1.1 (利用者が導入。同梱・自動導入はしない)
+- Command:
+  `scripts\bench-windows.ps1 -Bin <release>\dskr.exe -Label v0.7.4 -Sizes 100000,1000000 -Repeats 5 -Warmup 1 -Tools gdu,dua -Strict -Commit v0.7.4`
+- Defender: real-time protection on, no exclusion
+- Result: 空ファイル、1 ディレクトリ 1,000 ファイル、5 回の中央値
+
+  | Files | Tool | wall (ms) | Peak working set (MiB) | CPU (s) |
+  |---:|---|---:|---:|---:|
+  | 100,000 | dskr 0.7.4 | 1,492 | 20.5 | 8.83 |
+  | 100,000 | gdu | 93 | 28.8 | 0.22 |
+  | 100,000 | dua | 47 | 16.3 | 0.09 |
+  | 1,000,000 | dskr 0.7.4 | 14,269 | 96.4 | 90.64 |
+  | 1,000,000 | gdu | 249 | 35.2 | 1.45 |
+  | 1,000,000 | dua | 126 | 69.3 | 1.00 |
+
+- dskr は 0.7.1 の記録 (1M: 14,351 ms / 96.4 MiB / 89.11 s) と同程度で、
+  性能回帰はありません。この環境では gdu / dua が大幅に速く、dskr は
+  NTFS の割当サイズと FileId を取るためのファイル単位のハンドルが支配的です。
+- 未実施: cold cache、Defender 除外、ncdu / du (Windows ネイティブに標準なし)。
+- 制限: 値は環境依存で、Linux の数値と直接比較できません。この実行では
+  ハーネス改修でフィクスチャ直下の `.ready` を外したため、旧記録より走査対象が
+  1 ファイル少ない条件です。
+- Logs: not committed (under `%TEMP%\dskr-bench`; TSV is gitignored).
+
 ## 2026-12-12 - 単一ハンドル走査の検証 (不採用)
 
 - Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /

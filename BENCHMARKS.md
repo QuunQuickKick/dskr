@@ -16,6 +16,7 @@ environment-dependent.
 | 2026-12-12 | 1,000,000 files, 0 B and 1 KiB (warm cache, Linux ext4, static musl) | dskr 0.7.4: 763–795 ms / 85 MiB / cancel 6 ms; gdu 0.39–0.40 s / 623–629 MiB; du 1.04–1.15 s; ncdu 1.09–1.23 s; dua 4.06–4.36 s; local glibc build: 316 ms |
 | 2026-12-12 | 100,000 hidden files (warm cache, Linux ext4, static musl) | dskr 0.7.4: 86 ms / 10.3 MiB; `--exclude-hidden`: 19 ms / 2.6 MiB |
 | 2026-12-13 | 7 filesystems × 6 fixture patterns (1,000–10,000 files) | dskr 0.7.4: 23–47 ms at 10k on vfat/exFAT/XFS/Btrfs (1 KiB); ntfs-3g 752 ms; on ntfs-3g dua 577 ms, gdu 921 ms, du 1,266 ms |
+| 2026-12-13 | 1,000,000 files, 0 B (warm cache, Windows 11 NTFS) | dskr 0.7.4: 14.3 s / 96 MiB; gdu 6.0.0: 249 ms / 35 MiB; dua 3.1.1: 126 ms / 69 MiB |
 
 ## Comparison run on 2026-12-12 (v0.7.4)
 
@@ -311,21 +312,61 @@ so large-data results do not silently lack cross-tool numbers.
 ## Windows (PowerShell)
 
 For native Windows measurements, use `scripts\bench-windows.ps1`. It creates
-empty-file fixtures and measures wall time, peak working set, and CPU time.
+empty-file fixtures and measures wall time, peak working set, and CPU time for
+dskr and, when installed, gdu / dua.
 
 ```powershell
 cargo build --release --locked
 scripts\bench-windows.ps1 -CreateOnly -Sizes 100000,1000000
 scripts\bench-windows.ps1 -Bin <baseline>.exe,<improved>.exe `
     -Label baseline,improved -Sizes 100000,1000000
+scripts\bench-windows.ps1 -Sizes 1000000 -Tools gdu,dua -Strict
 ```
 
 When several `-Bin` values are given, they run in order within each repetition
-(interleaved A/B). The TSV output records OS, CPU, threads, memory, filesystem,
-Defender state, and each binary's version and SHA-256 as `#` comments. Absolute
-paths are not printed. It runs the warmup and then the requested number of
-repetitions (default 5) and prints medians. Cold cache and Defender exclusions
-are not automated.
+(interleaved A/B); gdu / dua run at the end of each repetition. gdu and dua are
+looked up on `PATH` by default (`gdu -n`, `dua aggregate`) and skipped when not
+found. Use `-Tools @()` to compare only dskr, `-GduCmd` / `-DuaCmd` to change
+the commands, and `-Strict` to fail when a requested tool is missing or a
+measurement exits non-zero. Native Windows has no standard du / ncdu, so they
+are not part of this harness.
+
+The TSV output records OS, CPU, threads, memory, filesystem, Defender state,
+the fixture layout, the redacted base path, the dskr format and extra arguments,
+the commit, each binary's version and SHA-256, and each tool's version as `#`
+comments. Absolute paths are not printed. It runs the warmup and then the
+requested number of repetitions (default 5) and prints medians; use
+`-NoSummary` for TSV only. `-DskrFormat`, `-DskrArgs` (for example
+`--exclude-hidden`), `-HiddenRatio`, and `-HardlinkRatio` mirror the POSIX
+harness. The fixture marker is stored outside the scanned tree, and changing
+the fixture parameters regenerates it. Cold cache and Defender exclusions are
+not automated.
+
+### Windows comparison on 2026-12-13 (v0.7.4)
+
+Conditions: Windows 11 Home build 26300 / Intel Core i5-11400H / 12 threads /
+31.7 GiB / local NTFS / warm cache / Defender real-time protection on /
+median of 5 runs / 1,000 files per directory / empty files / release artifact
+`dskr-0.7.4-windows-x86_64.zip` (SHA-256 verified). Tools: gdu `6.0.0`,
+dua `3.1.1` (user-installed; not bundled).
+
+| Data | Tool | wall (ms) | peak working set (MiB) | CPU (s) |
+|---|---|---:|---:|---:|
+| 100,000 × 0 B | dskr | 1,492 | 20.5 | 8.83 |
+| | gdu | 93 | 28.8 | 0.22 |
+| | dua | 47 | 16.3 | 0.09 |
+| 1,000,000 × 0 B | dskr | 14,269 | 96.4 | 90.64 |
+| | gdu | 249 | 35.2 | 1.45 |
+| | dua | 126 | 69.3 | 1.00 |
+
+On Windows both external tools are much faster than dskr. dskr opens a handle
+per file to read the NTFS allocated size, volume serial, and file ID, and that
+dominates at 1,000,000 files. dskr's 1,000,000-file result is in the same range
+as the 0.7.1 measurement (14,351 ms / 96.4 MiB / 89.11 s), so there is no
+regression. gdu's peak working set (35 MiB) is far below the Linux gdu 5.25
+measurement (about 623 MiB); this run used gdu 6.0.0 in non-interactive mode,
+so the versions are not directly comparable. The values are
+environment-dependent; do not compare them directly with the Linux tables.
 
 ## Notes
 

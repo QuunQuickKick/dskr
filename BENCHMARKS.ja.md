@@ -15,6 +15,7 @@
 | 2026-12-12 | 1,000,000 ファイル (0 B と 1 KiB、warm cache, Linux ext4, static musl) | dskr 0.7.4: 763〜795 ms / 最大 RSS 85 MiB / キャンセル 6 ms、gdu 0.39〜0.40 秒 / 623〜629 MiB、du 1.04〜1.15 秒、ncdu 1.09〜1.23 秒、dua 4.06〜4.36 秒、ローカル glibc ビルド: 316 ms |
 | 2026-12-12 | 100,000 隠しファイル (warm cache, Linux ext4, static musl) | dskr 0.7.4: 86 ms / 10.3 MiB、`--exclude-hidden`: 19 ms / 2.6 MiB |
 | 2026-12-13 | loop イメージ上の 7 ファイルシステム × 6 パターン (1,000〜10,000 ファイル) | dskr 0.7.4: 10k で vfat/exFAT/XFS/Btrfs は 23〜47 ms (1 KiB)、ntfs-3g は 752 ms、ntfs-3g の dua は 577 ms、gdu は 921 ms、du は 1,266 ms |
+| 2026-12-13 | 1,000,000 ファイル、0 B (warm cache、Windows 11 NTFS) | dskr 0.7.4: 14.3 秒 / 96 MiB、gdu 6.0.0: 249 ms / 35 MiB、dua 3.1.1: 126 ms / 69 MiB |
 
 ## 2026-12-12 の比較測定 (v0.7.4)
 
@@ -290,20 +291,59 @@ gdu / dua / ncdu は同梱せず、自動インストールもしません。既
 ## Windows (PowerShell)
 
 Windows ネイティブでは `scripts\bench-windows.ps1` を使います。空ファイルの
-フィクスチャを作り、wall time / 最大ワーキングセット / CPU 時間を測ります。
+フィクスチャを作り、dskr と、見つかれば gdu / dua の wall time /
+最大ワーキングセット / CPU 時間を測ります。
 
 ```powershell
 cargo build --release --locked
 scripts\bench-windows.ps1 -CreateOnly -Sizes 100000,1000000
 scripts\bench-windows.ps1 -Bin <baseline>.exe,<improved>.exe `
     -Label baseline,improved -Sizes 100000,1000000
+scripts\bench-windows.ps1 -Sizes 1000000 -Tools gdu,dua -Strict
 ```
 
 `-Bin` を複数指定すると、同じ回の中で順番に実行します (A/B を交互に測る)。
+gdu / dua は各回の末尾で測ります。既定では `PATH` 上の gdu / dua を
+(`gdu -n`、`dua aggregate` で) 呼び出し、見つからない場合はスキップします。
+`-Tools @()` で dskr のみ、`-GduCmd` / `-DuaCmd` でコマンド変更、
+`-Strict` でツール欠落や 0 以外の終了をエラーにできます。Windows ネイティブには
+標準の du / ncdu がないため、このハーネスの比較対象には含めません。
+
 出力は TSV で、OS・CPU・スレッド数・メモリ・ファイルシステム・Defender の
-状態・dskr のバージョンと SHA-256 を `#` コメントに記録します。絶対パスは
-出力しません。ウォームアップの後に指定回数 (既定 5) 測り、中央値を表示します。
+状態・フィクスチャの形・伏せ字にした base パス・dskr の出力形式と追加引数・
+コミット・各バイナリのバージョンと SHA-256・各ツールのバージョンを `#`
+コメントに記録します。絶対パスは出力しません。ウォームアップの後に指定回数
+(既定 5) 測り、中央値を表示します。TSV だけが必要なときは `-NoSummary` を
+使います。`-DskrFormat`、`-DskrArgs` (例 `--exclude-hidden`)、
+`-HiddenRatio`、`-HardlinkRatio` は POSIX 版と同様に使えます。フィクスチャの
+マーカーは走査対象の外に置き、パラメータが変わったら作り直します。
 cold cache と Defender の除外は自動化しません。
+
+### 2026-12-13 の Windows 比較 (v0.7.4)
+
+条件: Windows 11 Home build 26300 / Intel Core i5-11400H / 12 スレッド /
+31.7 GiB / ローカル NTFS / warm cache / Defender リアルタイム保護有効 /
+5 回の中央値 / 1 ディレクトリ 1,000 ファイル / 空ファイル / リリース成果物
+`dskr-0.7.4-windows-x86_64.zip` (SHA-256 検証済み)。ツール: gdu `6.0.0`、
+dua `3.1.1` (利用者が導入したもので同梱しない)。
+
+| データ | ツール | wall (ms) | 最大ワーキングセット (MiB) | CPU (s) |
+|---|---|---:|---:|---:|
+| 100,000 × 0 B | dskr | 1,492 | 20.5 | 8.83 |
+| | gdu | 93 | 28.8 | 0.22 |
+| | dua | 47 | 16.3 | 0.09 |
+| 1,000,000 × 0 B | dskr | 14,269 | 96.4 | 90.64 |
+| | gdu | 249 | 35.2 | 1.45 |
+| | dua | 126 | 69.3 | 1.00 |
+
+Windows では外部ツールの方が大幅に速い結果でした。dskr は NTFS の割当サイズ・
+ボリュームシリアル・FileId を取るためファイルごとにハンドルを開き、
+1,000,000 ファイルではそのコストが支配的になります。dskr の 1,000,000
+ファイルの結果は 0.7.1 の記録 (14,351 ms / 96.4 MiB / 89.11 s) と同程度で、
+回帰はありません。gdu の最大ワーキングセット (35 MiB) は Linux の gdu 5.25 の
+記録 (約 623 MiB) より大幅に小さいですが、この実行は gdu 6.0.0 の非対話
+モードであり、バージョン間の直接比較はできません。値は環境依存であり、
+Linux の表と直接比較しないでください。
 
 ## 注意
 
