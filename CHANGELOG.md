@@ -30,6 +30,11 @@
   Backspace も同じ扱いにしました。
 - Ctrl/Alt/Super/Hyper/Meta 付きの文字キーを、通常画面のショートカットや
   文字入力として扱わないようにしました (Shift は除く)。
+- TUI のヘルプを実行時のオプションとルートに合わせて構築するようにしました。
+  `--allow-delete` がないときは `d` と削除手順を表示せず、必要なフラグを
+  案内します。`--allow-recursive-delete` の有無で再帰削除の説明を切り替え、
+  削除できないルートではその旨を表示します。割当サイズを取得できない
+  ルートでは `a` の説明を省きます。
 
 ## [0.7.2](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.2) (2026-12-12)
 

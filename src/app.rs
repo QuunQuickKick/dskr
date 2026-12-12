@@ -541,6 +541,19 @@ impl App {
         )
     }
 
+    /// 実行時のオプションとルートに合わせたヘルプ行。
+    pub(crate) fn help_lines(&self) -> Vec<&'static str> {
+        crate::l10n::tui::help_lines(
+            self.locale,
+            crate::l10n::tui::HelpOptions {
+                allow_delete: self.allow_delete,
+                allow_recursive_delete: self.allow_recursive_delete,
+                delete_blocked: self.delete_blocked_reason.is_some(),
+                metric_toggle_enabled: self.show_allocated || self.alloc_collected,
+            },
+        )
+    }
+
     fn enter(&mut self) {
         if self.scanning {
             return;

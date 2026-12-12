@@ -684,7 +684,8 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 
 fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Clear, area);
-    let lines: Vec<Line<'static>> = crate::l10n::tui::help_lines(app.locale)
+    let lines: Vec<Line<'static>> = app
+        .help_lines()
         .into_iter()
         .map(|text| Line::from(fit_width(text, area.width.saturating_sub(4) as usize)))
         .collect();
@@ -1813,9 +1814,55 @@ mod tests {
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
             assert!(compact.contains("キー操作"));
         }
-        assert!(crate::l10n::tui::help_lines(crate::locale::Locale::Ja)
-            .iter()
-            .any(|l| l.contains("削除")));
+        let options = crate::l10n::tui::HelpOptions {
+            allow_delete: true,
+            allow_recursive_delete: false,
+            delete_blocked: false,
+            metric_toggle_enabled: true,
+        };
+        assert!(
+            crate::l10n::tui::help_lines(crate::locale::Locale::Ja, options)
+                .iter()
+                .any(|l| l.contains("削除"))
+        );
+    }
+
+    #[test]
+    fn help_matches_delete_and_metric_state() {
+        let mut app = en_app();
+        app.scanning = false;
+        app.mode = Mode::Help;
+        app.allow_delete = false;
+        app.show_allocated = false;
+        app.alloc_collected = false;
+
+        let text = render(&mut app, 100, 40);
+        assert!(text.contains("--allow-delete"), "{text}");
+        assert!(!text.contains("Delete selection"), "{text}");
+        assert!(!text.contains("Total kind"), "{text}");
+        assert!(text.contains("Allocated size is unavailable"), "{text}");
+
+        app.allow_delete = true;
+        app.show_allocated = true;
+        app.alloc_collected = true;
+        let text = render(&mut app, 100, 40);
+        assert!(text.contains("Delete selection"), "{text}");
+        assert!(text.contains("Total kind"), "{text}");
+        assert!(text.contains("--allow-recursive-delete"), "{text}");
+        assert!(!text.contains("type delete"), "{text}");
+
+        app.allow_recursive_delete = true;
+        let text = render(&mut app, 100, 40);
+        assert!(text.contains("type delete"), "{text}");
+        assert!(text.contains("OS-standard recursive deletion"), "{text}");
+
+        app.delete_blocked_reason = Some(crate::delete::DeleteBlockReason::NetworkProfile);
+        let text = render(&mut app, 100, 40);
+        assert!(
+            text.contains("Deletion is unavailable for this root"),
+            "{text}"
+        );
+        assert!(!text.contains("Files: y"), "{text}");
     }
 
     #[test]
