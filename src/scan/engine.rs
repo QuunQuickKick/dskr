@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Sender};
 
+use super::dir_reader::{DirReader, EntryKind};
 use super::node::{FileId, Node, Tree};
 use super::platform;
 use crate::oserror::OsError;
@@ -944,6 +945,9 @@ fn node_path(tree: &Tree, idx: u32) -> PathBuf {
 }
 
 fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usize) {
+    // Linux の getdents64 用バッファ。ディレクトリごとに確保せず、
+    // ワーカー内で再利用する。
+    let mut dir_buf: Vec<u8> = Vec::new();
     loop {
         if sh.control.state() == ControlState::Cancelling {
             break;
@@ -963,7 +967,7 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usiz
                 // パニックしても pending を取りこぼさず、ワーカーも継続する
                 let guard = PendingGuard(&sh);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    process_dir(&sh, path, node, depth, identity, worker_id)
+                    process_dir(&sh, path, node, depth, identity, worker_id, &mut dir_buf)
                 }));
                 drop(guard);
                 if result.is_err() {
@@ -983,7 +987,7 @@ impl Drop for PendingGuard<'_> {
     }
 }
 
-fn is_excluded(excludes: &[String], name: &OsString) -> bool {
+fn is_excluded(excludes: &[String], name: &OsStr) -> bool {
     if excludes.is_empty() {
         return false;
     }
@@ -998,6 +1002,7 @@ fn process_dir(
     depth: u16,
     parent_identity: IdentityScope,
     worker_id: usize,
+    dir_buf: &mut Vec<u8>,
 ) {
     #[cfg(not(feature = "probe"))]
     let _ = worker_id;
@@ -1014,7 +1019,7 @@ fn process_dir(
         return;
     }
 
-    let rd = match fs::read_dir(&path) {
+    let mut rd = match DirReader::open(&path, dir_buf) {
         Ok(rd) => rd,
         Err(e) => {
             sh.record_error(
@@ -1030,7 +1035,7 @@ fn process_dir(
 
     let mut batch: Vec<PendingNode> = Vec::new();
 
-    for entry_result in rd {
+    while let Some(entry_result) = rd.next() {
         if sh.control.state() == ControlState::Cancelling {
             break;
         }
@@ -1072,27 +1077,34 @@ fn process_dir(
         #[cfg(feature = "probe")]
         probe::worker_entry(worker_id);
 
-        let name = entry.file_name();
-        if sh.cfg.skip_hidden && platform::is_hidden_name(&name) {
+        let name = entry.name();
+        if sh.cfg.skip_hidden && platform::is_hidden_name(name) {
             continue;
         }
-        if is_excluded(&sh.cfg.excludes, &name) {
+        if is_excluded(&sh.cfg.excludes, name) {
             continue;
         }
-        let child_path = path.join(&name);
-        let ft = match entry.file_type() {
-            Ok(t) => t,
-            Err(e) => {
-                sh.record_error(
-                    &child_path,
-                    ScanErrorKind::FileTypeFailed {
-                        source: OsError::from_io(&e),
-                    },
-                    Some(node),
-                );
-                continue;
+        let child_path = path.join(name);
+        let mut kind = entry.kind();
+        let mut pre_md = None;
+        if kind == EntryKind::Unknown {
+            match entry.metadata(&child_path) {
+                Ok(md) => {
+                    kind = EntryKind::from_metadata(&md);
+                    pre_md = Some(md);
+                }
+                Err(e) => {
+                    sh.record_error(
+                        &child_path,
+                        ScanErrorKind::FileTypeFailed {
+                            source: OsError::from_io(&e),
+                        },
+                        Some(node),
+                    );
+                    continue;
+                }
             }
-        };
+        }
 
         // max_depth を超えるエントリ (ファイル・ディレクトリ・リンク) は作らない
         if sh.cfg.max_depth.is_some_and(|m| depth + 1 > m) {
@@ -1102,25 +1114,29 @@ fn process_dir(
 
         #[cfg(feature = "probe")]
         probe::meta_call();
-        let md = match entry.metadata() {
-            Ok(m) => m,
-            Err(e) => {
-                sh.record_error(
-                    &child_path,
-                    ScanErrorKind::MetadataFailed {
-                        source: OsError::from_io(&e),
-                    },
-                    Some(node),
-                );
-                continue;
-            }
+        let md = match pre_md {
+            Some(md) => md,
+            None => match entry.metadata(&child_path) {
+                Ok(m) => m,
+                Err(e) => {
+                    sh.record_error(
+                        &child_path,
+                        ScanErrorKind::MetadataFailed {
+                            source: OsError::from_io(&e),
+                        },
+                        Some(node),
+                    );
+                    continue;
+                }
+            },
         };
+        let name = entry.into_name();
         if sh.cfg.skip_hidden && platform::has_hidden_or_system_attribute(&md) {
             continue;
         }
         let is_reparse = platform::is_reparse_point(&md);
 
-        if ft.is_dir() && !ft.is_symlink() && !is_reparse {
+        if kind.is_dir() && !kind.is_symlink() && !is_reparse {
             if sh.cfg.skip_pseudo && path::is_pseudo_path(&child_path) {
                 continue;
             }
@@ -1167,7 +1183,7 @@ fn process_dir(
             continue;
         }
 
-        if ft.is_file() {
+        if kind.is_file() {
             let child_identity = sh.identity_scope(&child_path, &md, parent_identity);
             sh.add_file(
                 &mut batch,
@@ -1188,7 +1204,7 @@ fn process_dir(
         let leaf_id = sh.identity(
             &md,
             &child_path,
-            ft.is_symlink() || is_reparse,
+            kind.is_symlink() || is_reparse,
             parent_identity.allowed,
         );
         let leaf = || {
@@ -1199,7 +1215,7 @@ fn process_dir(
                 leaf_id,
             )
         };
-        if (ft.is_symlink() || is_reparse) && sh.cfg.follow_links {
+        if (kind.is_symlink() || is_reparse) && sh.cfg.follow_links {
             // 厳格モード (-x / --local-only) ではリンクを一切辿らない。
             // リンク先のメタデータ取得自体が別FS (ネットワーク等) への
             // アクセスになり得るため。
