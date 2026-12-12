@@ -10,7 +10,7 @@ use crate::format::{ellipsis, human_count, pct, sanitize_display};
 use crate::path::short_path_display;
 use crate::recursive_delete::RecursiveDeleteRisk;
 use crate::scan::node::{NodeKind, Tree};
-use crate::sort::SortField;
+use crate::sort::{SortDir, SortField};
 use crate::timefmt;
 
 const SELECTED_BG: Color = Color::Rgb(45, 50, 70);
@@ -610,7 +610,17 @@ fn footer_hints(app: &App, width: usize) -> String {
         };
     }
 
-    let sort = app.sort_label();
+    let sort_field = crate::l10n::tui::sort_field_label(app.locale, app.sort_field);
+    let sort_dir = match app.sort_dir {
+        SortDir::Asc => labels.sort_asc,
+        SortDir::Desc => labels.sort_desc,
+    };
+    let unit = crate::l10n::tui::size_display_label(
+        app.locale,
+        app.size_format.is_auto(),
+        &app.size_format.display_label(),
+    );
+    let system = app.size_format.system_label();
     let delete = if app.allow_delete {
         format!("[d]{} ", labels.delete_hint)
     } else {
@@ -618,19 +628,14 @@ fn footer_hints(app: &App, width: usize) -> String {
     };
     if width >= 110 {
         format!(
-            "[Enter]{} [h/BS]{} [j/k]{} [s]{}:{} [S]{} [u]{}:{} [U]IEC/SI [/]{} [E]{} [e]{} {delete}[?]{} [q]{}",
-            labels.open,
-            labels.up,
-            labels.move_hint,
+            "{} [s]{}:{} [S]{} [u]{}:{} [U]{} [/]{} [E]{} [e]{} {delete}[?]{} [q]{}",
+            labels.move_wide,
             labels.sort_hint,
-            sort,
-            labels.reverse,
+            sort_field,
+            sort_dir,
             labels.unit_hint,
-            crate::l10n::tui::size_display_label(
-                app.locale,
-                app.size_format.is_auto(),
-                &app.size_format.display_label(),
-            ),
+            unit,
+            system,
             labels.filter_hint,
             labels.errors_hint,
             labels.save_hint,
@@ -639,23 +644,22 @@ fn footer_hints(app: &App, width: usize) -> String {
         )
     } else if width >= 80 {
         format!(
-            "[Enter]{} [h/BS]{} [s]{} [S]{} [u]{} [U]IEC/SI [/]{} {delete}[?]{} [q]{}",
-            labels.open,
-            labels.up,
-            sort,
-            labels.reverse,
+            "{} [s]{} [S]{} [u]{} [U]{} [/]{} {delete}[?]{} [q]{}",
+            labels.move_compact,
+            sort_field,
+            sort_dir,
             labels.unit_hint,
+            system,
             labels.filter_hint,
             labels.help_hint,
             labels.quit_hint,
         )
     } else {
         format!(
-            "[Enter]{} [h/BS]{} [s]{} [S]{} [/]{} [?]{} [q]{}",
-            labels.open,
-            labels.up,
+            "{} [s]{} [S]{} [/]{} [?]{} [q]{}",
+            labels.move_compact,
             labels.sort_hint,
-            labels.reverse,
+            sort_dir,
             labels.filter_hint,
             labels.help_hint,
             labels.quit_hint,
@@ -1897,10 +1901,12 @@ mod tests {
     ///
     /// ratatui の Block が使う罫線 (U+2500..=U+257F) は、端末が1セルとして
     /// 扱う前提なので許可する (QTerminal は自前描画する)。
+    /// フッタの移動キーに使う矢印 (U+2190..=U+21FF) も許可する。フッタには
+    /// 罫線がないため、端末フォントで全角になっても右罫線を壊さない。
     fn assert_no_ambiguous_glyphs(text: &str, context: &str) {
         for ch in text.chars() {
             let cp = ch as u32;
-            if (0x2500..=0x257F).contains(&cp) {
+            if (0x2500..=0x257F).contains(&cp) || (0x2190..=0x21FF).contains(&cp) {
                 continue;
             }
             assert!(
@@ -2177,13 +2183,41 @@ mod tests {
     }
 
     #[test]
-    fn footer_uses_bs_label_and_fits_width() {
-        let mut app = test_app();
+    fn footer_uses_compact_movement_and_current_settings() {
+        let mut app = en_app();
         app.scanning = false;
         app.message = Some("x".repeat(300));
-        let text = render(&mut app, 60, 20);
-        assert!(text.contains("BS"));
-        assert!(!text.contains("⌫"));
+        let text = render(&mut app, 120, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[j/k]↑↓"), "{text}");
+        assert!(compact.contains("[h/l]←→"), "{text}");
+        assert!(compact.contains("[S]Desc"), "{text}");
+        assert!(compact.contains("[U]IEC"), "{text}");
+        assert!(!text.contains("⌫"), "{text}");
+
+        app.sort_dir = SortDir::Asc;
+        app.size_format.toggle_system();
+        let text = render(&mut app, 120, 24);
+        assert!(text.contains("[S]Asc"), "{text}");
+        assert!(text.contains("[U]SI"), "{text}");
+
+        app.sort_dir = SortDir::Desc;
+        app.size_format.toggle_system();
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[j/k]↑↓"), "{text}");
+        assert!(compact.contains("[h/l]←→"), "{text}");
+        assert!(compact.contains("[S]Desc"), "{text}");
+        assert!(compact.contains("[U]IEC"), "{text}");
+
+        let mut app = test_app();
+        app.scanning = false;
+        let text = render(&mut app, 120, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[j/k]↑↓"), "{text}");
+        assert!(compact.contains("[h/l]←→"), "{text}");
+        assert!(compact.contains("[S]降順"), "{text}");
+        assert!(compact.contains("[U]IEC"), "{text}");
     }
 
     #[test]
