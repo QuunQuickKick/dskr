@@ -7,7 +7,7 @@ data is in [BENCHMARKS.md](BENCHMARKS.md).
 
 > Japanese: [DEVELOPMENT.ja.md](DEVELOPMENT.ja.md)
 
-- Target version: 0.7.2
+- Target version: 0.7.3
 - Build hosts: Windows 10/11 (64-bit), macOS, Linux
 - MSRV: 1.85
 
@@ -200,8 +200,8 @@ installs to `/usr/bin/dskr`, `/usr/share/doc/dskr/`, and
 `/usr/share/licenses/dskr/`.
 
 ```sh
-sudo apt install ./dskr_0.7.2-1_amd64.deb
-sudo dnf install ./dskr-0.7.2-1.x86_64.rpm
+sudo apt install ./dskr_0.7.3-1_amd64.deb
+sudo dnf install ./dskr-0.7.3-1.x86_64.rpm
 ```
 
 Because the binary is static musl, it does not depend on the glibc version. The

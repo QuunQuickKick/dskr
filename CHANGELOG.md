@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.7.3](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.3) (2026-12-12)
+
 ### 修正
 
 - TUI の容量バーを `█` / `░` の文字ではなく背景色付きの空白セルで描画する
