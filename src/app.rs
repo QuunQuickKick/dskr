@@ -1588,6 +1588,15 @@ impl App {
             return;
         }
         match key.code {
+            Esc if !self.filter.is_empty() => {
+                self.filter.clear();
+                self.filter_cursor = 0;
+                self.filter_match_count = None;
+                self.sel = 0;
+                self.rebuild();
+                self.message = Some(app_message(self.locale, &AppMsg::FilterCleared));
+            }
+            Esc => {}
             Char('q') => self.quit = true,
             Up | Char('k') => {
                 self.sel = self.sel.saturating_sub(1);
@@ -2265,6 +2274,26 @@ mod tests {
         assert_eq!(app.filter_cursor, 0);
         assert_eq!(app.listing.len(), 1);
         assert!(app.message.is_none());
+    }
+
+    #[test]
+    fn esc_clears_applied_filter_in_normal_mode() {
+        let mut app = test_app();
+        app.scanning = false;
+        finish_scan(&mut app);
+        app.filter = "zzz".into();
+        app.filter_cursor = 3;
+        app.filter_match_count = Some(0);
+        app.rebuild();
+        assert!(app.listing.is_empty());
+
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.filter.is_empty());
+        assert_eq!(app.filter_cursor, 0);
+        assert_eq!(app.filter_match_count, None);
+        assert_eq!(app.listing.len(), 1);
+        assert!(app.message.as_deref().unwrap_or("").contains("解除"));
     }
 
     #[test]

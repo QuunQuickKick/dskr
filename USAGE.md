@@ -251,6 +251,7 @@ press `q` → `y` to force quit. The terminal is restored.
   previous word.
 - The number of matching items in the current level is shown while entering a
   filter. The listing is rebuilt only when `Enter` is pressed.
+- After a filter is applied, `Esc` clears it without re-entering filter mode.
 - On sufficiently wide screens the modification time (`YYYY-MM-DD HH:MM`) is
   also shown.
 

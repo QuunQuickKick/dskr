@@ -1506,6 +1506,7 @@ pub mod tui {
                 lines.extend([
                     "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
                     "  絞り込み入力: Left/Right/Home/End 移動, Delete 削除, Ctrl+U 全消去, Ctrl+W 単語削除",
+                    "  絞り込み適用後も Esc で解除できます",
                     "  既定の並び順: サイズの大きい順",
                     "  隠しファイル・システムファイルは --exclude-hidden で除外できます",
                     "  Esc で中止しても q -> y で強制終了できます",
@@ -1583,6 +1584,7 @@ pub mod tui {
                 lines.extend([
                     "  Scanning: Space=pause/resume, Esc=cancel (shows partial results), q=cancel and quit",
                     "  Filter input: Left/Right/Home/End move, Delete delete, Ctrl+U clear, Ctrl+W delete word",
+                    "  After applying a filter, Esc clears it",
                     "  Default order: largest first",
                     "  Hidden and system files can be excluded with --exclude-hidden",
                     "  After Esc, q -> y force-quits",
@@ -1690,6 +1692,8 @@ pub enum AppMsg {
     ExportPathUnavailable,
     /// 絞込の結果。
     FilterApplied { filter: String, count: usize },
+    /// 絞込を解除した。
+    FilterCleared,
     /// 再開した。
     Resumed,
     /// 一時停止した。
@@ -1782,6 +1786,7 @@ fn ja_app_message(msg: &AppMsg) -> String {
         AppMsg::FilterApplied { filter, count } => {
             format!("絞込: \"{filter}\" ({count} 件表示)")
         }
+        AppMsg::FilterCleared => "絞り込みを解除しました".into(),
         AppMsg::Resumed => "再開しました".into(),
         AppMsg::Paused => "一時停止しました".into(),
         AppMsg::CancelRequested => {
@@ -1869,6 +1874,7 @@ fn en_app_message(msg: &AppMsg) -> String {
         AppMsg::FilterApplied { filter, count } => {
             format!("Filter: \"{filter}\" ({count} shown)")
         }
+        AppMsg::FilterCleared => "Filter cleared".into(),
         AppMsg::Resumed => "Resumed".into(),
         AppMsg::Paused => "Paused".into(),
         AppMsg::CancelRequested => {
@@ -2235,6 +2241,7 @@ mod tui_tests {
                 filter: "a".into(),
                 count: 1,
             },
+            AppMsg::FilterCleared,
             AppMsg::Resumed,
             AppMsg::Paused,
             AppMsg::CancelRequested,
