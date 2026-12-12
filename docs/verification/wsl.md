@@ -1,5 +1,16 @@
 # WSL
 
+## 2026-12-12 - 保存フォームのキー案内更新
+
+- Environment: WSL2, Debian GNU/Linux 13 (trixie), Xvfb + xterm
+- Privilege: 標準ユーザー
+- dskr: `fix/tui-glyph-width-compat` (`6ea469e`)
+- Command: `scripts/screenshot.sh --only export`
+- Result: `docs/tui-export.png` を再生成。キー案内が
+  `[Tab/Up/Down] Move` / `[Left/Right] Change` であることを確認。
+- Not run: Linux ネイティブ / macOS / Windows 実機、CI
+- Logs: not committed
+
 ## 2026-12-12 - 絞り込み一致件数計算の高速化 (fix/tui-glyph-width-compat)
 
 - Environment: WSL2, Debian GNU/Linux 13 (trixie), kernel
