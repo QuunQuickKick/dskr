@@ -645,6 +645,14 @@ fn filter_input_line(app: &App, width: usize) -> Line<'static> {
 
 fn footer_hints(app: &App, width: usize) -> String {
     let labels = crate::l10n::tui::labels(app.locale);
+    // モーダル表示中は通常画面のキーが効かない。各ダイアログが自前の
+    // キー案内を出すため、背後のフッタには何も出さない。
+    if matches!(
+        app.mode,
+        Mode::ConfirmDelete | Mode::ExportForm | Mode::ConfirmQuit
+    ) {
+        return String::new();
+    }
     if app.deleting {
         return labels.footer_deleting.to_string();
     }
@@ -657,6 +665,18 @@ fn footer_hints(app: &App, width: usize) -> String {
         } else {
             labels.footer_scanning.to_string()
         };
+    }
+
+    // エラー一覧では通常画面のキー (並び順・絞り込みなど) は効かないため、
+    // 一覧で実際に使えるキーだけを案内する。
+    if app.mode == Mode::Errors {
+        let candidates = [
+            format!("{} [Esc/q]{}", labels.move_list, labels.close_hint_short),
+            format!("[Esc/q]{}", labels.close_hint_short),
+            format!("[q]{}", labels.close_hint_short),
+            "[q]".to_string(),
+        ];
+        return fit_hint(&candidates, width);
     }
 
     let sort_field = crate::l10n::tui::sort_field_label(app.locale, app.sort_field);
@@ -680,10 +700,10 @@ fn footer_hints(app: &App, width: usize) -> String {
     } else {
         String::new()
     };
-    let quit = if app.filter.is_empty() {
-        labels.quit_hint
-    } else {
+    let quit = if app.mode == Mode::Normal && !app.filter.is_empty() {
         labels.clear_hint
+    } else {
+        labels.quit_hint
     };
     // 幅に応じて情報量の多い順に候補を並べ、最初に収まったものを採用する。
     // 固定のしきい値だと削除キーの有無などで境界付近にはみ出すため。
@@ -738,9 +758,16 @@ fn footer_hints(app: &App, width: usize) -> String {
             labels.move_compact, labels.filter_hint, labels.help_hint, quit,
         ),
         format!("{} [q]{}", labels.move_compact, quit),
+        format!("[/]{} [q]{}", labels.filter_hint, quit),
+        format!("[q]{}", quit),
     ];
+    fit_hint(&candidates, width)
+}
+
+/// 候補のうち、端末幅に収まる最も情報量の多いものを返す。
+fn fit_hint(candidates: &[String], width: usize) -> String {
     let mut chosen = candidates.last().map(String::as_str).unwrap_or_default();
-    for candidate in &candidates {
+    for candidate in candidates {
         if candidate.width() <= width {
             chosen = candidate;
             break;
@@ -760,7 +787,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         .unwrap_or((0, 0));
     let title = fit_width(
         &format!(
-            " {}: {}{} ({}{})  [Esc] {} ",
+            " {}: {}{} ({}{})  [Esc/q] {} ",
             labels.errors_hint,
             total,
             labels.count_unit,
@@ -1951,6 +1978,7 @@ mod tests {
         let text = render(&mut app, 100, 30);
         assert!(text.contains("TAIL"), "{text}");
         assert!(text.contains("permission denied"), "{text}");
+        assert!(text.contains("[Esc/q]"), "{text}");
 
         let text = render(&mut app, 40, 12);
         assert!(text.contains("TAIL"), "{text}");
@@ -2385,7 +2413,9 @@ mod tests {
     fn footer_adapts_to_width_without_truncation() {
         for locale in [crate::locale::Locale::Ja, crate::locale::Locale::En] {
             for allow_delete in [false, true] {
-                for w in [40usize, 60, 72, 79, 80, 90, 100, 109, 110, 120, 160] {
+                for w in [
+                    20usize, 24, 30, 40, 60, 72, 79, 80, 90, 100, 109, 110, 120, 160,
+                ] {
                     let mut app = test_app();
                     app.locale = locale;
                     app.scanning = false;
@@ -2416,6 +2446,38 @@ mod tests {
         assert!(narrow.width() <= 80, "{narrow}");
         assert!(narrow.contains("[d]Del"), "{narrow}");
         assert!(!narrow.contains("[u]Unit"), "{narrow}");
+    }
+
+    #[test]
+    fn footer_filter_clear_hint_only_in_normal_mode() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.finish(sample_outcome());
+        app.filter = "sub".into();
+        app.rebuild();
+        assert!(footer_hints(&app, 100).contains("[q]解除"));
+
+        app.mode = Mode::ConfirmQuit;
+        assert!(!footer_hints(&app, 100).contains("[q]解除"));
+        assert!(footer_hints(&app, 100).is_empty());
+    }
+
+    #[test]
+    fn footer_in_error_list_shows_only_list_keys() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.finish(sample_outcome_with_error());
+        app.mode = Mode::Errors;
+        app.filter = "sub".into();
+        app.rebuild();
+
+        let hint = footer_hints(&app, 100);
+        assert!(!hint.contains("解除"), "{hint}");
+        assert!(!hint.contains("並び順"), "{hint}");
+        assert!(!hint.contains("[h/l]"), "{hint}");
+        assert!(hint.contains("[j/k]"), "{hint}");
+        assert!(hint.contains("[Esc/q]"), "{hint}");
+        assert!(hint.contains("閉じる"), "{hint}");
     }
 
     #[test]

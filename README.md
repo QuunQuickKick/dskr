@@ -79,7 +79,7 @@ filter, error list, export settings, and delete confirmation screens.
 | `e` | Export results |
 | `d` | Delete the selected item (only with `--allow-delete`) |
 | `?` | Full-screen help |
-| `q` | Quit |
+| `q` | Quit (clears an applied filter first) |
 
 The default order is largest first. Hidden and system files are listed and
 counted by default. While scanning, `Space` pauses/resumes and `Esc` cancels

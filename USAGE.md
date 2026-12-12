@@ -224,7 +224,7 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 | `e` | Export results |
 | `d` | Delete the selected item (only with `--allow-delete`) |
 | `?` | Full-screen help |
-| `q` | Quit |
+| `q` | Quit (clears an applied filter first) |
 
 The full-screen help scrolls with `j` / `k` and `PageUp` / `PageDown`.
 
@@ -269,8 +269,8 @@ press `q` → `y` to force quit. The terminal is restored.
 ### Error list
 
 Pressing `E` shows paths that could not be scanned, such as permission errors,
-together with messages. Press `Esc` to close. The selected error's full path and
-message are shown below the list.
+together with messages. Press `Esc` or `q` to close. The selected error's full
+path and message are shown below the list.
 
 ![Error list in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-errors.png)
 

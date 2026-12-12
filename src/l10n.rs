@@ -1069,6 +1069,8 @@ pub mod tui {
         pub move_wide: &'static str,
         /// フッタの移動キー表示 (狭い画面向け)。
         pub move_compact: &'static str,
+        /// エラー一覧など、上下移動だけを案内するときの表示。
+        pub move_list: &'static str,
         pub unit_hint: &'static str,
         pub filter_hint: &'static str,
         /// 絞り込み入力欄の前置き (例: "絞り込み: ")。
@@ -1184,6 +1186,7 @@ pub mod tui {
                 sort_desc: "降順",
                 move_wide: "[j/k]↑↓ [h/l]←→",
                 move_compact: "[j/k]↑↓ [h/l]←→",
+                move_list: "[j/k]↑↓",
                 unit_hint: "単位",
                 filter_hint: "絞込",
                 filter_prompt: "絞り込み: ",
@@ -1285,6 +1288,7 @@ pub mod tui {
                 sort_desc: "Desc",
                 move_wide: "[j/k]↑↓ [h/l]←→",
                 move_compact: "[j/k]↑↓ [h/l]←→",
+                move_list: "[j/k]↑↓",
                 unit_hint: "Unit",
                 filter_hint: "Filter",
                 filter_prompt: "Filter: ",
@@ -1480,7 +1484,11 @@ pub mod tui {
                         lines.push("  d              選択項目を削除");
                     }
                 }
-                lines.extend(["  ?              このヘルプ", "  q              終了", ""]);
+                lines.extend([
+                    "  ?              このヘルプ",
+                    "  q              終了 (絞り込み適用中は解除)",
+                    "",
+                ]);
 
                 if !options.allow_delete {
                     lines.extend([
@@ -1558,7 +1566,11 @@ pub mod tui {
                         lines.push("  d              Delete selection");
                     }
                 }
-                lines.extend(["  ?              This help", "  q              Quit", ""]);
+                lines.extend([
+                    "  ?              This help",
+                    "  q              Quit (clears an applied filter first)",
+                    "",
+                ]);
 
                 if !options.allow_delete {
                     lines.extend([
@@ -2004,6 +2016,7 @@ mod tui_tests {
             labels.sort_desc,
             labels.move_wide,
             labels.move_compact,
+            labels.move_list,
             labels.unit_hint,
             labels.filter_hint,
             labels.filter_prompt,
