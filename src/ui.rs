@@ -524,6 +524,50 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
+/// 絞り込み入力の表示窓。
+///
+/// カーソルが常に見えるように、必要ならカーソル前後の文字を省略する。
+/// 返り値は (カーソル前, カーソル, カーソル後)。
+fn filter_window(text: &str, cursor: usize, max: usize) -> (String, String, String) {
+    let mut cursor = cursor.min(text.len());
+    while cursor > 0 && !text.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    if max == 0 {
+        return (String::new(), String::new(), String::new());
+    }
+    if text.width() < max {
+        return (
+            text[..cursor].to_string(),
+            "|".to_string(),
+            text[cursor..].to_string(),
+        );
+    }
+    let budget = max.saturating_sub(1);
+    let mut start = cursor;
+    let mut w = 0usize;
+    for (i, ch) in text[..cursor].char_indices().rev() {
+        let cw = ch.width().unwrap_or(0);
+        if w + cw > budget {
+            break;
+        }
+        w += cw;
+        start = i;
+    }
+    let before = &text[start..cursor];
+    let mut after = String::new();
+    let mut used = before.width();
+    for ch in text[cursor..].chars() {
+        let cw = ch.width().unwrap_or(0);
+        if used + cw > budget {
+            break;
+        }
+        after.push(ch);
+        used += cw;
+    }
+    (before.to_string(), "|".to_string(), after)
+}
+
 /// 絞り込み入力中のフッタ行。入力欄とカーソルを常に表示する。
 fn filter_input_line(app: &App, width: usize) -> Line<'static> {
     let labels = crate::l10n::tui::labels(app.locale);
@@ -533,19 +577,19 @@ fn filter_input_line(app: &App, width: usize) -> Line<'static> {
     // 狭い画面ではキー案内を省略して入力欄を優先する。
     let show_keys = width >= prefix_w + 12 + keys.width();
     let keys = if show_keys { keys } else { "" };
-    let text_w = width.saturating_sub(prefix_w + 1 + keys.width());
-    // 入力中は末尾が見えるように左側を省略する。
-    let text = short_path_display(&sanitize_display(&app.filter), text_w);
+    let text_w = width.saturating_sub(prefix_w + keys.width());
+    let (before, cursor, after) = filter_window(&app.filter, app.filter_cursor, text_w);
     Line::from(vec![
         Span::styled(
             prefix,
             Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(text, Style::new().fg(Color::Cyan)),
+        Span::styled(sanitize_display(&before), Style::new().fg(Color::Cyan)),
         Span::styled(
-            "|",
+            cursor,
             Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
         ),
+        Span::styled(sanitize_display(&after), Style::new().fg(Color::Cyan)),
         Span::styled(keys, Style::new().fg(Color::DarkGray)),
     ])
 }
@@ -2170,12 +2214,63 @@ mod tests {
         app.scanning = false;
         app.mode = Mode::Filter;
         app.filter = "abc".into();
+        app.filter_cursor = 3;
         let text = render(&mut app, 80, 24);
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(compact.contains("絞り込み:abc|"), "{text}");
         assert!(compact.contains("[Enter]適用"), "{text}");
         assert!(compact.contains("[Esc]解除"), "{text}");
         assert!(compact.contains("[BS]削除"), "{text}");
+    }
+
+    #[test]
+    fn filter_mode_shows_cursor_in_the_middle() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        app.filter_cursor = 1;
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("絞り込み:a|bc"), "{text}");
+    }
+
+    #[test]
+    fn filter_window_keeps_cursor_visible() {
+        let (before, cursor, after) = filter_window("abc", 1, 10);
+        assert_eq!(
+            (before.as_str(), cursor.as_str(), after.as_str()),
+            ("a", "|", "bc")
+        );
+
+        let (before, cursor, after) = filter_window("abcdefghij", 10, 6);
+        assert_eq!(
+            (before.as_str(), cursor.as_str(), after.as_str()),
+            ("fghij", "|", "")
+        );
+        assert!(before.width() + 1 + after.width() <= 6);
+
+        let (before, cursor, after) = filter_window("abcdefghij", 0, 6);
+        assert!(before.is_empty());
+        assert_eq!(cursor, "|");
+        assert_eq!(after, "abcde");
+        assert!(before.width() + 1 + after.width() <= 6);
+
+        let (before, cursor, after) = filter_window("あいうえお", "あ".len(), 5);
+        assert_eq!(
+            (before.as_str(), cursor.as_str(), after.as_str()),
+            ("あ", "|", "い")
+        );
+        assert!(before.width() + 1 + after.width() <= 5);
+
+        assert_eq!(
+            filter_window("", 0, 5),
+            (String::new(), "|".to_string(), String::new())
+        );
+        assert_eq!(
+            filter_window("abc", 1, 0),
+            (String::new(), String::new(), String::new())
+        );
     }
 
     #[test]

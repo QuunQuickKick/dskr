@@ -28,6 +28,8 @@
 - QTerminal など Backspace を `Ctrl+H` (0x08) として送る端末で、絞り込み入力に
   `h` が入る問題を修正しました。削除確認・保存フォーム・通常画面の
   Backspace も同じ扱いにしました。
+- 絞り込み入力で Left/Right/Home/End/Delete、Ctrl+U (全消去)、Ctrl+W (単語削除)
+  とカーソル表示に対応しました。
 - Ctrl/Alt/Super/Hyper/Meta 付きの文字キーを、通常画面のショートカットや
   文字入力として扱わないようにしました (Shift は除く)。
 - TUI のヘルプを実行時のオプションとルートに合わせて構築するようにしました。

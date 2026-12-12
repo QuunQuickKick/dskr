@@ -1455,7 +1455,7 @@ pub mod tui {
                 lines.extend([
                     "  u              表示単位 (自動 > B > KiB > MiB > ...)",
                     "  U              単位の基準 (IEC=1024基準 <-> SI=1000基準)",
-                    "  /              名前で絞り込み (Enter 適用 / Esc 解除)",
+                    "  /              名前で絞り込み (Left/Right/Home/End 編集, Enter 適用 / Esc 解除)",
                     "  E              エラー一覧",
                     "  e              結果を保存 (形式・件数・深さを指定)",
                 ]);
@@ -1503,6 +1503,7 @@ pub mod tui {
                 }
                 lines.extend([
                     "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
+                    "  絞り込み入力: Left/Right/Home/End 移動, Delete 削除, Ctrl+U 全消去, Ctrl+W 単語削除",
                     "  既定の並び順: サイズの大きい順",
                     "  隠しファイル・システムファイルは --exclude-hidden で除外できます",
                     "  Esc で中止しても q -> y で強制終了できます",
@@ -1530,7 +1531,7 @@ pub mod tui {
                 lines.extend([
                     "  u              Display unit (Auto > B > KiB > MiB > ...)",
                     "  U              Unit base (IEC=1024 <-> SI=1000)",
-                    "  /              Filter by name (Enter apply / Esc clear)",
+                    "  /              Filter by name (Left/Right/Home/End edit, Enter apply / Esc clear)",
                     "  E              Error list",
                     "  e              Save results (format / count / depth)",
                 ]);
@@ -1579,6 +1580,7 @@ pub mod tui {
                 }
                 lines.extend([
                     "  Scanning: Space=pause/resume, Esc=cancel (shows partial results), q=cancel and quit",
+                    "  Filter input: Left/Right/Home/End move, Delete delete, Ctrl+U clear, Ctrl+W delete word",
                     "  Default order: largest first",
                     "  Hidden and system files can be excluded with --exclude-hidden",
                     "  After Esc, q -> y force-quits",

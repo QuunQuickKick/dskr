@@ -122,6 +122,8 @@ pub struct App {
     pub delete_scroll: u16,
     pub delete_scroll_max: u16,
     pub filter: String,
+    /// 絞り込み入力のカーソル位置 (バイト境界)。
+    pub filter_cursor: usize,
     pub mode: Mode,
     pub err_sel: usize,
     pub message: Option<String>,
@@ -274,6 +276,63 @@ fn is_plain_key(key: &KeyEvent) -> bool {
     )
 }
 
+/// `idx` より前の文字境界。`idx` が 0 なら 0。
+fn prev_char_boundary(s: &str, idx: usize) -> usize {
+    let mut idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    s[..idx]
+        .char_indices()
+        .next_back()
+        .map(|(i, _)| i)
+        .unwrap_or(0)
+}
+
+/// `idx` より後の文字境界。`idx` が末尾なら末尾。
+fn next_char_boundary(s: &str, idx: usize) -> usize {
+    let mut idx = idx.min(s.len());
+    while idx < s.len() && !s.is_char_boundary(idx) {
+        idx += 1;
+    }
+    s[idx..]
+        .chars()
+        .next()
+        .map(|c| idx + c.len_utf8())
+        .unwrap_or(s.len())
+}
+
+/// カーソル直前の単語を削除する (Ctrl+W)。
+fn delete_word_before(s: &mut String, cursor: &mut usize) {
+    let end = (*cursor).min(s.len());
+    *cursor = end;
+    let mut start = end;
+    while start > 0 {
+        let prev = prev_char_boundary(s, start);
+        if !s[prev..start]
+            .chars()
+            .next()
+            .is_some_and(char::is_whitespace)
+        {
+            break;
+        }
+        start = prev;
+    }
+    while start > 0 {
+        let prev = prev_char_boundary(s, start);
+        if s[prev..start]
+            .chars()
+            .next()
+            .is_some_and(char::is_whitespace)
+        {
+            break;
+        }
+        start = prev;
+    }
+    s.replace_range(start..end, "");
+    *cursor = start;
+}
+
 impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -317,6 +376,7 @@ impl App {
             delete_scroll: 0,
             delete_scroll_max: 0,
             filter: String::new(),
+            filter_cursor: 0,
             mode: Mode::Normal,
             err_sel: 0,
             message: None,
@@ -1374,8 +1434,29 @@ impl App {
     }
 
     fn on_key_filter(&mut self, key: KeyEvent) {
+        self.filter_cursor = self.filter_cursor.min(self.filter.len());
+        while self.filter_cursor > 0 && !self.filter.is_char_boundary(self.filter_cursor) {
+            self.filter_cursor -= 1;
+        }
         if is_backspace(&key) {
-            self.filter.pop();
+            if self.filter_cursor > 0 {
+                let prev = prev_char_boundary(&self.filter, self.filter_cursor);
+                self.filter.remove(prev);
+                self.filter_cursor = prev;
+            }
+            return;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('u') | KeyCode::Char('U') => {
+                    self.filter.clear();
+                    self.filter_cursor = 0;
+                }
+                KeyCode::Char('w') | KeyCode::Char('W') => {
+                    delete_word_before(&mut self.filter, &mut self.filter_cursor);
+                }
+                _ => {}
+            }
             return;
         }
         if !is_plain_key(&key) {
@@ -1397,15 +1478,31 @@ impl App {
                         },
                     ))
                 };
+                self.filter_cursor = 0;
             }
             KeyCode::Esc => {
                 self.filter.clear();
+                self.filter_cursor = 0;
                 self.mode = Mode::Normal;
                 self.sel = 0;
                 self.rebuild();
             }
-            KeyCode::Char(c) => {
-                self.filter.push(c);
+            KeyCode::Left => {
+                self.filter_cursor = prev_char_boundary(&self.filter, self.filter_cursor);
+            }
+            KeyCode::Right => {
+                self.filter_cursor = next_char_boundary(&self.filter, self.filter_cursor);
+            }
+            KeyCode::Home => self.filter_cursor = 0,
+            KeyCode::End => self.filter_cursor = self.filter.len(),
+            KeyCode::Delete => {
+                if self.filter_cursor < self.filter.len() {
+                    self.filter.remove(self.filter_cursor);
+                }
+            }
+            KeyCode::Char(c) if !c.is_control() => {
+                self.filter.insert(self.filter_cursor, c);
+                self.filter_cursor += c.len_utf8();
             }
             _ => {}
         }
@@ -1538,6 +1635,7 @@ impl App {
             }
             Char('/') => {
                 self.filter.clear();
+                self.filter_cursor = 0;
                 self.sel = 0;
                 self.rebuild();
                 self.mode = Mode::Filter;
@@ -2132,12 +2230,14 @@ mod tests {
         app.scanning = false;
         finish_scan(&mut app);
         app.filter = "zzz".into();
+        app.filter_cursor = 3;
         app.rebuild();
         assert!(app.listing.is_empty());
 
         app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
         assert_eq!(app.mode, Mode::Filter);
         assert!(app.filter.is_empty());
+        assert_eq!(app.filter_cursor, 0);
         assert_eq!(app.listing.len(), 1);
         assert!(app.message.is_none());
     }
@@ -2148,6 +2248,7 @@ mod tests {
         app.scanning = false;
         app.mode = Mode::Filter;
         app.filter = "abc".into();
+        app.filter_cursor = 3;
 
         app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
         assert_eq!(app.filter, "ab");
@@ -2163,6 +2264,96 @@ mod tests {
 
         app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(app.filter, "ab");
+    }
+
+    #[test]
+    fn filter_cursor_edits_in_the_middle() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        app.filter_cursor = 3;
+
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 2);
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 1);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "aXbc");
+        assert_eq!(app.filter_cursor, 2);
+
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(app.filter, "aXc");
+        assert_eq!(app.filter_cursor, 2);
+
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.filter, "ac");
+        assert_eq!(app.filter_cursor, 1);
+        app.on_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "abc");
+        assert_eq!(app.filter_cursor, 2);
+
+        app.on_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 0);
+        app.on_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 3);
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 3);
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 2);
+    }
+
+    #[test]
+    fn filter_cursor_handles_multibyte_chars() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "あい".into();
+        app.filter_cursor = app.filter.len();
+
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, "あ".len());
+        app.on_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "あXい");
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.filter, "あい");
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(app.filter, "あ");
+    }
+
+    #[test]
+    fn filter_ctrl_u_and_w_edit_at_cursor() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "one two three".into();
+        app.filter_cursor = app.filter.len();
+
+        app.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "one two ");
+        assert_eq!(app.filter_cursor, 8);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "one ");
+        assert_eq!(app.filter_cursor, 4);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "");
+        assert_eq!(app.filter_cursor, 0);
+    }
+
+    #[test]
+    fn filter_enter_resets_cursor() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        app.filter_cursor = 1;
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.filter_cursor, 0);
+        assert!(app.message.as_deref().unwrap_or("").contains("abc"));
     }
 
     #[test]

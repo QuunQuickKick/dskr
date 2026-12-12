@@ -219,7 +219,7 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 | `a` | Total kind (disk usage ⇔ apparent size) |
 | `u` | Change display unit (Auto → B → KiB → MiB → …) |
 | `U` | Unit base (IEC = 1024 ⇔ SI = 1000) |
-| `/` | Filter by name (`Enter` apply / `Esc` clear) |
+| `/` | Filter by name (`Left`/`Right`/`Home`/`End`, `Delete`, `Ctrl+U`, `Ctrl+W` edit; `Enter` apply / `Esc` clear) |
 | `E` | Error list |
 | `e` | Export results |
 | `d` | Delete the selected item (only with `--allow-delete`) |
@@ -246,6 +246,9 @@ press `q` → `y` to force quit. The terminal is restored.
 - `S` reverses ascending / descending.
 - The string entered with `/` is matched as a substring of item names in the
   current level.
+- While entering a filter, `Left`/`Right`/`Home`/`End` move the cursor,
+  `Delete` deletes forward, `Ctrl+U` clears the input, and `Ctrl+W` deletes the
+  previous word.
 - On sufficiently wide screens the modification time (`YYYY-MM-DD HH:MM`) is
   also shown.
 

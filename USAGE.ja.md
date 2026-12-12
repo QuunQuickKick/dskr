@@ -185,7 +185,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 | `a` | 合計の種類（ディスク使用量 ⇔ 見かけのサイズ） |
 | `u` | 表示単位の切替（自動 → B → KiB → MiB → …） |
 | `U` | 単位の基準（IEC = 1024基準 ⇔ SI = 1000基準） |
-| `/` | 名前で絞り込み（`Enter` 適用 / `Esc` 解除） |
+| `/` | 名前で絞り込み（`Left`/`Right`/`Home`/`End`、`Delete`、`Ctrl+U`、`Ctrl+W` で編集、`Enter` 適用 / `Esc` 解除） |
 | `E` | エラー一覧 |
 | `e` | 結果を保存 |
 | `d` | 選択項目を削除（`--allow-delete` 指定時のみ） |
@@ -211,6 +211,8 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - `S` で昇順 / 降順を反転します
 - 画面が十分に広いときは更新日時 (`YYYY-MM-DD HH:MM`) も表示されます
 - `/` で入力した文字列は、現在の階層の項目名に対する部分一致です
+- 絞り込み入力中は `Left`/`Right`/`Home`/`End` でカーソル移動、`Delete` で
+  前方削除、`Ctrl+U` で全消去、`Ctrl+W` で直前の単語を削除できます
 
 ![TUI の名前フィルタ](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-filter.png)
 
