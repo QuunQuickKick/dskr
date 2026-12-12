@@ -1080,6 +1080,8 @@ pub mod tui {
         pub errors_hint: &'static str,
         pub save_hint: &'static str,
         pub delete_hint: &'static str,
+        /// 狭い画面向けの削除キー表示。
+        pub delete_compact: &'static str,
         pub help_hint: &'static str,
         pub quit_hint: &'static str,
         /// 絞り込み適用中に q で解除するときの表示。
@@ -1190,6 +1192,7 @@ pub mod tui {
                 errors_hint: "エラー",
                 save_hint: "保存",
                 delete_hint: "削除",
+                delete_compact: "削除",
                 help_hint: "ヘルプ",
                 quit_hint: "終了",
                 clear_hint: "解除",
@@ -1290,6 +1293,7 @@ pub mod tui {
                 errors_hint: "Errors",
                 save_hint: "Save",
                 delete_hint: "Delete",
+                delete_compact: "Del",
                 help_hint: "Help",
                 quit_hint: "Quit",
                 clear_hint: "Clear",
@@ -2008,6 +2012,7 @@ mod tui_tests {
             labels.errors_hint,
             labels.save_hint,
             labels.delete_hint,
+            labels.delete_compact,
             labels.help_hint,
             labels.quit_hint,
             labels.clear_hint,

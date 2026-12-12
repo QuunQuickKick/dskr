@@ -675,12 +675,19 @@ fn footer_hints(app: &App, width: usize) -> String {
     } else {
         String::new()
     };
+    let delete_compact = if app.allow_delete {
+        format!("[d]{} ", labels.delete_compact)
+    } else {
+        String::new()
+    };
     let quit = if app.filter.is_empty() {
         labels.quit_hint
     } else {
         labels.clear_hint
     };
-    if width >= 110 {
+    // 幅に応じて情報量の多い順に候補を並べ、最初に収まったものを採用する。
+    // 固定のしきい値だと削除キーの有無などで境界付近にはみ出すため。
+    let candidates = [
         format!(
             "{} [s]{}:{} [S]{} [u]{}:{} [U]{} [/]{} [E]{} [e]{} {delete}[?]{} [q]{}",
             labels.move_wide,
@@ -695,8 +702,7 @@ fn footer_hints(app: &App, width: usize) -> String {
             labels.save_hint,
             labels.help_hint,
             quit,
-        )
-    } else if width >= 80 {
+        ),
         format!(
             "{} [s]{} [S]{} [u]{} [U]{} [/]{} {delete}[?]{} [q]{}",
             labels.move_compact,
@@ -707,18 +713,40 @@ fn footer_hints(app: &App, width: usize) -> String {
             labels.filter_hint,
             labels.help_hint,
             quit,
-        )
-    } else {
+        ),
         format!(
-            "{} [s]{} [S]{} [/]{} [?]{} [q]{}",
+            "{} [s]{} [S]{} [U]{} [/]{} {delete_compact}[?]{} [q]{}",
+            labels.move_compact,
+            labels.sort_hint,
+            sort_dir,
+            system,
+            labels.filter_hint,
+            labels.help_hint,
+            quit,
+        ),
+        format!(
+            "{} [s]{} [S]{} [/]{} {delete_compact}[?]{} [q]{}",
             labels.move_compact,
             labels.sort_hint,
             sort_dir,
             labels.filter_hint,
             labels.help_hint,
             quit,
-        )
+        ),
+        format!(
+            "{} [/]{} {delete_compact}[?]{} [q]{}",
+            labels.move_compact, labels.filter_hint, labels.help_hint, quit,
+        ),
+        format!("{} [q]{}", labels.move_compact, quit),
+    ];
+    let mut chosen = candidates.last().map(String::as_str).unwrap_or_default();
+    for candidate in &candidates {
+        if candidate.width() <= width {
+            chosen = candidate;
+            break;
+        }
     }
+    chosen.to_string()
 }
 
 fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
@@ -2351,6 +2379,43 @@ mod tests {
         assert!(compact.contains("[h/l]←→"), "{text}");
         assert!(compact.contains("[S]降順"), "{text}");
         assert!(compact.contains("[U]IEC"), "{text}");
+    }
+
+    #[test]
+    fn footer_adapts_to_width_without_truncation() {
+        for locale in [crate::locale::Locale::Ja, crate::locale::Locale::En] {
+            for allow_delete in [false, true] {
+                for w in [40usize, 60, 72, 79, 80, 90, 100, 109, 110, 120, 160] {
+                    let mut app = test_app();
+                    app.locale = locale;
+                    app.scanning = false;
+                    app.allow_delete = allow_delete;
+                    let hint = footer_hints(&app, w);
+                    assert!(
+                        hint.width() <= w,
+                        "{locale:?}/delete={allow_delete}/{w}: {hint}"
+                    );
+                    assert!(hint.contains("[q]"), "{locale:?}/{w}: {hint}");
+                    assert!(!hint.contains("..."), "{locale:?}/{w}: {hint}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn footer_drops_optional_hints_before_overflowing() {
+        let mut app = en_app();
+        app.scanning = false;
+        app.allow_delete = true;
+
+        let wide = footer_hints(&app, 120);
+        assert!(wide.contains("[d]Delete"), "{wide}");
+        assert!(wide.contains("[U]IEC"), "{wide}");
+
+        let narrow = footer_hints(&app, 80);
+        assert!(narrow.width() <= 80, "{narrow}");
+        assert!(narrow.contains("[d]Del"), "{narrow}");
+        assert!(!narrow.contains("[u]Unit"), "{narrow}");
     }
 
     #[test]
