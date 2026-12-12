@@ -230,7 +230,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 
 ### エラー一覧
 
-`E` を押すと、権限不足などで走査できなかったパスとメッセージを表示します。`Esc` で閉じます。
+`E` を押すと、権限不足などで走査できなかったパスとメッセージを表示します。`Esc` で閉じます。選択中のエラーのパスとメッセージ全文は一覧の下に表示されます。
 
 ![TUI のエラー一覧](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-errors.png)
 

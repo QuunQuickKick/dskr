@@ -718,15 +718,47 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         f.render_widget(Paragraph::new(labels.no_errors).block(block), area);
         return;
     }
-    let start = app.err_sel.saturating_sub(inner_h / 2).min(
+    let sel_idx = app.err_sel.min(out.errors.len() - 1);
+    let max_detail_h = if inner_h >= 8 {
+        4
+    } else if inner_h >= 6 {
+        3
+    } else if inner_h >= 4 {
+        2
+    } else {
+        0
+    };
+    let mut detail = out
+        .errors
+        .get(sel_idx)
+        .map(|e| {
+            wrap_display(
+                &format!(
+                    "{}: {}",
+                    sanitize_display(&e.path),
+                    sanitize_display(&crate::l10n::scan_error_message(app.locale, &e.kind))
+                ),
+                inner_w,
+            )
+        })
+        .unwrap_or_default();
+    if detail.len() > max_detail_h {
+        detail.truncate(max_detail_h);
+        if let Some(last) = detail.last_mut() {
+            *last = fit_width(&format!("{last} ..."), inner_w);
+        }
+    }
+    let detail_count = detail.len();
+    let list_h = inner_h.saturating_sub(detail_count + usize::from(detail_count > 0));
+    let start = sel_idx.saturating_sub(list_h / 2).min(
         out.errors
             .len()
-            .saturating_sub(inner_h.min(out.errors.len())),
+            .saturating_sub(list_h.min(out.errors.len())),
     );
-    let end = (start + inner_h).min(out.errors.len());
+    let end = (start + list_h).min(out.errors.len());
     let mut lines = Vec::new();
     for (i, e) in out.errors[start..end].iter().enumerate() {
-        let sel = start + i == app.err_sel;
+        let sel = start + i == sel_idx;
         let style = if sel {
             Style::new().bg(SELECTED_BG)
         } else {
@@ -741,6 +773,15 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(format!("{:>5} ", start + i + 1), style.fg(Color::DarkGray)),
             Span::styled(fit_width(&text, inner_w.saturating_sub(6)), style),
         ]));
+    }
+    if detail_count > 0 {
+        lines.push(Line::from(Span::styled(
+            "-".repeat(inner_w),
+            Style::new().fg(Color::DarkGray),
+        )));
+        for line in detail {
+            lines.push(Line::from(Span::styled(line, Style::new())));
+        }
     }
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
@@ -1834,6 +1875,22 @@ mod tests {
         app.finish(sample_outcome_with_error());
         let text = render(&mut app, 100, 30);
         assert!(text.contains("Errors 1 (E: list)"), "{text}");
+    }
+
+    #[test]
+    fn errors_screen_shows_selected_error_in_full() {
+        let mut out = sample_outcome_with_error();
+        out.errors[0].path = format!("/tmp/{}TAIL", "a".repeat(120));
+        let mut app = en_app();
+        app.finish(out);
+        app.mode = Mode::Errors;
+
+        let text = render(&mut app, 100, 30);
+        assert!(text.contains("TAIL"), "{text}");
+        assert!(text.contains("permission denied"), "{text}");
+
+        let text = render(&mut app, 40, 12);
+        assert!(text.contains("TAIL"), "{text}");
     }
 
     /// ja は既定文言と一致する (ヘッダ・フッタ・削除確認の代表例)。

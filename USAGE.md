@@ -269,7 +269,8 @@ press `q` → `y` to force quit. The terminal is restored.
 ### Error list
 
 Pressing `E` shows paths that could not be scanned, such as permission errors,
-together with messages. Press `Esc` to close.
+together with messages. Press `Esc` to close. The selected error's full path and
+message are shown below the list.
 
 ![Error list in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-errors.png)
 
