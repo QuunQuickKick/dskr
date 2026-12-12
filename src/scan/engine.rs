@@ -1416,6 +1416,8 @@ impl Shared {
         probe::batch(batch.len());
         {
             let mut t = lock_tree(self);
+            t.reserve_nodes(batch.len());
+            t.reserve_children(parent, batch.len());
             for (span, n, hardlink, identity) in batch.drain(..) {
                 let name = names.get(span);
                 match self.push_locked(&mut t, parent, name, n) {
