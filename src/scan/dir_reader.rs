@@ -3,10 +3,11 @@
 //! Linux では `getdents64` を直接使い、64 KiB のバッファを再利用する。
 //! macOS / Windows は従来どおり `std::fs::read_dir` を使う。
 //!
-//! Phase 1 では名前は所有する `OsString` として返す。名前の借用や
-//! worker-local arena への格納は後段で行う。
+//! Linux musl では名前を getdents64 バッファから借用する。呼び出し側は
+//! 次のエントリを読む前に、必要な名前を worker-local arena へコピーする。
 
-use std::ffi::{OsStr, OsString};
+use std::borrow::Cow;
+use std::ffi::OsStr;
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::Path;
@@ -39,8 +40,11 @@ impl EntryKind {
 }
 
 /// 1 件分のディレクトリエントリ。
-pub(crate) struct DirEntryItem {
-    name: OsString,
+///
+/// Linux musl では getdents64 バッファを借用し、それ以外は std の
+/// `DirEntry` が所有する名前を使う。
+pub(crate) struct DirEntryItem<'a> {
+    name: Cow<'a, OsStr>,
     kind: EntryKind,
     /// std 経路では `DirEntry::metadata()` をそのまま使う。
     /// Linux musl の getdents64 経路では子パスから `symlink_metadata` を呼ぶ。
@@ -48,9 +52,9 @@ pub(crate) struct DirEntryItem {
     std_entry: fs::DirEntry,
 }
 
-impl DirEntryItem {
+impl<'a> DirEntryItem<'a> {
     pub(crate) fn name(&self) -> &OsStr {
-        self.name.as_os_str()
+        self.name.as_ref()
     }
 
     pub(crate) fn kind(&self) -> EntryKind {
@@ -69,13 +73,12 @@ impl DirEntryItem {
         }
     }
 
-    pub(crate) fn into_name(self) -> OsString {
-        self.name
-    }
-
     #[cfg(all(target_os = "linux", target_env = "musl"))]
-    fn from_kind(name: OsString, kind: EntryKind) -> Self {
-        Self { name, kind }
+    fn from_borrowed(name: &'a OsStr, kind: EntryKind) -> Self {
+        Self {
+            name: Cow::Borrowed(name),
+            kind,
+        }
     }
 }
 
@@ -110,12 +113,12 @@ impl<'a> DirReader<'a> {
         }
     }
 
-    pub(crate) fn next(&mut self) -> Option<io::Result<DirEntryItem>> {
+    pub(crate) fn next(&mut self) -> Option<io::Result<DirEntryItem<'_>>> {
         #[cfg(all(target_os = "linux", target_env = "musl"))]
         {
             self.inner
                 .next()
-                .map(|result| result.map(|(name, kind)| DirEntryItem::from_kind(name, kind)))
+                .map(|result| result.map(|(name, kind)| DirEntryItem::from_borrowed(name, kind)))
         }
         #[cfg(not(all(target_os = "linux", target_env = "musl")))]
         {
@@ -129,7 +132,7 @@ impl<'a> DirReader<'a> {
                 Err(e) => return Some(Err(e)),
             };
             Some(Ok(DirEntryItem {
-                name,
+                name: Cow::Owned(name),
                 kind,
                 std_entry: entry,
             }))
@@ -181,11 +184,10 @@ impl EntryKind {
 ))]
 mod linux {
     use super::EntryKind;
-    use std::ffi::OsString;
+    use std::ffi::OsStr;
     use std::fs::File;
     use std::io;
     use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStringExt;
     use std::path::Path;
 
     /// `linux_dirent64` の固定ヘッダ長。
@@ -219,7 +221,7 @@ mod linux {
             })
         }
 
-        pub(super) fn next(&mut self) -> Option<io::Result<(OsString, EntryKind)>> {
+        pub(super) fn next(&mut self) -> Option<io::Result<(&OsStr, EntryKind)>> {
             loop {
                 if self.pos < self.len {
                     match parse_next(&self.buf[self.pos..self.len]) {
@@ -232,6 +234,11 @@ mod linux {
                             kind,
                         }) => {
                             self.pos += advance;
+                            // SAFETY: バッファは次に `next` を呼ぶまで上書き
+                            // されない。返す参照は `&mut self` の借用を保持する
+                            // ため、呼び出し側は参照が生きている間に `next` を
+                            // 呼べない。
+                            let name: &OsStr = unsafe { std::mem::transmute(name) };
                             return Some(Ok((name, kind)));
                         }
                         Err(e) => {
@@ -273,16 +280,16 @@ mod linux {
     }
 
     #[derive(Debug, PartialEq, Eq)]
-    enum Parsed {
+    enum Parsed<'a> {
         Skip(usize),
         Entry {
             advance: usize,
-            name: OsString,
+            name: &'a OsStr,
             kind: EntryKind,
         },
     }
 
-    fn parse_next(buf: &[u8]) -> io::Result<Parsed> {
+    fn parse_next(buf: &[u8]) -> io::Result<Parsed<'_>> {
         if buf.len() < DIRENT_HEADER {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -324,9 +331,12 @@ mod linux {
             return Ok(Parsed::Skip(reclen));
         }
 
+        // SAFETY: `name_bytes` は getdents64 が返した名前のバイト列で、
+        // `OsStr::as_encoded_bytes()` と同じ表現として扱える。
+        let name = unsafe { OsStr::from_encoded_bytes_unchecked(name_bytes) };
         Ok(Parsed::Entry {
             advance: reclen,
-            name: OsString::from_vec(name_bytes.to_vec()),
+            name,
             kind: kind_from_dtype(dtype),
         })
     }
@@ -371,7 +381,7 @@ mod linux {
                 parse_next(&raw).unwrap(),
                 Parsed::Entry {
                     advance: raw.len(),
-                    name: OsString::from("file.txt"),
+                    name: OsStr::new("file.txt"),
                     kind: EntryKind::File,
                 }
             );
@@ -465,7 +475,7 @@ mod linux {
             raw.extend_from_slice(&record(b"b", libc::DT_DIR));
             let first = match parse_next(&raw).unwrap() {
                 Parsed::Entry { advance, name, .. } => {
-                    assert_eq!(name, OsString::from("a"));
+                    assert_eq!(name, OsStr::new("a"));
                     advance
                 }
                 Parsed::Skip(_) => panic!("expected entry"),
@@ -494,7 +504,9 @@ mod linux {
         #[test]
         fn reads_real_directory_like_std() {
             use std::collections::BTreeSet;
+            use std::ffi::OsString;
             use std::fs;
+            use std::os::unix::ffi::OsStringExt;
             use std::os::unix::fs::symlink;
 
             let dir = tempfile::tempdir().unwrap();
