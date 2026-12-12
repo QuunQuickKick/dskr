@@ -95,7 +95,9 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         )));
     } else if app.scanning {
         let p = &app.progress;
-        let secs = p.elapsed().as_secs_f64().max(0.001);
+        let now = std::time::Instant::now();
+        let active = app.control.active_elapsed_at(p.elapsed_at(now), now);
+        let secs = active.as_secs_f64().max(0.001);
         let entries = p.entries.load(std::sync::atomic::Ordering::Relaxed);
         let rate = entries as f64 / secs;
         let status = if app.post_delete_rescan {
@@ -118,7 +120,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
                 &sanitize_display(&p.current_dir()),
                 area.width.saturating_sub(30) as usize
             ),
-            p.elapsed().as_secs(),
+            active.as_secs(),
             labels.seconds_short,
         );
         lines.push(Line::from(fit_width(&line, area.width as usize)));

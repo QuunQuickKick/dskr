@@ -238,7 +238,8 @@ The full-screen help scrolls with `j` / `k` and `PageUp` / `PageDown`.
 
 Canceling an unresponsive network host may take time. If `Esc` does not stop it,
 press `q` → `y` to force quit. The terminal is restored. The quit confirmation
-dialog wraps to fit narrow terminals.
+dialog wraps to fit narrow terminals. Elapsed time and entries/s exclude time
+spent paused.
 
 ### Filtering and sorting
 
