@@ -1,5 +1,44 @@
 # WSL
 
+## 2026-12-12 - 絞り込み一致件数計算の高速化 (fix/tui-glyph-width-compat)
+
+- Environment: WSL2, Debian GNU/Linux 13 (trixie), kernel
+  6.18.58.1-microsoft-standard-WSL2, x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB
+- Filesystem: ext4 (root, `/dev/sdd`), 4096 bytes block, warm cache
+- Privilege: 標準ユーザー
+- dskr: 0.7.2 `fix/tui-glyph-width-compat`、改善前 `fe063c9`、改善後 `dc7855d`
+- Command: 一時的な `examples/filter_bench.rs` (コミットせず削除) を release
+  ビルドし、`cargo run --release --quiet --example filter_bench -- 200000` を
+  各コミット 3 回実行
+- 方法: `/tmp` をルートとするインメモリの合成ツリーに `file-000000-data`
+  形式の子ノードを 20 万件登録。`/` で絞り込みを開始し、`123456` を 1 文字ずつ
+  入力、Backspace 1 回、Enter で適用。値は 3 回の中央値 (ms)。
+- Result: PASS
+
+  | Commit | enter_filter | typing_total | backspace | enter_apply |
+  |---|---:|---:|---:|---:|
+  | `fe063c9` | 2.191 | 48.132 | 8.650 | 8.395 |
+  | `dc7855d` | 3.963 | 11.515 | 6.433 | 6.380 |
+
+  - `typing_total` は 48.132 ms → 11.515 ms (-76.1%、約 4.2 倍高速)。
+  - `backspace` (全件再評価の worst case) は 8.650 ms → 6.433 ms (-25.6%)。
+  - `enter_apply` は 8.395 ms → 6.380 ms (-24.0%)。
+  - `enter_filter` は 2.191 ms → 3.963 ms (+80.9%)。絞り込み開始時に候補
+    キャッシュを作る一回限りのコストで、主目的の入力中コストは下がっている。
+  - 各プレフィックスの一致件数は改善前後で一致: 開始時 200,000、
+    `1` = 140,951、`12` = 17,641、`123` = 1,599、`1234` = 140、
+    `12345` = 12、`123456` = 1、Backspace 後 = 12、適用後 listing = 12。
+  - `cargo test` - PASS (単体 287、統合 72、0 failed)
+  - `cargo clippy --all-targets -- -D warnings` - PASS
+  - `cargo fmt --all -- --check` - PASS
+- Not run: 実ファイルシステム I/O、TUI 描画、実端末での目視、Unicode 名の
+  絞り込み、Windows / macOS / Linux ネイティブ実機
+- Limitations: インメモリの合成ツリーで、実ファイルシステム I/O や TUI 描画は
+  含まない。名前に ASCII 以外を含むケースと Backspace 以外のカーソル移動は
+  この計測の対象外。数値はこの環境に依存する。
+- Logs: not committed (`<tmp>/dskr-filter-bench`)
+
 ## 2026-12-12 - TUI スクリーンショット更新 (fix/tui-glyph-width-compat)
 
 - Environment: WSL2, Debian GNU/Linux 13 (trixie), kernel
