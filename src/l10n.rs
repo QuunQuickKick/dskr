@@ -1135,6 +1135,11 @@ pub mod tui {
         pub save_dest: &'static str,
         pub export_keys_1: &'static str,
         pub export_keys_2: &'static str,
+        /// 狭い保存フォーム向けのキー案内。
+        pub export_keys_compact_1: &'static str,
+        pub export_keys_compact_2: &'static str,
+        /// 極端に狭い保存フォーム向けの最小キー案内。
+        pub export_keys_min: &'static str,
         /// ヘルプ画面のタイトル。
         pub help_title: &'static str,
     }
@@ -1243,6 +1248,9 @@ pub mod tui {
                 save_dest: " 保存先: ",
                 export_keys_1: " [Tab] 項目移動  [Left/Right] 形式変更  [Up/Down] +/-1",
                 export_keys_2: " [Enter] 次へ / 保存   [Esc] キャンセル",
+                export_keys_compact_1: " [Tab]移動 [Left/Right]形式",
+                export_keys_compact_2: " [Up/Down] +/-1 [Enter]保存 [Esc]戻る",
+                export_keys_min: " [Tab] [Enter] [Esc]",
             },
             Locale::En => Labels {
                 threads: "threads",
@@ -1345,6 +1353,9 @@ pub mod tui {
                 save_dest: " Save to: ",
                 export_keys_1: " [Tab] Move  [Left/Right] Format  [Up/Down] +/-1",
                 export_keys_2: " [Enter] Next / Save   [Esc] Cancel",
+                export_keys_compact_1: " [Tab]Field [Left/Right]Format",
+                export_keys_compact_2: " [Up/Down] +/-1 [Enter]Save [Esc]Cancel",
+                export_keys_min: " [Tab] [Enter] [Esc]",
             },
         }
     }
@@ -1994,6 +2005,9 @@ mod tui_tests {
             labels.save_dest,
             labels.export_keys_1,
             labels.export_keys_2,
+            labels.export_keys_compact_1,
+            labels.export_keys_compact_2,
+            labels.export_keys_min,
             labels.body_scanning,
             labels.body_no_results,
             labels.truncated_children,

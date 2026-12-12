@@ -1204,9 +1204,8 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(bottom), bottom_area);
 }
 fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
-    let rect = centered(area, 72, 13);
-    f.render_widget(Clear, rect);
-    let inner_w = rect.width.saturating_sub(2) as usize;
+    let width = 72u16.min(area.width);
+    let inner_w = width.saturating_sub(2) as usize;
     let format = EXPORT_FORMATS[app.export_sel.min(EXPORT_FORMATS.len() - 1)];
     let focus = app.export_focus;
     let marker = |f: ExportFocus| if focus == f { ">" } else { " " };
@@ -1220,101 +1219,147 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let dim = Style::new().fg(Color::DarkGray);
     let labels = crate::l10n::tui::labels(app.locale);
 
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled(
-            format!(" {} {}", marker(ExportFocus::Format), labels.format_label),
-            Style::new(),
+    let format_text = format!(
+        "{}  .{}",
+        crate::l10n::tui::export_format_label(
+            app.locale,
+            format.label(),
+            export_machine_name(format),
         ),
-        Span::styled(
-            pad_right(
-                &format!(
-                    "{}  .{}",
-                    crate::l10n::tui::export_format_label(
-                        app.locale,
-                        format.label(),
-                        export_machine_name(format),
-                    ),
-                    format.extension()
-                ),
-                28,
-            ),
-            field_style(ExportFocus::Format),
-        ),
-    ]));
-
+        format.extension()
+    );
     let top_enabled = format.uses_top();
     let top_text = if top_enabled {
         format!("[ {} ]", app.export_top)
     } else {
         "-".to_string()
     };
-    lines.push(Line::from(vec![
-        Span::styled(
-            format!(" {} {}", marker(ExportFocus::Top), labels.count_label),
-            Style::new(),
-        ),
-        Span::styled(
-            pad_right(&top_text, 28),
-            if top_enabled {
-                field_style(ExportFocus::Top)
-            } else {
-                dim
-            },
-        ),
-        Span::styled(labels.unlimited, dim),
-    ]));
-
     let depth_enabled = format.uses_depth();
     let depth_text = if depth_enabled {
         format!("[ {} ]", app.export_depth)
     } else {
         "-".to_string()
     };
-    lines.push(Line::from(vec![
-        Span::styled(
-            format!(" {} {}", marker(ExportFocus::Depth), labels.depth_label),
-            Style::new(),
-        ),
-        Span::styled(
-            pad_right(&depth_text, 28),
+    let save_text = if focus == ExportFocus::Save {
+        labels.export_save_active
+    } else {
+        labels.export_save_idle
+    };
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if inner_w >= 56 {
+        // 広い画面: 値を 28 桁に揃え、注記を同じ行に置く。
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {} {}", marker(ExportFocus::Format), labels.format_label),
+                Style::new(),
+            ),
+            Span::styled(
+                pad_right(&format_text, 28),
+                field_style(ExportFocus::Format),
+            ),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {} {}", marker(ExportFocus::Top), labels.count_label),
+                Style::new(),
+            ),
+            Span::styled(
+                pad_right(&top_text, 28),
+                if top_enabled {
+                    field_style(ExportFocus::Top)
+                } else {
+                    dim
+                },
+            ),
+            Span::styled(labels.unlimited, dim),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {} {}", marker(ExportFocus::Depth), labels.depth_label),
+                Style::new(),
+            ),
+            Span::styled(
+                pad_right(&depth_text, 28),
+                if depth_enabled {
+                    field_style(ExportFocus::Depth)
+                } else {
+                    dim
+                },
+            ),
+            Span::styled(labels.no_tree, dim),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {} ", marker(ExportFocus::Save)), Style::new()),
+            Span::styled(save_text, field_style(ExportFocus::Save)),
+        ]));
+        lines.push(Line::from(""));
+        push_export_path(&mut lines, app, labels, inner_w);
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            fit_width(labels.export_keys_1, inner_w),
+            dim,
+        )));
+        lines.push(Line::from(Span::styled(
+            fit_width(labels.export_keys_2, inner_w),
+            dim,
+        )));
+    } else {
+        // 狭い画面: 固定幅のパディングをやめ、ラベルと値を 1 行にまとめる。
+        lines.push(export_field_line(
+            marker(ExportFocus::Format),
+            labels.format_label,
+            &format_text,
+            field_style(ExportFocus::Format),
+            None,
+            inner_w,
+        ));
+        lines.push(export_field_line(
+            marker(ExportFocus::Top),
+            labels.count_label,
+            &top_text,
+            if top_enabled {
+                field_style(ExportFocus::Top)
+            } else {
+                dim
+            },
+            Some((labels.unlimited, dim)),
+            inner_w,
+        ));
+        lines.push(export_field_line(
+            marker(ExportFocus::Depth),
+            labels.depth_label,
+            &depth_text,
             if depth_enabled {
                 field_style(ExportFocus::Depth)
             } else {
                 dim
             },
-        ),
-        Span::styled(labels.no_tree, dim),
-    ]));
-
-    lines.push(Line::from(vec![
-        Span::styled(format!(" {} ", marker(ExportFocus::Save)), Style::new()),
-        Span::styled(
-            if focus == ExportFocus::Save {
-                labels.export_save_active
-            } else {
-                labels.export_save_idle
-            },
+            Some((labels.no_tree, dim)),
+            inner_w,
+        ));
+        lines.push(export_field_line(
+            marker(ExportFocus::Save),
+            "",
+            save_text,
             field_style(ExportFocus::Save),
-        ),
-    ]));
-
-    lines.push(Line::from(""));
-    let preview = app.export_preview_path().display().to_string();
-    let path = short_path_display(&sanitize_display(&preview), inner_w.saturating_sub(9));
-    lines.push(Line::from(Span::styled(
-        fit_width(&format!("{}{path}", labels.save_dest), inner_w),
-        Style::new().fg(Color::Cyan),
-    )));
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        fit_width(labels.export_keys_1, inner_w),
-        dim,
-    )));
-    lines.push(Line::from(Span::styled(
-        fit_width(labels.export_keys_2, inner_w),
-        dim,
-    )));
+            None,
+            inner_w,
+        ));
+        push_export_path(&mut lines, app, labels, inner_w);
+        if inner_w >= 28 {
+            for text in [labels.export_keys_compact_1, labels.export_keys_compact_2] {
+                for piece in wrap_display(text, inner_w) {
+                    lines.push(Line::from(Span::styled(piece, dim)));
+                }
+            }
+        } else {
+            lines.push(Line::from(Span::styled(
+                fit_width(labels.export_keys_min, inner_w),
+                dim,
+            )));
+        }
+    }
     lines.push(match &app.export_error {
         Some(err) => Line::from(Span::styled(
             fit_width(&format!(" ! {err}"), inner_w),
@@ -1323,6 +1368,15 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
         None => Line::from(""),
     });
 
+    let needed_h = lines.len() as u16 + 2;
+    let height = if inner_w >= 56 {
+        needed_h.max(13)
+    } else {
+        needed_h
+    }
+    .min(area.height);
+    let rect = centered(area, width, height);
+    f.render_widget(Clear, rect);
     f.render_widget(
         Paragraph::new(lines).block(
             Block::new()
@@ -1331,6 +1385,51 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
         ),
         rect,
     );
+}
+
+/// 保存フォームの保存先パス行を追加する。
+fn push_export_path(
+    lines: &mut Vec<Line<'static>>,
+    app: &App,
+    labels: crate::l10n::tui::Labels,
+    inner_w: usize,
+) {
+    let preview = app.export_preview_path().display().to_string();
+    let path = short_path_display(&sanitize_display(&preview), inner_w.saturating_sub(9));
+    lines.push(Line::from(Span::styled(
+        fit_width(&format!("{}{path}", labels.save_dest), inner_w),
+        Style::new().fg(Color::Cyan),
+    )));
+}
+
+/// 狭い保存フォームの 1 行。`label` が空ならマーカーだけの行にする。
+fn export_field_line(
+    marker: &str,
+    label: &str,
+    value: &str,
+    value_style: Style,
+    note: Option<(&str, Style)>,
+    inner_w: usize,
+) -> Line<'static> {
+    let prefix = if label.is_empty() {
+        format!(" {marker} ")
+    } else {
+        format!(" {marker} {} ", label.trim_end())
+    };
+    let prefix = fit_width(&prefix, inner_w);
+    let prefix_w = prefix.width();
+    let value = fit_width(value, inner_w.saturating_sub(prefix_w));
+    let value_w = value.width();
+    let mut spans = vec![
+        Span::styled(prefix, Style::new()),
+        Span::styled(value, value_style),
+    ];
+    if let Some((note, style)) = note {
+        if !note.is_empty() && prefix_w + value_w + note.width() <= inner_w {
+            spans.push(Span::styled(note.to_string(), style));
+        }
+    }
+    Line::from(spans)
 }
 
 /// `OutputFormat` の機械処理用の値。CLI の `--format` 引数と同じ表現。
@@ -2866,6 +2965,21 @@ mod tests {
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(matches!(app.mode, Mode::Normal));
         assert!(app.message.as_deref().unwrap_or("").contains("キャンセル"));
+    }
+
+    #[test]
+    fn export_form_fits_narrow_widths() {
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        app.mode = Mode::ExportForm;
+
+        for (w, h) in [(72u16, 24u16), (60, 24), (40, 12), (30, 12), (24, 12)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            for needle in ["形式", "件数", "深さ", "保存先", "Tab", "Enter", "Esc"] {
+                assert!(compact.contains(needle), "{w}x{h}: {needle}\n{text}");
+            }
+        }
     }
 
     #[test]

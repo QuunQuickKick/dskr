@@ -288,6 +288,7 @@ Pressing `e` opens export settings.
 
 Files are saved in the current directory. Existing files are not overwritten.
 Options that do not apply to the selected format are disabled automatically.
+On narrow terminals, labels and values share one line and the key hints wrap.
 
 ![Export settings in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-export.png)
 

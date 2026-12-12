@@ -246,7 +246,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - `Enter`: 次の項目へ / 保存
 - `Esc`: キャンセル
 
-保存先はカレントディレクトリです。既存ファイルは上書きしません。形式ごとに使わない項目は自動で無効になります。
+保存先はカレントディレクトリです。既存ファイルは上書きしません。形式ごとに使わない項目は自動で無効になります。狭い端末ではラベルと値を 1 行にまとめ、キー案内を折り返します。
 
 ![TUI の保存設定](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-export.png)
 
