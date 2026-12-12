@@ -1,5 +1,40 @@
 # WSL
 
+## 2026-12-12 - TUI スクリーンショット更新 (fix/tui-glyph-width-compat)
+
+- Environment: WSL2, Debian GNU/Linux 13 (trixie), kernel
+  6.18.58.1-microsoft-standard-WSL2, x86_64, Xvfb + xterm
+- Filesystem: ext4 (root)、フィクスチャは `<tmp>/dskr-demo`
+- Privilege: 標準ユーザー
+- dskr: 0.7.2 `fix/tui-glyph-width-compat` (`fe063c9`、スクリーンショット
+  更新は本コミット)
+- Commands:
+  - `cargo build --release` - PASS
+  - `scripts/screenshot.sh --all` - PASS (5 枚)
+  - `cargo test` - PASS (単体 285、統合 72、0 failed)
+  - `cargo clippy --all-targets -- -D warnings` - PASS
+  - `cargo fmt --all -- --check` - PASS
+- Result:
+  - `docs/tui.png`: 選択行の背景色と文字色を確認。フッタに `[j/k]↑↓`、
+    `[h/l]←→`、`[S]Desc`、`[U]IEC` を確認。`--allow-delete` なしのため
+    `[d]Delete` は非表示。右端の更新日時まで表示され、切れなし。
+  - `docs/tui-filter.png`: `[Filter: s (14/25)]: [Esc/q]Clear` と
+    `Filter: "s" (14 shown)` を確認。一覧が 14 件に絞り込まれている。
+  - `docs/tui-export.png`: 形式 JSON / `.json`、件数、深さ、保存先を確認。
+    130x30 の広い画面用レイアウトで、右側に `(0 = unlimited)` などの
+    ヒントが桁揃えで表示される。
+  - `docs/tui-errors.png`: タイトル `[Esc/q] Close` を確認。選択中エラーの
+    パスとメッセージ全文が一覧の下に表示され、選択行を判別できる。
+  - `docs/tui-delete.png`: 対象パス、安全注意、`Type yes to confirm` の
+    入力欄を確認。入力欄のカーソルを判別できる。
+  - 全画像 1430x690、英語 UI (`--lang en`)。写っているパスは
+    `<tmp>/dskr-demo` 配下の汎用名のみ。
+- Not run: 狭幅レイアウトの実機目視、Linux ネイティブ / macOS / Windows 実機
+- Limitations: スクリーンショットは 130x30 の英語 UI。Xvfb + xterm 上の
+  描画で、実端末のフォント・テーマ差や狭幅レイアウトは未検証。CI の
+  Linux / macOS / Windows 実行結果は本記録では確認していない。
+- Logs: not committed
+
 ## 2026-12-12 - probe 計測と Phase 5 の判断
 
 - Environment: WSL2, kernel 6.18.58.1-microsoft-standard-WSL2, x86_64 /
