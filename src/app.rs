@@ -248,6 +248,32 @@ fn rescan_failure_detail(locale: Locale, outcome: &ScanOutcome) -> Option<String
     })
 }
 
+/// 端末によっては Backspace が `Ctrl+H` (0x08) として届く。
+///
+/// crossterm は 0x7F を `KeyCode::Backspace`、0x08 を `Ctrl+H` として
+/// 解析する。QTerminal などは 0x08 を送る設定があるため、両方を
+/// Backspace として扱う。
+fn is_backspace(key: &KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Backspace)
+        || (key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('h') | KeyCode::Char('H')))
+}
+
+/// Ctrl/Alt/Super/Hyper/Meta が付いていないキーか。
+///
+/// 文字入力や単独キーのショートカットは Shift だけを許可する。
+/// 端末が Backspace を `Ctrl+H` として送る場合があるため、Backspace の
+/// 判定 (`is_backspace`) を先に行ってからこれを使う。
+fn is_plain_key(key: &KeyEvent) -> bool {
+    !key.modifiers.intersects(
+        KeyModifiers::CONTROL
+            | KeyModifiers::ALT
+            | KeyModifiers::SUPER
+            | KeyModifiers::HYPER
+            | KeyModifiers::META,
+    )
+}
+
 impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -793,6 +819,22 @@ impl App {
 
     fn on_key_confirm_delete(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        let is_dir = self
+            .delete_target
+            .as_ref()
+            .is_some_and(|t| t.kind == NodeKind::Dir);
+        if is_backspace(&key) {
+            if is_dir {
+                if let Some(t) = self.delete_target.as_mut() {
+                    t.input.pop();
+                    t.error = None;
+                }
+            }
+            return;
+        }
+        if !is_plain_key(&key) {
+            return;
+        }
         // スクロールキー。ブロック中でも安全注意を読めるようにする。
         match key.code {
             Up => {
@@ -839,10 +881,6 @@ impl App {
             }
             return;
         }
-        let is_dir = self
-            .delete_target
-            .as_ref()
-            .is_some_and(|t| t.kind == NodeKind::Dir);
         let is_recursive = self
             .delete_target
             .as_ref()
@@ -873,12 +911,6 @@ impl App {
                             &AppMsg::ConfirmYesRequired
                         },
                     ));
-                }
-            }
-            Backspace if is_dir => {
-                if let Some(t) = self.delete_target.as_mut() {
-                    t.input.pop();
-                    t.error = None;
                 }
             }
             Char(c) if is_dir && !c.is_control() => {
@@ -1105,6 +1137,21 @@ impl App {
 
     fn on_key_export_form(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        if is_backspace(&key) {
+            if matches!(self.export_focus, ExportFocus::Top | ExportFocus::Depth) {
+                let value = if self.export_focus == ExportFocus::Top {
+                    &mut self.export_top
+                } else {
+                    &mut self.export_depth
+                };
+                value.pop();
+                self.export_error = None;
+            }
+            return;
+        }
+        if !is_plain_key(&key) {
+            return;
+        }
         match key.code {
             Tab => self.focus_next_export(true),
             BackTab => self.focus_next_export(false),
@@ -1136,17 +1183,6 @@ impl App {
                 ExportFocus::Top | ExportFocus::Depth => self.bump_export_number(-1),
                 ExportFocus::Save => {}
             },
-            Backspace => {
-                if matches!(self.export_focus, ExportFocus::Top | ExportFocus::Depth) {
-                    let value = if self.export_focus == ExportFocus::Top {
-                        &mut self.export_top
-                    } else {
-                        &mut self.export_depth
-                    };
-                    value.pop();
-                    self.export_error = None;
-                }
-            }
             Char(c) if c.is_ascii_digit() => {
                 if matches!(self.export_focus, ExportFocus::Top | ExportFocus::Depth) {
                     let value = if self.export_focus == ExportFocus::Top {
@@ -1292,10 +1328,14 @@ impl App {
         match self.mode {
             Mode::Filter => self.on_key_filter(key),
             Mode::Help => self.on_key_help(key),
-            Mode::ConfirmQuit => match key.code {
-                KeyCode::Char('y') | KeyCode::Char('Y') => self.force_quit = true,
-                _ => self.mode = Mode::Normal,
-            },
+            Mode::ConfirmQuit => {
+                if is_plain_key(&key) && matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'))
+                {
+                    self.force_quit = true;
+                } else {
+                    self.mode = Mode::Normal;
+                }
+            }
             Mode::ExportForm => self.on_key_export_form(key),
             Mode::ConfirmDelete => self.on_key_confirm_delete(key),
             Mode::Errors => self.on_key_errors(key),
@@ -1305,6 +1345,9 @@ impl App {
 
     fn on_key_help(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        if !is_plain_key(&key) {
+            return;
+        }
         match key.code {
             Esc | Char('?') | Char('q') => self.mode = Mode::Normal,
             Up | Char('k') => self.help_scroll = self.help_scroll.saturating_sub(1),
@@ -1318,27 +1361,35 @@ impl App {
     }
 
     fn on_key_filter(&mut self, key: KeyEvent) {
+        if is_backspace(&key) {
+            self.filter.pop();
+            return;
+        }
+        if !is_plain_key(&key) {
+            return;
+        }
         match key.code {
             KeyCode::Enter => {
                 self.mode = Mode::Normal;
                 self.sel = 0;
                 self.rebuild();
-                self.message = Some(app_message(
-                    self.locale,
-                    &AppMsg::FilterApplied {
-                        filter: self.filter.clone(),
-                        count: self.listing.len(),
-                    },
-                ));
+                self.message = if self.filter.is_empty() {
+                    None
+                } else {
+                    Some(app_message(
+                        self.locale,
+                        &AppMsg::FilterApplied {
+                            filter: self.filter.clone(),
+                            count: self.listing.len(),
+                        },
+                    ))
+                };
             }
             KeyCode::Esc => {
                 self.filter.clear();
                 self.mode = Mode::Normal;
                 self.sel = 0;
                 self.rebuild();
-            }
-            KeyCode::Backspace => {
-                self.filter.pop();
             }
             KeyCode::Char(c) => {
                 self.filter.push(c);
@@ -1348,6 +1399,9 @@ impl App {
     }
 
     fn on_key_errors(&mut self, key: KeyEvent) {
+        if !is_plain_key(&key) {
+            return;
+        }
         let count = self.outcome.as_ref().map(|o| o.errors.len()).unwrap_or(0);
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.err_sel = self.err_sel.saturating_sub(1),
@@ -1361,6 +1415,10 @@ impl App {
 
     fn on_key_normal(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        let backspace = is_backspace(&key);
+        if !backspace && !is_plain_key(&key) {
+            return;
+        }
         if self.scanning {
             match key.code {
                 Char(' ') => match self.control.state() {
@@ -1389,6 +1447,10 @@ impl App {
                 }
                 _ => {}
             }
+            return;
+        }
+        if backspace {
+            self.go_up();
             return;
         }
         match key.code {
@@ -1463,7 +1525,10 @@ impl App {
             }
             Char('/') => {
                 self.filter.clear();
+                self.sel = 0;
+                self.rebuild();
                 self.mode = Mode::Filter;
+                self.message = None;
             }
             Char('E') => {
                 self.mode = Mode::Errors;
@@ -2006,6 +2071,160 @@ mod tests {
         let mut app = test_app();
         app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(app.force_quit);
+    }
+
+    #[test]
+    fn ctrl_h_is_treated_as_backspace() {
+        assert!(is_backspace(&KeyEvent::new(
+            KeyCode::Char('h'),
+            KeyModifiers::CONTROL
+        )));
+        assert!(is_backspace(&KeyEvent::new(
+            KeyCode::Char('H'),
+            KeyModifiers::CONTROL
+        )));
+        assert!(is_backspace(&KeyEvent::new(
+            KeyCode::Backspace,
+            KeyModifiers::NONE
+        )));
+        assert!(!is_backspace(&KeyEvent::new(
+            KeyCode::Char('h'),
+            KeyModifiers::NONE
+        )));
+    }
+
+    #[test]
+    fn plain_key_allows_shift_but_not_command_modifiers() {
+        assert!(is_plain_key(&KeyEvent::new(
+            KeyCode::Char('S'),
+            KeyModifiers::SHIFT
+        )));
+        assert!(is_plain_key(&KeyEvent::new(
+            KeyCode::Char('q'),
+            KeyModifiers::NONE
+        )));
+        assert!(!is_plain_key(&KeyEvent::new(
+            KeyCode::Char('q'),
+            KeyModifiers::CONTROL
+        )));
+        assert!(!is_plain_key(&KeyEvent::new(
+            KeyCode::Char('s'),
+            KeyModifiers::ALT
+        )));
+    }
+
+    #[test]
+    fn entering_filter_mode_clears_applied_filter_and_listing() {
+        let mut app = test_app();
+        app.scanning = false;
+        finish_scan(&mut app);
+        app.filter = "zzz".into();
+        app.rebuild();
+        assert!(app.listing.is_empty());
+
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Filter);
+        assert!(app.filter.is_empty());
+        assert_eq!(app.listing.len(), 1);
+        assert!(app.message.is_none());
+    }
+
+    #[test]
+    fn filter_input_accepts_ctrl_h_and_ignores_modified_chars() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "ab");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "abh");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "abh");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT));
+        assert_eq!(app.filter, "abh");
+
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.filter, "ab");
+    }
+
+    #[test]
+    fn modified_keys_do_not_trigger_normal_shortcuts() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        assert!(!app.quit);
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT));
+        assert_eq!(app.sort_field, SortField::Size);
+
+        // 走査中も Ctrl+Space / Ctrl+Q は一時停止・終了確認にしない。
+        app.scanning = true;
+        app.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+        assert_eq!(app.control.state(), ControlState::Running);
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        assert!(!matches!(app.mode, Mode::ConfirmQuit));
+    }
+
+    #[test]
+    fn ctrl_y_does_not_confirm_force_quit() {
+        let mut app = test_app();
+        app.mode = Mode::ConfirmQuit;
+        app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+        assert!(!app.force_quit);
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn export_number_accepts_ctrl_h_as_backspace() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::ExportForm;
+        app.export_focus = ExportFocus::Top;
+        app.export_top = "10".into();
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        assert_eq!(app.export_top, "1");
+
+        app.export_focus = ExportFocus::Format;
+        let before = app.current_export_format();
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        assert_eq!(app.current_export_format(), before);
+    }
+
+    #[test]
+    fn delete_confirmation_accepts_ctrl_h_as_backspace() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.allow_delete = true;
+        app.mode = Mode::ConfirmDelete;
+        app.delete_target = Some(DeleteTarget {
+            node: 1,
+            path: PathBuf::from("/tmp/victim"),
+            kind: NodeKind::Dir,
+            expected: FileId::UNKNOWN,
+            expected_link_like: false,
+            bytes: 100,
+            files: 0,
+            dirs: 0,
+            truncated: false,
+            hidden: false,
+            blocked_reason: None,
+            recursive: None,
+            input: "yes".into(),
+            error: None,
+        });
+
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        assert_eq!(app.delete_target.as_ref().unwrap().input, "ye");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        assert_eq!(app.delete_target.as_ref().unwrap().input, "ye");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert_eq!(app.delete_target.as_ref().unwrap().input, "yes");
     }
 
     #[test]

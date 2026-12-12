@@ -259,7 +259,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     let title = {
         let labels = crate::l10n::tui::labels(app.locale);
         let mut t = format!(" {}", sanitize_display(&app.current_path()));
-        if !app.filter.is_empty() {
+        if app.mode != Mode::Filter && !app.filter.is_empty() {
             t.push_str(&format!(
                 "  [{}: {} ({}/{})]",
                 labels.filter_hint,
@@ -499,10 +499,14 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         Style::new().fg(Color::Cyan),
     )));
 
-    lines.push(Line::from(Span::styled(
-        fit_width(&footer_hints(app, width), width),
-        Style::new().fg(Color::DarkGray),
-    )));
+    if app.mode == Mode::Filter {
+        lines.push(filter_input_line(app, width));
+    } else {
+        lines.push(Line::from(Span::styled(
+            fit_width(&footer_hints(app, width), width),
+            Style::new().fg(Color::DarkGray),
+        )));
+    }
 
     if let Some(msg) = &app.message {
         lines.push(Line::from(Span::styled(
@@ -512,6 +516,32 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     }
 
     f.render_widget(Paragraph::new(lines), area);
+}
+
+/// 絞り込み入力中のフッタ行。入力欄とカーソルを常に表示する。
+fn filter_input_line(app: &App, width: usize) -> Line<'static> {
+    let labels = crate::l10n::tui::labels(app.locale);
+    let prefix = labels.filter_prompt;
+    let keys = labels.filter_keys;
+    let prefix_w = prefix.width();
+    // 狭い画面ではキー案内を省略して入力欄を優先する。
+    let show_keys = width >= prefix_w + 12 + keys.width();
+    let keys = if show_keys { keys } else { "" };
+    let text_w = width.saturating_sub(prefix_w + 1 + keys.width());
+    // 入力中は末尾が見えるように左側を省略する。
+    let text = short_path_display(&sanitize_display(&app.filter), text_w);
+    Line::from(vec![
+        Span::styled(
+            prefix,
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(text, Style::new().fg(Color::Cyan)),
+        Span::styled(
+            "|",
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(keys, Style::new().fg(Color::DarkGray)),
+    ])
 }
 
 fn footer_hints(app: &App, width: usize) -> String {
@@ -1735,6 +1765,10 @@ mod tests {
         type Setup = (&'static str, fn(&mut App));
         let setups: &[Setup] = &[
             ("normal", |app| app.finish(sample_outcome())),
+            ("filter", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::Filter;
+            }),
             ("scanning", |app| app.scanning = true),
             ("help", |app| {
                 app.finish(sample_outcome());
@@ -1943,6 +1977,42 @@ mod tests {
         let text = render(&mut app, 60, 20);
         assert!(text.contains("BS"));
         assert!(!text.contains("⌫"));
+    }
+
+    #[test]
+    fn filter_mode_shows_prompt_before_input() {
+        for (locale, prompt) in [
+            (crate::locale::Locale::Ja, "絞り込み:|"),
+            (crate::locale::Locale::En, "Filter:|"),
+        ] {
+            for (w, h) in [(40u16, 12u16), (80, 24)] {
+                let mut app = test_app();
+                app.locale = locale;
+                app.scanning = false;
+                app.on_key(crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('/'),
+                    crossterm::event::KeyModifiers::NONE,
+                ));
+                assert_eq!(app.mode, Mode::Filter);
+                let text = render(&mut app, w, h);
+                let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                assert!(compact.contains(prompt), "{locale:?}/{w}x{h}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn filter_mode_shows_typed_text_and_keys() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("絞り込み:abc|"), "{text}");
+        assert!(compact.contains("[Enter]適用"), "{text}");
+        assert!(compact.contains("[Esc]解除"), "{text}");
+        assert!(compact.contains("[BS]削除"), "{text}");
     }
 
     #[test]
