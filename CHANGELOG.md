@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.7.4](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.4) (2026-12-12)
+
 ### 変更
 
 - Linux musl のディレクトリ走査を `getdents64` と 64 KiB のワーカー

@@ -13,51 +13,53 @@ environment-dependent.
 
 | Date | Data | Result |
 |---|---|---|
-| 2026-12-11 | 1,000,000 empty files (warm cache, Linux ext4) | dskr 0.7.1: 510 ms / max RSS 148.1 MiB / cancel 5 ms; du 9.7: 1.20 s |
-| 2026-12-11 | 100,000 hidden files (warm cache, Linux ext4) | dskr 0.7.1: 89 ms / 20.9 MiB; `--exclude-hidden`: 64 ms / 4.0 MiB |
+| 2026-12-12 | 1,000,000 empty files (warm cache, Linux ext4, static musl) | dskr 0.7.4: 762 ms / max RSS 85.9 MiB / cancel 6 ms; du 9.7: 1.11 s; local glibc build: 316 ms |
+| 2026-12-12 | 100,000 hidden files (warm cache, Linux ext4, static musl) | dskr 0.7.4: 86 ms / 10.3 MiB; `--exclude-hidden`: 19 ms / 2.6 MiB |
 | 2026-12-11 | 7 filesystems on loop images (1,000–10,000 files) | dskr 0.7.1: 63–75 ms at 10k on vfat/exFAT/XFS/Btrfs; ntfs-3g 777 ms |
 
-## Comparison run on 2026-12-11 (v0.7.1)
+## Comparison run on 2026-12-12 (v0.7.4)
 
 Conditions: Linux WSL2 / kernel `6.18.58.1-microsoft-standard-WSL2` /
 Intel Core i5-11400H / 12 threads / 15.5 GiB / ext4 (`/dev/sdd`) /
-warm cache / median of 3 runs / 100 or 1,000 files per directory / depth 2 /
-no hard links. Versions: dskr `0.7.1` (release asset
-`dskr-0.7.1-linux-x86_64.tar.gz`, SHA256
-`7baa431c84265da37b65fc914b722e8b9aa322baec79776e5562fd4fb8e69c4e`),
-gdu `5.25.0`, dua `3.0.3`, ncdu `1.22`, du (GNU coreutils) `9.7`.
+warm cache / median of 5 runs / 100 or 1,000 files per directory / depth 2 /
+no hard links. The shipped Linux artifact is a static musl release
+(`dskr-0.7.4-linux-x86_64.tar.gz`); verify the attached `.sha256`.
+A local glibc build of the same commit measured 47 ms at 100,000 files and
+316 ms at 1,000,000 files. Tools: gdu `5.25.0`, dua `3.0.3`, ncdu `1.22`,
+du (GNU coreutils) `9.7`.
 
 | Data | Tool | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
-| 10,000 × 1 KiB | dskr | 62 | 5.8 | 0.02 |
-| | du | 21 | 2.2 | 0.00 |
-| | gdu | 44 | 8.8 | 0.02 |
-| | dua | 59 | 3.7 | 0.07 |
-| | ncdu | 21 | 2.5 | 0.00 |
-| 100,000 × 1 KiB | dskr | 90 | 18.6 | 0.28 |
-| | du | 122 | 2.3 | 0.10 |
-| | gdu | 71 | 50.0 | 0.28 |
-| | dua | 430 | 4.3 | 1.07 |
-| | ncdu | 139 | 2.5 | 0.09 |
-| 1,000,000 × 0 B | dskr | 510 | 148.1 | 2.70 |
-| | du | 1,204 | 2.6 | 1.17 |
+| 10,000 × 1 KiB | dskr | 23 | 2.0 | 0.02 |
+| | du | 22 | 2.1 | 0.00 |
+| | gdu | 43 | 8.7 | 0.02 |
+| | dua | 43 | 3.7 | 0.08 |
+| | ncdu | 21 | 2.4 | 0.00 |
+| 100,000 × 1 KiB | dskr | 105 | 9.5 | 0.27 |
+| | du | 102 | 2.3 | 0.07 |
+| | gdu | 75 | 59.1 | 0.34 |
+| | dua | 389 | 4.3 | 1.02 |
+| | ncdu | 120 | 2.6 | 0.09 |
+| 1,000,000 × 0 B | dskr | 762 | 85.9 | 2.67 |
+| | du | 1,109 | 2.6 | 1.08 |
 
-dskr cancel response (from SIGINT to exit): 10k 1 ms / 100k 2 ms / 1M 5 ms
+dskr cancel response (from SIGINT to exit): 10k 1 ms / 100k 1 ms / 1M 6 ms
 (SIGINT sent after 20 ms / 30 ms / 100 ms).
 
 Hidden files: 100,000 × 0 B, 1,000 files per directory, all dot-prefixed.
 
 | Case | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---:|---:|---:|
-| Default (hidden files included) | 89 | 20.9 | 0.26 |
-| `--exclude-hidden` | 64 | 4.0 | 0.19 |
+| Default (hidden files included) | 86 | 10.3 | 0.25 |
+| `--exclude-hidden` | 19 | 2.6 | 0.00 |
 
-## Filesystem comparison on 2026-12-11 (WSL2 loop)
+## Filesystem comparison on 2026-12-11 (v0.7.1, WSL2 loop)
 
-Conditions: same host and dskr `0.7.1` release as above / loop images on ext4 /
+Conditions: same host and dskr `0.7.1` release / loop images on ext4 /
 warm cache / median of 3 runs / 1,000, 5,000, and 10,000 × 1 KiB / 100 files
 per directory / depth 2 / no hard links. Mount options below omit `uid=` and
-`gid=`.
+`gid=`. This section was not re-run for 0.7.4; it is retained as historical
+data.
 
 | Mount | fstype | cluster | image | notable mount options |
 |---|---|---:|---:|---|

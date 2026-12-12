@@ -183,7 +183,7 @@ See [USAGE.md](USAGE.md) §10 for details.
 
 | Date | Environment | Result |
 |---|---|---|
-| 2026-11-29 | 1,000,000 empty files (warm cache, Linux) | dskr 0.5.3: about 0.49 s / max RSS about 148 MiB / cancel about 6 ms |
+| 2026-12-12 | 1,000,000 empty files (warm cache, Linux, static musl) | dskr 0.7.4: about 0.76 s / max RSS about 86 MiB / cancel about 6 ms |
 
 See [BENCHMARKS.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.md)
 for conditions, tool versions, and `scripts/bench.sh` usage.
