@@ -244,8 +244,15 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             labels.body_no_results
         };
+        // 右端の 1 セルを空け、日本語の長いメッセージが右罫線へ
+        // はみ出さないように折り返す。
+        let text_w = area.width.saturating_sub(3) as usize;
+        let lines: Vec<Line<'static>> = wrap_display(msg, text_w)
+            .into_iter()
+            .map(Line::from)
+            .collect();
         f.render_widget(
-            Paragraph::new(msg).block(Block::new().borders(Borders::ALL).title(" dskr ")),
+            Paragraph::new(lines).block(Block::new().borders(Borders::ALL).title(" dskr ")),
             area,
         );
         return;
@@ -1885,6 +1892,30 @@ mod tests {
         for y in 3..21 {
             assert_eq!(buf[(99, y)].symbol(), "│", "right border y={y}");
             assert_eq!(buf[(98, y)].symbol(), " ", "padding y={y}");
+        }
+
+        // 走査中は本文が長い日本語メッセージになる。ここでも右端を空ける。
+        let mut app = test_app();
+        app.scanning = true;
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        for y in 4..21 {
+            assert_eq!(buf[(99, y)].symbol(), "│", "scanning border y={y}");
+            assert_eq!(buf[(98, y)].symbol(), " ", "scanning padding y={y}");
+        }
+
+        // 更新日時列が出る幅でも、日本語ヘッダの最後のセルは空白にする。
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        for y in 3..27 {
+            assert_eq!(buf[(119, y)].symbol(), "│", "wide border y={y}");
+            assert_eq!(buf[(118, y)].symbol(), " ", "wide padding y={y}");
         }
     }
 
