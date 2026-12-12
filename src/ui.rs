@@ -1,8 +1,7 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
-use ratatui::symbols;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -19,21 +18,6 @@ const SELECTED_BG: Color = Color::Rgb(45, 50, 70);
 const BAR_FILLED_BG: Color = Color::Cyan;
 /// 容量バーの未塗り部分の背景色。選択行の背景色とも区別できる暗色。
 const BAR_EMPTY_BG: Color = Color::Rgb(60, 65, 80);
-
-/// TUI の枠線。右の縦罫線だけ ASCII にする。
-///
-/// QTerminal/QTermWidget は CJK フォントの `│` を罫線として自前描画するが、
-/// 行内の全角文字と組み合わさると右罫線の位置がずれることがある。
-/// ASCII の `|` は通常の文字として 1 セルで描画されるため、右端だけ
-/// フォント幅の影響を受けない。
-fn tui_block() -> Block<'static> {
-    Block::new()
-        .borders(Borders::ALL)
-        .border_set(symbols::border::Set {
-            vertical_right: "|",
-            ..symbols::border::PLAIN
-        })
-}
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
@@ -244,9 +228,6 @@ impl Columns {
 
 fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     let inner_w = area.width.saturating_sub(2) as usize;
-    // 右端の 1 セルは空けておく。日本語フォントで幅が広く描画される
-    // 文字が最後のセルにあっても、右の縦罫線へはみ出さないようにする。
-    let content_w = inner_w.saturating_sub(1);
     let inner_h = area.height.saturating_sub(2) as usize;
 
     let Some(tree) = app.tree() else {
@@ -260,15 +241,14 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             labels.body_no_results
         };
-        // 右端の 1 セルを空け、日本語の長いメッセージが右罫線へ
-        // はみ出さないように折り返す。
-        let text_w = area.width.saturating_sub(3) as usize;
+        // 長い日本語メッセージが切れないように折り返す。
+        let text_w = area.width.saturating_sub(2) as usize;
         let lines: Vec<Line<'static>> = wrap_display(msg, text_w)
             .into_iter()
             .map(Line::from)
             .collect();
         f.render_widget(
-            Paragraph::new(lines).block(tui_block().title(" dskr ")),
+            Paragraph::new(lines).block(Block::new().borders(Borders::ALL).title(" dskr ")),
             area,
         );
         return;
@@ -280,7 +260,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         tree.node(cur).total_logical
     };
-    let cols = Columns::new(content_w);
+    let cols = Columns::new(inner_w);
 
     let title = {
         let labels = crate::l10n::tui::labels(app.locale);
@@ -297,7 +277,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
         t.push(' ');
         fit_width(&t, area.width.saturating_sub(2) as usize)
     };
-    let block = tui_block().title(title);
+    let block = Block::new().borders(Borders::ALL).title(title);
     let inner = Rect {
         x: area.x + 1,
         y: area.y + 1,
@@ -321,7 +301,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     }
     if header_rows >= 2 {
         lines.push(Line::from(Span::styled(
-            format!("{} ", "-".repeat(content_w)),
+            "-".repeat(inner_w),
             Style::new().fg(Color::DarkGray),
         )));
     }
@@ -334,7 +314,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
             format!(" {}", labels.no_children)
         };
         lines.push(Line::from(Span::styled(
-            format!("{} ", fit_width(&msg, content_w)),
+            msg.to_string(),
             Style::new().fg(Color::DarkGray),
         )));
     } else {
@@ -404,8 +384,6 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
         spans.push(Span::styled(pad_right(&mtime_label, cols.mtime), style));
     }
 
-    // 右端の 1 セルを空ける (右罫線への全角グリフのはみ出し対策)。
-    spans.push(Span::styled(" ", style));
     Line::from(spans)
 }
 
@@ -515,8 +493,6 @@ fn row(
         spans.push(Span::styled(pad_right(&mtime_text, cols.mtime), dim));
     }
 
-    // 右端の 1 セルを空ける (右罫線への全角グリフのはみ出し対策)。
-    spans.push(Span::styled(" ", base));
     Line::from(spans)
 }
 
@@ -644,8 +620,7 @@ fn footer_hints(app: &App, width: usize) -> String {
 }
 
 fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
-    // 右端の 1 セルを空けて、右罫線へのはみ出しを防ぐ。
-    let inner_w = area.width.saturating_sub(3) as usize;
+    let inner_w = area.width.saturating_sub(2) as usize;
     let inner_h = area.height.saturating_sub(2) as usize;
     let labels = crate::l10n::tui::labels(app.locale);
     let (total, recorded) = app
@@ -665,7 +640,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         ),
         area.width.saturating_sub(2) as usize,
     );
-    let block = tui_block().title(title);
+    let block = Block::new().borders(Borders::ALL).title(title);
 
     let Some(out) = app.outcome.as_ref() else {
         f.render_widget(Paragraph::new(labels.no_errors).block(block), area);
@@ -697,7 +672,6 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from(vec![
             Span::styled(format!("{:>5} ", start + i + 1), style.fg(Color::DarkGray)),
             Span::styled(fit_width(&text, inner_w.saturating_sub(6)), style),
-            Span::styled(" ", style),
         ]));
     }
     f.render_widget(Paragraph::new(lines).block(block), area);
@@ -733,7 +707,7 @@ fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
     let title = crate::l10n::tui::labels(app.locale).help_title;
     f.render_widget(
         Paragraph::new(lines)
-            .block(tui_block().title(title))
+            .block(Block::new().borders(Borders::ALL).title(title))
             .scroll((scroll as u16, 0)),
         area,
     );
@@ -749,7 +723,11 @@ fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
             Line::from(""),
             Line::from(labels.confirm_quit_keys),
         ])
-        .block(tui_block().title(labels.confirm_title)),
+        .block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(labels.confirm_title),
+        ),
         rect,
     );
 }
@@ -771,7 +749,11 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
         let rect = centered(area, 76, 5);
         f.render_widget(Clear, rect);
         f.render_widget(
-            Paragraph::new(labels.delete_no_target).block(tui_block().title(labels.delete_title)),
+            Paragraph::new(labels.delete_no_target).block(
+                Block::new()
+                    .borders(Borders::ALL)
+                    .title(labels.delete_title),
+            ),
             rect,
         );
         return;
@@ -798,8 +780,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     let hidden = target.hidden;
 
     // 幅は現行の 76 桁 (端末幅でクランプ)。折り返しはクランプ後の内側幅で行う。
-    // 右端の 1 セルを空けて、右罫線へのはみ出しを防ぐ。
-    let inner_w = 76u16.min(area.width).saturating_sub(3) as usize;
+    let inner_w = 76u16.min(area.width).saturating_sub(2) as usize;
     let dim = Style::new().fg(Color::DarkGray);
     let value = Style::new().fg(Color::Cyan);
     let red = Style::new().fg(Color::Red);
@@ -1007,7 +988,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
         height: scroll_h as u16,
     };
 
-    f.render_widget(tui_block().title(title), rect);
+    f.render_widget(Block::new().borders(Borders::ALL).title(title), rect);
     if show_top {
         f.render_widget(
             Paragraph::new(vec![target_line]),
@@ -1026,8 +1007,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
 fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let rect = centered(area, 72, 13);
     f.render_widget(Clear, rect);
-    // 右端の 1 セルを空けて、右罫線へのはみ出しを防ぐ。
-    let inner_w = rect.width.saturating_sub(3) as usize;
+    let inner_w = rect.width.saturating_sub(2) as usize;
     let format = EXPORT_FORMATS[app.export_sel.min(EXPORT_FORMATS.len() - 1)];
     let focus = app.export_focus;
     let marker = |f: ExportFocus| if focus == f { ">" } else { " " };
@@ -1146,8 +1126,8 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
 
     f.render_widget(
         Paragraph::new(lines).block(
-            tui_block()
-                .padding(Padding::new(0, 1, 0, 0))
+            Block::new()
+                .borders(Borders::ALL)
                 .title(labels.export_title),
         ),
         rect,
@@ -1577,7 +1557,17 @@ mod tests {
         }
     }
 
-    /// 折り返しが文字を失わず、各行が幅に収まること。
+    /// 走査中などの長いメッセージが切れずに折り返されること。
+    #[test]
+    fn scanning_message_wraps_instead_of_truncating() {
+        let mut app = test_app();
+        app.scanning = true;
+        let text = render(&mut app, 40, 12);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("走査中"), "{text}");
+        assert!(compact.contains("q:終了"), "{text}");
+    }
+
     #[test]
     fn help_wrap_preserves_key_columns_and_width() {
         let key = "  s              Sort order (size > name > files > mtime)";
@@ -1606,6 +1596,7 @@ mod tests {
         assert!(pieces.iter().all(|p| p.width() <= 10), "{pieces:?}");
     }
 
+    /// 折り返しが文字を失わず、各行が幅に収まること。
     #[test]
     fn wrap_display_preserves_content_and_respects_width() {
         let texts = [
@@ -1886,47 +1877,6 @@ mod tests {
 
     /// 通常・走査中・ヘルプ・削除確認・エクスポート・エラー一覧を ja/en で描画し、
     /// 端末フォント依存で幅が崩れる文字が出ないことを確認する。
-    #[test]
-    fn body_keeps_right_padding_column() {
-        let mut app = test_app();
-        app.finish(sample_outcome());
-        let backend = TestBackend::new(100, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &mut app)).unwrap();
-        let buf = terminal.backend().buffer();
-        // ヘッダ 2 行 / フッタ 2 行の間がボディ。右罫線の 1 セル手前は
-        // 全角グリフのはみ出しを受け止める空白にする。
-        for y in 3..21 {
-            assert_eq!(buf[(0, y)].symbol(), "│", "left border y={y}");
-            assert_eq!(buf[(99, y)].symbol(), "|", "right border y={y}");
-            assert_eq!(buf[(98, y)].symbol(), " ", "padding y={y}");
-        }
-
-        // 走査中は本文が長い日本語メッセージになる。ここでも右端を空ける。
-        let mut app = test_app();
-        app.scanning = true;
-        let backend = TestBackend::new(100, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &mut app)).unwrap();
-        let buf = terminal.backend().buffer();
-        for y in 4..21 {
-            assert_eq!(buf[(99, y)].symbol(), "|", "scanning border y={y}");
-            assert_eq!(buf[(98, y)].symbol(), " ", "scanning padding y={y}");
-        }
-
-        // 更新日時列が出る幅でも、日本語ヘッダの最後のセルは空白にする。
-        let mut app = test_app();
-        app.finish(sample_outcome());
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &mut app)).unwrap();
-        let buf = terminal.backend().buffer();
-        for y in 3..27 {
-            assert_eq!(buf[(119, y)].symbol(), "|", "wide border y={y}");
-            assert_eq!(buf[(118, y)].symbol(), " ", "wide padding y={y}");
-        }
-    }
-
     #[test]
     fn tui_uses_no_width_ambiguous_glyphs() {
         type Setup = (&'static str, fn(&mut App));
