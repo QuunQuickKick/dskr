@@ -1246,10 +1246,10 @@ pub mod tui {
                 depth_label: "深さ   : ",
                 no_tree: " (0 = ツリーなし)",
                 save_dest: " 保存先: ",
-                export_keys_1: " [Tab] 項目移動  [Left/Right] 形式変更  [Up/Down] +/-1",
+                export_keys_1: " [Tab/Up/Down] 項目移動  [Left/Right] 値変更",
                 export_keys_2: " [Enter] 次へ / 保存   [Esc] キャンセル",
-                export_keys_compact_1: " [Tab]移動 [Left/Right]形式",
-                export_keys_compact_2: " [Up/Down] +/-1 [Enter]保存 [Esc]戻る",
+                export_keys_compact_1: " [Tab/Up/Down]移動 [Left/Right]変更",
+                export_keys_compact_2: " [Enter]保存 [Esc]戻る",
                 export_keys_min: " [Tab] [Enter] [Esc]",
             },
             Locale::En => Labels {
@@ -1351,10 +1351,10 @@ pub mod tui {
                 depth_label: "Depth   : ",
                 no_tree: " (0 = no tree)",
                 save_dest: " Save to: ",
-                export_keys_1: " [Tab] Move  [Left/Right] Format  [Up/Down] +/-1",
+                export_keys_1: " [Tab/Up/Down] Move  [Left/Right] Change",
                 export_keys_2: " [Enter] Next / Save   [Esc] Cancel",
-                export_keys_compact_1: " [Tab]Field [Left/Right]Format",
-                export_keys_compact_2: " [Up/Down] +/-1 [Enter]Save [Esc]Cancel",
+                export_keys_compact_1: " [Tab/Up/Down]Move [Left/Right]Change",
+                export_keys_compact_2: " [Enter]Save [Esc]Cancel",
                 export_keys_min: " [Tab] [Enter] [Esc]",
             },
         }
@@ -1543,7 +1543,7 @@ pub mod tui {
                     "  隠しファイル・システムファイルは --exclude-hidden で除外できます",
                     "  Esc で中止しても q -> y で強制終了できます",
                     "  更新日時は画面が広いときだけ表示されます",
-                    "  保存設定: Tab 移動, Left/Right 形式, Up/Down +/-1, Enter 保存",
+                    "  保存設定: Up/Down 項目移動, Left/Right 値変更, 数字 入力, Enter 保存",
                 ]);
                 lines
             }
@@ -1626,7 +1626,7 @@ pub mod tui {
                     "  Hidden and system files can be excluded with --exclude-hidden",
                     "  After Esc, q -> y force-quits",
                     "  Modified time is shown only on wide screens",
-                    "  Save settings: Tab move, Left/Right format, Up/Down +/-1, Enter save",
+                    "  Save settings: Up/Down move, Left/Right change, digits input, Enter save",
                 ]);
                 lines
             }

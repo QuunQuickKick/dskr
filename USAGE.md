@@ -282,9 +282,10 @@ path and message are shown below the list.
 
 Pressing `e` opens export settings.
 
-- `Tab` / `Shift+Tab`: move through format → count → depth → save
-- `←` / `→`: change format
-- Digits / `↑` / `↓`: set count and depth
+- `↑` / `↓` (or `Tab` / `Shift+Tab`): move through format → count → depth → save
+- `←` / `→`: change the focused value (format, count, or depth)
+- Digits: set count and depth
+- `Backspace`: delete a digit
 - `Enter`: next field / save
 - `Esc`: cancel
 

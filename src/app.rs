@@ -1309,6 +1309,15 @@ impl App {
         self.export_error = None;
     }
 
+    /// フォーカス中の項目の値を変更する。形式は前後、数値は +/-1。
+    fn adjust_export_value(&mut self, delta: i64) {
+        match self.export_focus {
+            ExportFocus::Format => self.change_export_format(delta.signum() as isize),
+            ExportFocus::Top | ExportFocus::Depth => self.bump_export_number(delta),
+            ExportFocus::Save => {}
+        }
+    }
+
     fn on_key_export_form(&mut self, key: KeyEvent) {
         use KeyCode::*;
         if is_backspace(&key) {
@@ -1337,26 +1346,12 @@ impl App {
                     self.focus_next_export(true);
                 }
             }
-            Left | Char('h') => {
-                if self.export_focus == ExportFocus::Format {
-                    self.change_export_format(-1);
-                }
-            }
-            Right | Char('l') => {
-                if self.export_focus == ExportFocus::Format {
-                    self.change_export_format(1);
-                }
-            }
-            Up => match self.export_focus {
-                ExportFocus::Format => self.change_export_format(-1),
-                ExportFocus::Top | ExportFocus::Depth => self.bump_export_number(1),
-                ExportFocus::Save => {}
-            },
-            Down => match self.export_focus {
-                ExportFocus::Format => self.change_export_format(1),
-                ExportFocus::Top | ExportFocus::Depth => self.bump_export_number(-1),
-                ExportFocus::Save => {}
-            },
+            // 一覧と同じく上下で項目を移動する。無効な項目は飛ばす。
+            Up | Char('k') => self.focus_next_export(false),
+            Down | Char('j') => self.focus_next_export(true),
+            // 左右はフォーカス中の値を変更する。
+            Left | Char('h') => self.adjust_export_value(-1),
+            Right | Char('l') => self.adjust_export_value(1),
             Char(c) if c.is_ascii_digit() => {
                 if matches!(self.export_focus, ExportFocus::Top | ExportFocus::Depth) {
                     let value = if self.export_focus == ExportFocus::Top {
@@ -3452,6 +3447,55 @@ mod tests {
     }
 
     #[test]
+    fn export_form_up_down_moves_focus() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = test_app();
+        finish_scan(&mut app);
+        app.on_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+
+        // JSON では Format と Save だけ。
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Format);
+        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+
+        // Markdown では Format → Top → Depth → Save。
+        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Format);
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.current_export_format(), OutputFormat::Markdown);
+        let top = app.export_top.clone();
+        let depth = app.export_depth.clone();
+
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Top);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Depth);
+        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Top);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Format);
+        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+
+        // 上下移動では値が変わらない。
+        assert_eq!(app.export_top, top);
+        assert_eq!(app.export_depth, depth);
+
+        // j/k も上下移動の別名。
+        app.on_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Format);
+        app.on_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+    }
+
+    #[test]
     fn export_form_edits_numbers_and_validates() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -3468,9 +3512,9 @@ mod tests {
         assert_eq!(app.export_top, "");
         app.on_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
         assert_eq!(app.export_top, "5");
-        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
         assert_eq!(app.export_top, "6");
-        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
         assert_eq!(app.export_top, "5");
 
         // 空欄のまま保存しようとするとエラーになり、フォームに留まる。
