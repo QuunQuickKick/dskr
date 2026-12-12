@@ -675,6 +675,11 @@ fn footer_hints(app: &App, width: usize) -> String {
     } else {
         String::new()
     };
+    let quit = if app.filter.is_empty() {
+        labels.quit_hint
+    } else {
+        labels.clear_hint
+    };
     if width >= 110 {
         format!(
             "{} [s]{}:{} [S]{} [u]{}:{} [U]{} [/]{} [E]{} [e]{} {delete}[?]{} [q]{}",
@@ -689,7 +694,7 @@ fn footer_hints(app: &App, width: usize) -> String {
             labels.errors_hint,
             labels.save_hint,
             labels.help_hint,
-            labels.quit_hint,
+            quit,
         )
     } else if width >= 80 {
         format!(
@@ -701,7 +706,7 @@ fn footer_hints(app: &App, width: usize) -> String {
             system,
             labels.filter_hint,
             labels.help_hint,
-            labels.quit_hint,
+            quit,
         )
     } else {
         format!(
@@ -711,7 +716,7 @@ fn footer_hints(app: &App, width: usize) -> String {
             sort_dir,
             labels.filter_hint,
             labels.help_hint,
-            labels.quit_hint,
+            quit,
         )
     }
 }
@@ -2416,13 +2421,18 @@ mod tests {
         for (w, h) in [(40u16, 12u16), (80, 24), (100, 30)] {
             let text = render(&mut app, w, h);
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-            assert!(compact.contains("[Esc]解除"), "{w}x{h}: {text}");
+            assert!(compact.contains("[Esc/q]解除"), "{w}x{h}: {text}");
+        }
+        for (w, h) in [(80u16, 24u16), (100, 30)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(compact.contains("[q]解除"), "{w}x{h}: {text}");
         }
         for (w, h) in [(80u16, 24u16), (100, 30)] {
             let text = render(&mut app, w, h);
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
             assert!(
-                compact.contains("[絞込:sub(1/1)]:[Esc]解除"),
+                compact.contains("[絞込:sub(1/1)]:[Esc/q]解除"),
                 "{w}x{h}: {text}"
             );
         }
@@ -2434,13 +2444,14 @@ mod tests {
         app.rebuild();
         let text = render(&mut app, 100, 30);
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("[Filter:sub(1/1)]:[Esc]Clear"), "{text}");
+        assert!(compact.contains("[Filter:sub(1/1)]:[Esc/q]Clear"), "{text}");
+        assert!(compact.contains("[q]Clear"), "{text}");
 
         app.filter = "x".repeat(100);
         app.rebuild();
         let text = render(&mut app, 80, 24);
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("[Esc]Clear"), "{text}");
+        assert!(compact.contains("[Esc/q]Clear"), "{text}");
     }
 
     #[test]
