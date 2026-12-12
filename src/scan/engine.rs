@@ -4,7 +4,7 @@
 #[cfg(unix)]
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Sender};
 
+use super::dir_reader::{DirReader, EntryKind};
 use super::node::{FileId, Node, Tree};
 use super::platform;
 use crate::oserror::OsError;
@@ -584,7 +585,69 @@ pub struct ScanOutcome {
     pub root: PathBuf,
 }
 
-type PendingNode = (OsString, Node, Option<(u64, u64)>, Option<NodeIdentity>);
+/// バッチ内の名前への参照。ワーカーの `BatchNames` 内の範囲を指す。
+#[derive(Clone, Copy)]
+struct NameSpan {
+    start: u32,
+    len: u32,
+}
+
+/// バッチ登録前のファイル名を保持するワーカーローカルな arena。
+///
+/// `PendingNode` が `OsString` を所有すると、1 エントリごとに確保が発生する。
+/// 名前を連続領域に置き、flush 時に Tree の NameArena へコピーする。
+#[derive(Default)]
+struct BatchNames {
+    bytes: Vec<u8>,
+}
+
+impl BatchNames {
+    fn push(&mut self, name: &OsStr) -> NameSpan {
+        let bytes = name.as_encoded_bytes();
+        let start = self.bytes.len();
+        debug_assert!(start <= u32::MAX as usize);
+        debug_assert!(bytes.len() <= u32::MAX as usize);
+        self.bytes.extend_from_slice(bytes);
+        NameSpan {
+            start: start as u32,
+            len: bytes.len() as u32,
+        }
+    }
+
+    fn get(&self, span: NameSpan) -> &OsStr {
+        let start = span.start as usize;
+        let end = start.saturating_add(span.len as usize);
+        let bytes = self.bytes.get(start..end).unwrap_or(&[]);
+        // SAFETY: `push` は `OsStr::as_encoded_bytes()` の結果だけを格納する。
+        unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+    }
+
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn clear(&mut self) {
+        self.bytes.clear();
+    }
+}
+
+/// 1 ディレクトリ分の名前バッファの上限。
+const NAME_FLUSH_BYTES: usize = 1 << 20;
+
+type PendingNode = (NameSpan, Node, Option<(u64, u64)>, Option<NodeIdentity>);
+
+/// ワーカーごとに再利用する走査用バッファ。
+#[derive(Default)]
+struct WorkerBuffers {
+    /// Linux musl の getdents64 用バッファ。
+    dir: Vec<u8>,
+    /// 子パスの組み立て用バッファ。
+    child_path: PathBuf,
+    /// flush 前のファイル名を保持する arena。
+    names: BatchNames,
+    /// flush 前のノードを保持するバッチ。
+    batch: Vec<PendingNode>,
+}
 
 /// ハードリンク実体 (volume, index) ごとの計上状態。
 ///
@@ -944,6 +1007,7 @@ fn node_path(tree: &Tree, idx: u32) -> PathBuf {
 }
 
 fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usize) {
+    let mut buffers = WorkerBuffers::default();
     loop {
         if sh.control.state() == ControlState::Cancelling {
             break;
@@ -963,7 +1027,7 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usiz
                 // パニックしても pending を取りこぼさず、ワーカーも継続する
                 let guard = PendingGuard(&sh);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    process_dir(&sh, path, node, depth, identity, worker_id)
+                    process_dir(&sh, path, node, depth, identity, worker_id, &mut buffers)
                 }));
                 drop(guard);
                 if result.is_err() {
@@ -983,7 +1047,7 @@ impl Drop for PendingGuard<'_> {
     }
 }
 
-fn is_excluded(excludes: &[String], name: &OsString) -> bool {
+fn is_excluded(excludes: &[String], name: &OsStr) -> bool {
     if excludes.is_empty() {
         return false;
     }
@@ -998,6 +1062,7 @@ fn process_dir(
     depth: u16,
     parent_identity: IdentityScope,
     worker_id: usize,
+    buffers: &mut WorkerBuffers,
 ) {
     #[cfg(not(feature = "probe"))]
     let _ = worker_id;
@@ -1014,7 +1079,15 @@ fn process_dir(
         return;
     }
 
-    let rd = match fs::read_dir(&path) {
+    let WorkerBuffers {
+        dir,
+        child_path: child_path_buf,
+        names,
+        batch,
+    } = buffers;
+    names.clear();
+    batch.clear();
+    let mut rd = match DirReader::open(&path, dir) {
         Ok(rd) => rd,
         Err(e) => {
             sh.record_error(
@@ -1028,9 +1101,7 @@ fn process_dir(
         }
     };
 
-    let mut batch: Vec<PendingNode> = Vec::new();
-
-    for entry_result in rd {
+    while let Some(entry_result) = rd.next() {
         if sh.control.state() == ControlState::Cancelling {
             break;
         }
@@ -1042,7 +1113,9 @@ fn process_dir(
         }
         // 巨大ディレクトリでもバッチを有界に保つ。上限に達していたら
         // ここまでの分を登録してから次のエントリへ進む。
-        if batch.len() >= BATCH_FLUSH_LIMIT && !sh.flush_batch(node, &mut batch) {
+        if (batch.len() >= BATCH_FLUSH_LIMIT || names.len() >= NAME_FLUSH_BYTES)
+            && !sh.flush_batch(node, batch, names)
+        {
             // ノード上限に達した (親の truncated は push_locked が立てる)。
             break;
         }
@@ -1072,27 +1145,36 @@ fn process_dir(
         #[cfg(feature = "probe")]
         probe::worker_entry(worker_id);
 
-        let name = entry.file_name();
-        if sh.cfg.skip_hidden && platform::is_hidden_name(&name) {
+        let name = entry.name();
+        if sh.cfg.skip_hidden && platform::is_hidden_name(name) {
             continue;
         }
-        if is_excluded(&sh.cfg.excludes, &name) {
+        if is_excluded(&sh.cfg.excludes, name) {
             continue;
         }
-        let child_path = path.join(&name);
-        let ft = match entry.file_type() {
-            Ok(t) => t,
-            Err(e) => {
-                sh.record_error(
-                    &child_path,
-                    ScanErrorKind::FileTypeFailed {
-                        source: OsError::from_io(&e),
-                    },
-                    Some(node),
-                );
-                continue;
+        child_path_buf.clear();
+        child_path_buf.push(&path);
+        child_path_buf.push(name);
+        let mut kind = entry.kind();
+        let mut pre_md = None;
+        if kind == EntryKind::Unknown {
+            match entry.metadata(child_path_buf.as_path()) {
+                Ok(md) => {
+                    kind = EntryKind::from_metadata(&md);
+                    pre_md = Some(md);
+                }
+                Err(e) => {
+                    sh.record_error(
+                        child_path_buf.as_path(),
+                        ScanErrorKind::FileTypeFailed {
+                            source: OsError::from_io(&e),
+                        },
+                        Some(node),
+                    );
+                    continue;
+                }
             }
-        };
+        }
 
         // max_depth を超えるエントリ (ファイル・ディレクトリ・リンク) は作らない
         if sh.cfg.max_depth.is_some_and(|m| depth + 1 > m) {
@@ -1102,61 +1184,64 @@ fn process_dir(
 
         #[cfg(feature = "probe")]
         probe::meta_call();
-        let md = match entry.metadata() {
-            Ok(m) => m,
-            Err(e) => {
-                sh.record_error(
-                    &child_path,
-                    ScanErrorKind::MetadataFailed {
-                        source: OsError::from_io(&e),
-                    },
-                    Some(node),
-                );
-                continue;
-            }
+        let md = match pre_md {
+            Some(md) => md,
+            None => match entry.metadata(child_path_buf.as_path()) {
+                Ok(m) => m,
+                Err(e) => {
+                    sh.record_error(
+                        child_path_buf.as_path(),
+                        ScanErrorKind::MetadataFailed {
+                            source: OsError::from_io(&e),
+                        },
+                        Some(node),
+                    );
+                    continue;
+                }
+            },
         };
         if sh.cfg.skip_hidden && platform::has_hidden_or_system_attribute(&md) {
             continue;
         }
         let is_reparse = platform::is_reparse_point(&md);
 
-        if ft.is_dir() && !ft.is_symlink() && !is_reparse {
-            if sh.cfg.skip_pseudo && path::is_pseudo_path(&child_path) {
+        if kind.is_dir() && !kind.is_symlink() && !is_reparse {
+            if sh.cfg.skip_pseudo && path::is_pseudo_path(child_path_buf.as_path()) {
                 continue;
             }
-            let child_identity = sh.identity_scope(&child_path, &md, parent_identity);
+            let child_identity = sh.identity_scope(child_path_buf.as_path(), &md, parent_identity);
             let volume = child_identity.volume.or_else(|| {
                 if sh.wants_volume(false) {
-                    platform::volume_of(&child_path)
+                    platform::volume_of(child_path_buf.as_path())
                 } else {
                     None
                 }
             });
-            if !sh.dir_allowed(&child_path, volume, false) {
-                let id = sh.identity(&md, &child_path, false, child_identity.allowed);
+            if !sh.dir_allowed(child_path_buf.as_path(), volume, false) {
+                let id = sh.identity(&md, child_path_buf.as_path(), false, child_identity.allowed);
                 batch.push((
-                    name,
+                    names.push(name),
                     Node::blocked(node, depth + 1, platform::mtime_secs(&md)),
                     None,
                     id,
                 ));
                 continue;
             }
-            if sh.cfg.follow_links && !sh.mark_visited(&md, &child_path) {
-                let id = sh.identity(&md, &child_path, false, child_identity.allowed);
+            if sh.cfg.follow_links && !sh.mark_visited(&md, child_path_buf.as_path()) {
+                let id = sh.identity(&md, child_path_buf.as_path(), false, child_identity.allowed);
                 batch.push((
-                    name,
+                    names.push(name),
                     Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
                     None,
                     id,
                 ));
                 continue;
             }
-            let id = sh.identity(&md, &child_path, false, child_identity.allowed);
+            let id = sh.identity(&md, child_path_buf.as_path(), false, child_identity.allowed);
             if !sh.queue_dir(
                 node,
                 name,
-                child_path,
+                child_path_buf.clone(),
                 depth + 1,
                 platform::mtime_secs(&md),
                 id,
@@ -1167,15 +1252,16 @@ fn process_dir(
             continue;
         }
 
-        if ft.is_file() {
-            let child_identity = sh.identity_scope(&child_path, &md, parent_identity);
+        if kind.is_file() {
+            let child_identity = sh.identity_scope(child_path_buf.as_path(), &md, parent_identity);
             sh.add_file(
-                &mut batch,
+                batch,
+                names,
                 name,
                 node,
                 depth + 1,
                 &md,
-                &child_path,
+                child_path_buf.as_path(),
                 None,
                 child_identity.allowed,
             );
@@ -1187,59 +1273,61 @@ fn process_dir(
         // リンク自体は、リンクが存在する親ディレクトリのスコープで判定する。
         let leaf_id = sh.identity(
             &md,
-            &child_path,
-            ft.is_symlink() || is_reparse,
+            child_path_buf.as_path(),
+            kind.is_symlink() || is_reparse,
             parent_identity.allowed,
         );
-        let leaf = || {
+        let leaf = |names: &mut BatchNames| {
             (
-                name.clone(),
+                names.push(name),
                 Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
                 None,
                 leaf_id,
             )
         };
-        if (ft.is_symlink() || is_reparse) && sh.cfg.follow_links {
+        if (kind.is_symlink() || is_reparse) && sh.cfg.follow_links {
             // 厳格モード (-x / --local-only) ではリンクを一切辿らない。
             // リンク先のメタデータ取得自体が別FS (ネットワーク等) への
             // アクセスになり得るため。
             if sh.cfg.local_only || sh.cfg.one_file_system {
-                batch.push(leaf());
+                batch.push(leaf(names));
                 continue;
             }
             // Windows: リンク先が別ドライブ/UNC なら辿らない (read_link は外部に触れない)
             #[cfg(windows)]
-            if platform::link_leaves_volume(&child_path, sh.root_drive) {
-                batch.push(leaf());
+            if platform::link_leaves_volume(child_path_buf.as_path(), sh.root_drive) {
+                batch.push(leaf(names));
                 continue;
             }
             let volume = if sh.wants_volume(true) {
-                platform::volume_of(&child_path)
+                platform::volume_of(child_path_buf.as_path())
             } else {
                 None
             };
             if sh.link_cross_blocked(volume) {
-                batch.push(leaf());
+                batch.push(leaf(names));
                 continue;
             }
-            match fs::metadata(&child_path) {
+            match fs::metadata(child_path_buf.as_path()) {
                 Ok(tmd) if tmd.is_dir() => {
-                    if !sh.dir_allowed(&child_path, volume, true) {
-                        batch.push(leaf());
+                    if !sh.dir_allowed(child_path_buf.as_path(), volume, true) {
+                        batch.push(leaf(names));
                         continue;
                     }
-                    if !sh.mark_visited(&tmd, &child_path) {
-                        batch.push(leaf());
+                    if !sh.mark_visited(&tmd, child_path_buf.as_path()) {
+                        batch.push(leaf(names));
                         continue;
                     }
                     // リンク先は独立したファイルシステムとして分類する。
                     // リンク元の親ディレクトリの分類を継承しない。
-                    let target_identity = sh.identity_scope(&child_path, &tmd, parent_identity);
-                    let link_id = sh.identity(&md, &child_path, true, parent_identity.allowed);
+                    let target_identity =
+                        sh.identity_scope(child_path_buf.as_path(), &tmd, parent_identity);
+                    let link_id =
+                        sh.identity(&md, child_path_buf.as_path(), true, parent_identity.allowed);
                     if !sh.queue_dir(
                         node,
                         name,
-                        child_path,
+                        child_path_buf.clone(),
                         depth + 1,
                         platform::mtime_secs(&tmd),
                         link_id,
@@ -1252,22 +1340,25 @@ fn process_dir(
                     // リンク先がファイルの場合も直接走査と同じフィルタ
                     // (min_size / クラウドプレースホルダ) を適用する。
                     // サイズはリンク先、削除時の ID はリンク自身を使う。
-                    let target_identity = sh.identity_scope(&child_path, &tmd, parent_identity);
-                    let link_id = sh.identity(&md, &child_path, true, parent_identity.allowed);
+                    let target_identity =
+                        sh.identity_scope(child_path_buf.as_path(), &tmd, parent_identity);
+                    let link_id =
+                        sh.identity(&md, child_path_buf.as_path(), true, parent_identity.allowed);
                     sh.add_file(
-                        &mut batch,
+                        batch,
+                        names,
                         name,
                         node,
                         depth + 1,
                         &tmd,
-                        &child_path,
+                        child_path_buf.as_path(),
                         link_id,
                         target_identity.allowed,
                     );
                 }
                 Err(e) => {
                     sh.record_error(
-                        &child_path,
+                        child_path_buf.as_path(),
                         ScanErrorKind::LinkTargetFailed {
                             source: OsError::from_io(&e),
                         },
@@ -1276,12 +1367,12 @@ fn process_dir(
                 }
             }
         } else {
-            batch.push(leaf());
+            batch.push(leaf(names));
         }
     }
 
     // 残りを登録する。上限超過で打ち切られていれば batch は空になっている。
-    sh.flush_batch(node, &mut batch);
+    sh.flush_batch(node, batch, names);
 }
 
 /// 分類結果をキャッシュへ first-wins で格納する。
@@ -1309,8 +1400,14 @@ impl Shared {
     ///
     /// Tree Mutex はバッチ単位で 1 回だけ取る。上限で打ち切った場合、
     /// 残りのバッチは破棄される (呼び出し元は走査を止める)。
-    fn flush_batch(&self, parent: u32, batch: &mut Vec<PendingNode>) -> bool {
+    fn flush_batch(
+        &self,
+        parent: u32,
+        batch: &mut Vec<PendingNode>,
+        names: &mut BatchNames,
+    ) -> bool {
         if batch.is_empty() {
+            names.clear();
             return true;
         }
         let mut links: Vec<(u32, (u64, u64))> = Vec::new();
@@ -1319,8 +1416,11 @@ impl Shared {
         probe::batch(batch.len());
         {
             let mut t = lock_tree(self);
-            for (name, n, hardlink, identity) in batch.drain(..) {
-                match self.push_locked(&mut t, parent, &name, n) {
+            t.reserve_nodes(batch.len());
+            t.reserve_children(parent, batch.len());
+            for (span, n, hardlink, identity) in batch.drain(..) {
+                let name = names.get(span);
+                match self.push_locked(&mut t, parent, name, n) {
                     Some(idx) => {
                         if self.cfg.collect_identity() {
                             if let Some(identity) = identity {
@@ -1348,6 +1448,7 @@ impl Shared {
                 }
             }
         }
+        names.clear();
         complete
     }
 
@@ -1565,7 +1666,8 @@ impl Shared {
     fn add_file(
         &self,
         batch: &mut Vec<PendingNode>,
-        name: OsString,
+        names: &mut BatchNames,
+        name: &OsStr,
         parent: u32,
         depth: u16,
         md: &Metadata,
@@ -1629,7 +1731,7 @@ impl Shared {
             None
         };
         batch.push((
-            name,
+            names.push(name),
             Node::file(parent, depth, own_alloc, logical, platform::mtime_secs(md)),
             info.hardlink,
             identity,
@@ -1649,7 +1751,7 @@ impl Shared {
     fn queue_dir(
         &self,
         parent: u32,
-        name: OsString,
+        name: &OsStr,
         path: PathBuf,
         depth: u16,
         mtime: i64,
@@ -1658,7 +1760,7 @@ impl Shared {
     ) -> bool {
         let idx = {
             let mut t = lock_tree(self);
-            match self.push_locked(&mut t, parent, &name, Node::dir(parent, depth, mtime)) {
+            match self.push_locked(&mut t, parent, name, Node::dir(parent, depth, mtime)) {
                 Some(i) => {
                     // identity はリンク自身のスコープで既に判定済み。
                     // リンク先のスコープ (scope) が不許可でも、ローカル上の

@@ -7,7 +7,7 @@ data is in [BENCHMARKS.md](BENCHMARKS.md).
 
 > Japanese: [DEVELOPMENT.ja.md](DEVELOPMENT.ja.md)
 
-- Target version: 0.7.3
+- Target version: 0.7.4
 - Build hosts: Windows 10/11 (64-bit), macOS, Linux
 - MSRV: 1.85
 
@@ -200,8 +200,8 @@ installs to `/usr/bin/dskr`, `/usr/share/doc/dskr/`, and
 `/usr/share/licenses/dskr/`.
 
 ```sh
-sudo apt install ./dskr_0.7.3-1_amd64.deb
-sudo dnf install ./dskr-0.7.3-1.x86_64.rpm
+sudo apt install ./dskr_0.7.4-1_amd64.deb
+sudo dnf install ./dskr-0.7.4-1.x86_64.rpm
 ```
 
 Because the binary is static musl, it does not depend on the glibc version. The
@@ -541,7 +541,9 @@ network syscall is present, and that `remove_dir_all` is allowed only in
 `src/recursive_delete.rs`. On Linux, the test job also prepares tmpfs / bind
 mounts, read-only tmpfs and bind mounts, and ntfs-3g mounts backed by a loop
 device and by an image file. The ntfs-3g fixtures are skipped when `/dev/fuse`
-is unavailable.
+is unavailable. The Linux jobs also check the musl target dependency graph,
+run an MSRV 1.85 musl check, and reject network client symbols in the static
+musl binary (`sendto` / `recvfrom` from musl libc are allowed).
 
 ## Related documents
 

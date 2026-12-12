@@ -7,7 +7,7 @@ dskr のビルド、テスト、パッケージ作成、リリース手順をま
 
 > English: [DEVELOPMENT.md](DEVELOPMENT.md)
 
-- 対象バージョン: 0.7.3
+- 対象バージョン: 0.7.4
 - ビルド環境: Windows 10/11 (64bit)、macOS、Linux
 - MSRV: 1.85
 
@@ -196,8 +196,8 @@ dskr-<version>-linux-x86_64/
 `/usr/share/doc/dskr/`、`/usr/share/licenses/dskr/` に配置します。
 
 ```sh
-sudo apt install ./dskr_0.7.3-1_amd64.deb
-sudo dnf install ./dskr-0.7.3-1.x86_64.rpm
+sudo apt install ./dskr_0.7.4-1_amd64.deb
+sudo dnf install ./dskr-0.7.4-1.x86_64.rpm
 ```
 
 静的 musl のため glibc のバージョンに依存しません。musl libc と Rust 標準
@@ -532,6 +532,9 @@ universal2、Windows の zip も CI で作成・検証します。Windows ラン
 検査します。Linux のテストジョブでは tmpfs / bind mount、読み取り専用の
 tmpfs と bind mount、loop デバイスとイメージファイル上の ntfs-3g も
 用意します。ntfs-3g のフィクスチャは `/dev/fuse` がない場合は省略します。
+Linux のジョブでは、musl ターゲットの依存グラフ、MSRV 1.85 の musl
+チェック、静的 musl バイナリの network client symbol 検査も行います
+(musl libc 由来の `sendto` / `recvfrom` は除外)。
 
 ## 関連ドキュメント
 

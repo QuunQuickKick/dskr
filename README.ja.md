@@ -186,7 +186,7 @@ OS ごとの対応状況を含む全オプションは [USAGE.ja.md](USAGE.ja.md
 
 | 日付 | 環境 | 結果 |
 |---|---|---|
-| 2026-11-29 | 1,000,000 空ファイル (warm cache, Linux) | dskr 0.5.3: 約 0.49 秒 / 最大 RSS 約 148 MiB / キャンセル約 6 ms |
+| 2026-12-12 | 1,000,000 空ファイル (warm cache, Linux, static musl) | dskr 0.7.4: 約 0.76 秒 / 最大 RSS 約 86 MiB / キャンセル約 6 ms |
 
 測定条件・ツールのバージョン・`scripts/bench.sh` の使い方は
 [BENCHMARKS.ja.md](https://github.com/QuunQuickKick/dskr/blob/main/BENCHMARKS.ja.md)

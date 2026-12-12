@@ -299,6 +299,19 @@ impl Tree {
             .count() as u64
     }
 
+    /// バッチ登録前にノード領域をまとめて予約する。
+    pub fn reserve_nodes(&mut self, additional: usize) {
+        self.nodes.reserve(additional);
+    }
+
+    /// バッチ登録前に子リストの容量をまとめて予約する。
+    ///
+    /// ディレクトリごとの `Vec` を 1 件ずつ grow させると、Tree ロックを
+    /// 保持したまま何度も再確保する。バッチ件数をまとめて予約する。
+    pub fn reserve_children(&mut self, parent: u32, additional: usize) {
+        self.children.entry(parent).or_default().reserve(additional);
+    }
+
     /// 子ノードを追加してそのインデックスを返す。容量上限超過時は親に
     /// truncated を立てて None を返す。
     /// ノード番号は u32 のため、u32::MAX を超える件数は保持できない。

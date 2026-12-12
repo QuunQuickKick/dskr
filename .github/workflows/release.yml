@@ -41,8 +41,26 @@ jobs:
           bash scripts/gen-licenses.sh
           git diff --exit-code THIRD-PARTY-LICENSES.md
 
+      - name: No network client crates (musl)
+        run: |
+          if cargo tree --target x86_64-unknown-linux-musl --edges normal \
+            | grep -Eiq '(^|[^a-z])(reqwest|hyper|ureq|curl|tokio|tonic|trust-dns|hickory)'; then
+            echo "network-capable crate found (musl)" >&2
+            exit 1
+          fi
+
       - name: Linux パッケージを作成
         run: bash scripts/build-linux.sh --all
+
+      - name: Static musl binary network symbols
+        run: |
+          bin=target/x86_64-unknown-linux-musl/release/dskr
+          # static musl は libc 由来の sendto/recvfrom を含むため、
+          # クライアント API に絞って検査する。
+          if nm "$bin" | grep -E '(^|[[:space:]])(connect|getaddrinfo|getnameinfo|socket|bind|listen|accept)$'; then
+            echo "network symbol found in static musl binary" >&2
+            exit 1
+          fi
 
       - name: Linux パッケージを検証
         run: bash scripts/verify-linux-packages.sh dist

@@ -1,5 +1,59 @@
 # WSL
 
+## 2026-12-12 - Linux musl 走査の pure Rust 高速化
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB
+- Filesystem: ext4 (`/dev/sdd`), 4096 bytes block, warm cache
+- Privilege: 標準ユーザー
+- dskr: `perf/pure-rust-reader` (`3569274`)、Linux musl release build。
+  ベンチマーク用バイナリの SHA256
+  `e203ccc8bb66fc76afbac8a5082fddd97ecce3380926c7d0ddffc2995c59c703`
+- Command: `RUSTUP_TOOLCHAIN=1.100.1 cargo build --release --locked --target x86_64-unknown-linux-musl`
+  で作成したバイナリを `scripts/bench.sh` で 5 回中央値 (warmup 1)。
+  100,000 ファイル (100 files/dir, 1 KiB)、
+  1,000,000 空ファイル (1,000 files/dir)、隠し 100,000 個
+  (1,000 files/dir, すべてドット始まり)
+- Result: PASS
+
+  | 段階 | 100k wall | 1M wall | 隠し 100k | 100k CPU | 1M CPU |
+  |---|---:|---:|---:|---:|---:|
+  | baseline musl (std) | 367 ms | 3,305 ms | 363 ms | 2.23 s | 20.31 s |
+  | Phase 1: getdents64 | 262 ms | 2,180 ms | 242 ms | 1.28 s | 11.00 s |
+  | Phase 2: PathBuf 再利用 | 209 ms | 1,428 ms | 172 ms | 0.60 s | 4.85 s |
+  | Phase 3: 借用名 + arena + batch 再利用 | 144 ms | 1,138 ms | 127 ms | 0.32 s | 3.08 s |
+  | Phase 4: Tree のノード・子リスト予約 | 128 ms | 1,124 ms | 125 ms | 0.31 s | 3.05 s |
+  | Phase 5: JSON 出力のバッファリング | 105 ms | 762 ms | 86 ms | 0.28 s | 2.67 s |
+  | glibc reference (Phase 5) | 47 ms | 316 ms | 48 ms | 0.19 s | 1.87 s |
+
+  - 隠しファイル `--exclude-hidden`: musl 19 ms / glibc 20 ms。
+  - 最大 RSS: 100k 10.3 MiB、1M 85.9 MiB (glibc 12.7 / 88.3 MiB)。
+  - スレッドスケーリング (100k, musl): `-j 1` 215 ms / `-j 4` 104 ms /
+    `-j 12` 105 ms。
+  - `getdents64` 回数 (100k): 2,002 (glibc と同じ)。`lstat` は 101,000。
+  - JSON 出力の内訳 (1M, 3 回中央値): musl の `report` は約 0.57 s、
+    `json` は約 0.72〜0.76 s。glibc は `report` 約 0.30 s、`json` 約 0.29〜0.32 s。
+    JSON ライタのバッファリングで musl の JSON は約 1.12 s → 0.76 s に
+    短縮した。
+  - 比較用の mimalloc ブランチ (`perf/musl-mimalloc`) は JSON ライタ改善前の
+    100k 130 ms / 1M 1,116 ms / 隠し 100k 130 ms、RSS 11.3 / 88.8 MiB。
+    同一条件での再比較は未実施。
+  - 検証: `cargo test` (host / musl)、`cargo clippy --all-targets`
+    (host / musl)、`cargo +1.85.0 check` (host / musl)、
+    `cargo fmt --check`、`scripts/build-linux.sh --all`、
+    `scripts/verify-linux-packages.sh` - PASS
+- Not run: Linux ネイティブ / macOS / Windows 実機、CI、cold cache、
+  sudo が必要な mount / FUSE 実機テスト
+- Limitations: WSL2 / ext4 のこのホスト固有。custom reader は Linux musl
+  のみで、glibc / macOS / Windows は std 経路。glibc との差は残る
+  (100k 105 vs 47 ms、1M 0.76 vs 0.32 s)。残差は musl libc と allocator、
+  Tree の確保・ロックによる。JSON 出力は改善したが、まだ glibc より
+  出力コストが高い。
+- Logs: not committed (`local/logs/phase1-*`、`phase1b-*`、`phase2a-*`、
+  `phase3-*`、`phase3b-*`、`phase3c-*`、`phase3d-*`、`phase4-*`、
+  `phase4b-*`、`phase4c-*`、`phase5-json-*`、`phase5-scale-*`)
+
 ## 2026-12-12 - 0.7.3 スクリーンショット更新
 
 - Environment: WSL2, Debian GNU/Linux 13 (trixie), Xvfb + xterm
