@@ -6,7 +6,7 @@
 > English: [ACCURACY.md](ACCURACY.md) · 概要: [README.ja.md](README.ja.md) ·
 > 使い方: [USAGE.ja.md](USAGE.ja.md)
 
-対象バージョン: 0.7.2
+対象バージョン: 0.7.3
 
 ## 1. 2つのサイズ
 
@@ -168,7 +168,7 @@ JSON の例:
 ```json
 {
   "schema_version": 2,
-  "dskr_version": "0.7.2",
+  "dskr_version": "0.7.3",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
   "root_kind": "unc",
