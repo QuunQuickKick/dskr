@@ -38,7 +38,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 
     let header_len: u16 = if app.scanning || app.deleting { 3 } else { 2 };
-    let footer_len: u16 = 2 + u16::from(app.message.is_some());
+    // フッタはパス + キー案内 + メッセージ。メッセージは折り返すが、
+    // 本文を最低 3 行残し、最大 6 行までに抑える。
+    let max_footer = area.height.saturating_sub(header_len + 3);
+    let max_message_lines = max_footer
+        .saturating_sub(2)
+        .min(FOOTER_MESSAGE_MAX_LINES as u16) as usize;
+    let message_lines = footer_message_lines(app, area.width as usize, max_message_lines);
+    let footer_len: u16 = 2 + message_lines.len() as u16;
     let chunks = Layout::vertical([
         Constraint::Length(header_len),
         Constraint::Min(3),
@@ -52,7 +59,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     } else {
         draw_body(f, app, chunks[1]);
     }
-    draw_footer(f, app, chunks[2]);
+    draw_footer(f, app, chunks[2], &message_lines);
 
     if app.mode == Mode::ConfirmQuit {
         draw_confirm_quit(f, app, area);
@@ -537,9 +544,33 @@ fn row(
     Line::from(spans)
 }
 
-fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
+/// フッタに表示する操作メッセージの最大行数。
+const FOOTER_MESSAGE_MAX_LINES: usize = 6;
+
+/// フッタのメッセージを表示幅で折り返す。
+///
+/// `max_lines` を超える場合は末尾を `...` で省略し、本文の表示領域を
+/// 圧迫しすぎないようにする。
+fn footer_message_lines(app: &App, width: usize, max_lines: usize) -> Vec<String> {
+    let Some(msg) = &app.message else {
+        return Vec::new();
+    };
+    if width == 0 || max_lines == 0 {
+        return Vec::new();
+    }
+    let mut lines = wrap_display(&format!(" {}", sanitize_display(msg)), width);
+    if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        if let Some(last) = lines.last_mut() {
+            *last = fit_width(&format!("{last} ..."), width);
+        }
+    }
+    lines
+}
+
+fn draw_footer(f: &mut Frame, app: &App, area: Rect, message_lines: &[String]) {
     let width = area.width as usize;
-    let mut lines = Vec::with_capacity(3);
+    let mut lines = Vec::with_capacity(2 + message_lines.len());
 
     lines.push(Line::from(Span::styled(
         short_path_display(&sanitize_display(&app.current_path()), width),
@@ -555,9 +586,9 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         )));
     }
 
-    if let Some(msg) = &app.message {
+    for line in message_lines {
         lines.push(Line::from(Span::styled(
-            fit_width(&format!(" {}", sanitize_display(msg)), width),
+            line.clone(),
             Style::new().fg(Color::Yellow),
         )));
     }
@@ -2593,6 +2624,33 @@ mod tests {
         assert!(hint.contains("[j/k]"), "{hint}");
         assert!(hint.contains("[Esc/q]"), "{hint}");
         assert!(hint.contains("閉じる"), "{hint}");
+    }
+
+    #[test]
+    fn footer_message_wraps_and_caps_lines() {
+        let mut app = en_app();
+        app.message = Some(format!("{}TAIL", "x".repeat(120)));
+        let lines = footer_message_lines(&app, 40, FOOTER_MESSAGE_MAX_LINES);
+        assert!(lines.len() > 1, "{lines:?}");
+        assert!(lines.last().unwrap().contains("TAIL"), "{lines:?}");
+
+        app.message = Some(format!("{}TAIL", "x".repeat(1000)));
+        let lines = footer_message_lines(&app, 40, 4);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("TAIL")), "{lines:?}");
+        assert!(lines.last().unwrap().ends_with("..."), "{lines:?}");
+    }
+
+    #[test]
+    fn long_footer_message_keeps_body_visible() {
+        let mut app = en_app();
+        app.finish(sample_outcome());
+        app.message = Some(format!("{}TAIL", "x".repeat(120)));
+
+        let text = render(&mut app, 40, 12);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("TAIL"), "{text}");
+        assert!(compact.contains("sub"), "{text}");
     }
 
     #[test]
