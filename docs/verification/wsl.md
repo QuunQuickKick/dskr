@@ -1,5 +1,15 @@
 # WSL
 
+## 2026-12-12 - 0.7.3 スクリーンショット更新
+
+- Environment: WSL2, Debian GNU/Linux 13 (trixie), Xvfb + xterm
+- Privilege: 標準ユーザー
+- dskr: `release/v0.7.3` (`fde3469`)
+- Command: `scripts/screenshot.sh --all`
+- Result: 5枚を再生成。ヘッダが `dskr v0.7.3` であることを確認。
+- Not run: Linux ネイティブ / macOS / Windows 実機、CI
+- Logs: not committed
+
 ## 2026-12-12 - 保存フォームのキー案内更新
 
 - Environment: WSL2, Debian GNU/Linux 13 (trixie), Xvfb + xterm
