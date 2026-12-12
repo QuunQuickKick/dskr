@@ -914,15 +914,29 @@ fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
     let labels = crate::l10n::tui::labels(app.locale);
-    let rect = centered(area, 62, 5);
+    let width = 62u16.min(area.width);
+    let inner_w = width.saturating_sub(2) as usize;
+    let body = labels.confirm_quit_body;
+    let keys = labels.confirm_quit_keys;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if body.width() <= inner_w && keys.width() <= inner_w {
+        lines.push(Line::from(body));
+        lines.push(Line::from(""));
+        lines.push(Line::from(keys));
+    } else {
+        for piece in wrap_display(body, inner_w) {
+            lines.push(Line::from(piece));
+        }
+        lines.push(Line::from(""));
+        for piece in wrap_display(keys, inner_w) {
+            lines.push(Line::from(piece));
+        }
+    }
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let rect = centered(area, width, height);
     f.render_widget(Clear, rect);
     f.render_widget(
-        Paragraph::new(vec![
-            Line::from(labels.confirm_quit_body),
-            Line::from(""),
-            Line::from(labels.confirm_quit_keys),
-        ])
-        .block(
+        Paragraph::new(lines).block(
             Block::new()
                 .borders(Borders::ALL)
                 .title(labels.confirm_title),
@@ -2978,6 +2992,24 @@ mod tests {
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
             for needle in ["形式", "件数", "深さ", "保存先", "Tab", "Enter", "Esc"] {
                 assert!(compact.contains(needle), "{w}x{h}: {needle}\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn confirm_quit_fits_narrow_widths() {
+        let mut app = test_app();
+        app.mode = Mode::ConfirmQuit;
+
+        for (w, h) in [(62u16, 10u16), (40, 10), (30, 8), (24, 8), (20, 8)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            for needle in ["中止", "[y]", "[n/Esc]", "キャンセル"] {
+                assert!(compact.contains(needle), "{w}x{h}: {needle}\n{text}");
+            }
+            // 狭い幅では本文が折り返されるため、全文は 1 行に収まる幅で確認する。
+            if w >= 30 {
+                assert!(compact.contains("終了しますか"), "{w}x{h}\n{text}");
             }
         }
     }

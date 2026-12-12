@@ -237,7 +237,8 @@ The full-screen help scrolls with `j` / `k` and `PageUp` / `PageDown`.
 | `q` | Cancel and quit (force quit with `y`) |
 
 Canceling an unresponsive network host may take time. If `Esc` does not stop it,
-press `q` → `y` to force quit. The terminal is restored.
+press `q` → `y` to force quit. The terminal is restored. The quit confirmation
+dialog wraps to fit narrow terminals.
 
 ### Filtering and sorting
 
