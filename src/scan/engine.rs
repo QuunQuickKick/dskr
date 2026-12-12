@@ -587,6 +587,15 @@ pub struct ScanOutcome {
 
 type PendingNode = (OsString, Node, Option<(u64, u64)>, Option<NodeIdentity>);
 
+/// ワーカーごとに再利用する走査用バッファ。
+#[derive(Default)]
+struct WorkerBuffers {
+    /// Linux musl の getdents64 用バッファ。
+    dir: Vec<u8>,
+    /// 子パスの組み立て用バッファ。
+    child_path: PathBuf,
+}
+
 /// ハードリンク実体 (volume, index) ごとの計上状態。
 ///
 /// ノード ID は走査の途中では確定しないため、`add_file` の時点でエントリを
@@ -945,9 +954,7 @@ fn node_path(tree: &Tree, idx: u32) -> PathBuf {
 }
 
 fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usize) {
-    // Linux の getdents64 用バッファ。ディレクトリごとに確保せず、
-    // ワーカー内で再利用する。
-    let mut dir_buf: Vec<u8> = Vec::new();
+    let mut buffers = WorkerBuffers::default();
     loop {
         if sh.control.state() == ControlState::Cancelling {
             break;
@@ -967,7 +974,7 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usiz
                 // パニックしても pending を取りこぼさず、ワーカーも継続する
                 let guard = PendingGuard(&sh);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    process_dir(&sh, path, node, depth, identity, worker_id, &mut dir_buf)
+                    process_dir(&sh, path, node, depth, identity, worker_id, &mut buffers)
                 }));
                 drop(guard);
                 if result.is_err() {
@@ -1002,7 +1009,7 @@ fn process_dir(
     depth: u16,
     parent_identity: IdentityScope,
     worker_id: usize,
-    dir_buf: &mut Vec<u8>,
+    buffers: &mut WorkerBuffers,
 ) {
     #[cfg(not(feature = "probe"))]
     let _ = worker_id;
@@ -1019,7 +1026,11 @@ fn process_dir(
         return;
     }
 
-    let mut rd = match DirReader::open(&path, dir_buf) {
+    let WorkerBuffers {
+        dir,
+        child_path: child_path_buf,
+    } = buffers;
+    let mut rd = match DirReader::open(&path, dir) {
         Ok(rd) => rd,
         Err(e) => {
             sh.record_error(
@@ -1084,18 +1095,20 @@ fn process_dir(
         if is_excluded(&sh.cfg.excludes, name) {
             continue;
         }
-        let child_path = path.join(name);
+        child_path_buf.clear();
+        child_path_buf.push(&path);
+        child_path_buf.push(name);
         let mut kind = entry.kind();
         let mut pre_md = None;
         if kind == EntryKind::Unknown {
-            match entry.metadata(&child_path) {
+            match entry.metadata(child_path_buf.as_path()) {
                 Ok(md) => {
                     kind = EntryKind::from_metadata(&md);
                     pre_md = Some(md);
                 }
                 Err(e) => {
                     sh.record_error(
-                        &child_path,
+                        child_path_buf.as_path(),
                         ScanErrorKind::FileTypeFailed {
                             source: OsError::from_io(&e),
                         },
@@ -1116,11 +1129,11 @@ fn process_dir(
         probe::meta_call();
         let md = match pre_md {
             Some(md) => md,
-            None => match entry.metadata(&child_path) {
+            None => match entry.metadata(child_path_buf.as_path()) {
                 Ok(m) => m,
                 Err(e) => {
                     sh.record_error(
-                        &child_path,
+                        child_path_buf.as_path(),
                         ScanErrorKind::MetadataFailed {
                             source: OsError::from_io(&e),
                         },
@@ -1137,19 +1150,19 @@ fn process_dir(
         let is_reparse = platform::is_reparse_point(&md);
 
         if kind.is_dir() && !kind.is_symlink() && !is_reparse {
-            if sh.cfg.skip_pseudo && path::is_pseudo_path(&child_path) {
+            if sh.cfg.skip_pseudo && path::is_pseudo_path(child_path_buf.as_path()) {
                 continue;
             }
-            let child_identity = sh.identity_scope(&child_path, &md, parent_identity);
+            let child_identity = sh.identity_scope(child_path_buf.as_path(), &md, parent_identity);
             let volume = child_identity.volume.or_else(|| {
                 if sh.wants_volume(false) {
-                    platform::volume_of(&child_path)
+                    platform::volume_of(child_path_buf.as_path())
                 } else {
                     None
                 }
             });
-            if !sh.dir_allowed(&child_path, volume, false) {
-                let id = sh.identity(&md, &child_path, false, child_identity.allowed);
+            if !sh.dir_allowed(child_path_buf.as_path(), volume, false) {
+                let id = sh.identity(&md, child_path_buf.as_path(), false, child_identity.allowed);
                 batch.push((
                     name,
                     Node::blocked(node, depth + 1, platform::mtime_secs(&md)),
@@ -1158,8 +1171,8 @@ fn process_dir(
                 ));
                 continue;
             }
-            if sh.cfg.follow_links && !sh.mark_visited(&md, &child_path) {
-                let id = sh.identity(&md, &child_path, false, child_identity.allowed);
+            if sh.cfg.follow_links && !sh.mark_visited(&md, child_path_buf.as_path()) {
+                let id = sh.identity(&md, child_path_buf.as_path(), false, child_identity.allowed);
                 batch.push((
                     name,
                     Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
@@ -1168,11 +1181,11 @@ fn process_dir(
                 ));
                 continue;
             }
-            let id = sh.identity(&md, &child_path, false, child_identity.allowed);
+            let id = sh.identity(&md, child_path_buf.as_path(), false, child_identity.allowed);
             if !sh.queue_dir(
                 node,
                 name,
-                child_path,
+                child_path_buf.clone(),
                 depth + 1,
                 platform::mtime_secs(&md),
                 id,
@@ -1184,14 +1197,14 @@ fn process_dir(
         }
 
         if kind.is_file() {
-            let child_identity = sh.identity_scope(&child_path, &md, parent_identity);
+            let child_identity = sh.identity_scope(child_path_buf.as_path(), &md, parent_identity);
             sh.add_file(
                 &mut batch,
                 name,
                 node,
                 depth + 1,
                 &md,
-                &child_path,
+                child_path_buf.as_path(),
                 None,
                 child_identity.allowed,
             );
@@ -1203,7 +1216,7 @@ fn process_dir(
         // リンク自体は、リンクが存在する親ディレクトリのスコープで判定する。
         let leaf_id = sh.identity(
             &md,
-            &child_path,
+            child_path_buf.as_path(),
             kind.is_symlink() || is_reparse,
             parent_identity.allowed,
         );
@@ -1225,12 +1238,12 @@ fn process_dir(
             }
             // Windows: リンク先が別ドライブ/UNC なら辿らない (read_link は外部に触れない)
             #[cfg(windows)]
-            if platform::link_leaves_volume(&child_path, sh.root_drive) {
+            if platform::link_leaves_volume(child_path_buf.as_path(), sh.root_drive) {
                 batch.push(leaf());
                 continue;
             }
             let volume = if sh.wants_volume(true) {
-                platform::volume_of(&child_path)
+                platform::volume_of(child_path_buf.as_path())
             } else {
                 None
             };
@@ -1238,24 +1251,26 @@ fn process_dir(
                 batch.push(leaf());
                 continue;
             }
-            match fs::metadata(&child_path) {
+            match fs::metadata(child_path_buf.as_path()) {
                 Ok(tmd) if tmd.is_dir() => {
-                    if !sh.dir_allowed(&child_path, volume, true) {
+                    if !sh.dir_allowed(child_path_buf.as_path(), volume, true) {
                         batch.push(leaf());
                         continue;
                     }
-                    if !sh.mark_visited(&tmd, &child_path) {
+                    if !sh.mark_visited(&tmd, child_path_buf.as_path()) {
                         batch.push(leaf());
                         continue;
                     }
                     // リンク先は独立したファイルシステムとして分類する。
                     // リンク元の親ディレクトリの分類を継承しない。
-                    let target_identity = sh.identity_scope(&child_path, &tmd, parent_identity);
-                    let link_id = sh.identity(&md, &child_path, true, parent_identity.allowed);
+                    let target_identity =
+                        sh.identity_scope(child_path_buf.as_path(), &tmd, parent_identity);
+                    let link_id =
+                        sh.identity(&md, child_path_buf.as_path(), true, parent_identity.allowed);
                     if !sh.queue_dir(
                         node,
                         name,
-                        child_path,
+                        child_path_buf.clone(),
                         depth + 1,
                         platform::mtime_secs(&tmd),
                         link_id,
@@ -1268,22 +1283,24 @@ fn process_dir(
                     // リンク先がファイルの場合も直接走査と同じフィルタ
                     // (min_size / クラウドプレースホルダ) を適用する。
                     // サイズはリンク先、削除時の ID はリンク自身を使う。
-                    let target_identity = sh.identity_scope(&child_path, &tmd, parent_identity);
-                    let link_id = sh.identity(&md, &child_path, true, parent_identity.allowed);
+                    let target_identity =
+                        sh.identity_scope(child_path_buf.as_path(), &tmd, parent_identity);
+                    let link_id =
+                        sh.identity(&md, child_path_buf.as_path(), true, parent_identity.allowed);
                     sh.add_file(
                         &mut batch,
                         name,
                         node,
                         depth + 1,
                         &tmd,
-                        &child_path,
+                        child_path_buf.as_path(),
                         link_id,
                         target_identity.allowed,
                     );
                 }
                 Err(e) => {
                     sh.record_error(
-                        &child_path,
+                        child_path_buf.as_path(),
                         ScanErrorKind::LinkTargetFailed {
                             source: OsError::from_io(&e),
                         },
