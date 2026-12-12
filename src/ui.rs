@@ -13,11 +13,20 @@ use crate::scan::node::{NodeKind, Tree};
 use crate::sort::{SortDir, SortField};
 use crate::timefmt;
 
-const SELECTED_BG: Color = Color::Rgb(45, 50, 70);
+const SELECTED_BG: Color = Color::Rgb(48, 78, 128);
+const SELECTED_FG: Color = Color::Rgb(240, 245, 255);
+const SELECTED_DIM: Color = Color::Rgb(185, 195, 215);
+const SELECTED_DIR: Color = Color::Rgb(110, 230, 255);
+const SELECTED_BAR_EMPTY_BG: Color = Color::Rgb(80, 105, 150);
 /// 容量バーの塗り部分の背景色。
 const BAR_FILLED_BG: Color = Color::Cyan;
 /// 容量バーの未塗り部分の背景色。選択行の背景色とも区別できる暗色。
 const BAR_EMPTY_BG: Color = Color::Rgb(60, 65, 80);
+
+/// 選択行の基本スタイル。背景色だけでなく文字色も明るくする。
+fn selected_base() -> Style {
+    Style::new().bg(SELECTED_BG).fg(SELECTED_FG)
+}
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
@@ -402,11 +411,16 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
 /// `█` / `░` は日本語フォントで全角グリフになり、端末の文字幅計算 (1セル) と
 /// 食い違って隣の名前カラムへはみ出すことがある。空白セルの背景色なら
 /// フォントのグリフ幅に依存しない。
-fn bar_spans(percent: f64, width: usize) -> [Span<'static>; 2] {
+fn bar_spans(percent: f64, width: usize, selected: bool) -> [Span<'static>; 2] {
     let filled = (((percent / 100.0) * width as f64).round() as usize).min(width);
+    let empty_bg = if selected {
+        SELECTED_BAR_EMPTY_BG
+    } else {
+        BAR_EMPTY_BG
+    };
     [
         Span::styled(" ".repeat(filled), Style::new().bg(BAR_FILLED_BG)),
-        Span::styled(" ".repeat(width - filled), Style::new().bg(BAR_EMPTY_BG)),
+        Span::styled(" ".repeat(width - filled), Style::new().bg(empty_bg)),
     ]
 }
 
@@ -428,11 +442,15 @@ fn row(
     let p = pct(metric, total);
 
     let base = if selected {
-        Style::new().bg(SELECTED_BG)
+        selected_base()
     } else {
         Style::new()
     };
-    let dim = base.fg(Color::DarkGray);
+    let dim = if selected {
+        base.fg(SELECTED_DIM)
+    } else {
+        base.fg(Color::DarkGray)
+    };
 
     let size_text = pad_left(&app.size_format.format(metric), cols.size);
 
@@ -447,7 +465,7 @@ fn row(
     }
 
     if cols.bar > 0 {
-        spans.extend(bar_spans(p, cols.bar));
+        spans.extend(bar_spans(p, cols.bar, selected));
         spans.push(Span::styled("  ", base));
     }
 
@@ -474,13 +492,24 @@ fn row(
     let name_pad = cols.name.saturating_sub(name.width() + marker_w);
 
     let name_style = match n.kind {
-        NodeKind::Dir => base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        NodeKind::Dir => {
+            if selected {
+                base.fg(SELECTED_DIR).add_modifier(Modifier::BOLD)
+            } else {
+                base.fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            }
+        }
         NodeKind::Other | NodeKind::Blocked => dim,
         NodeKind::File => base,
     };
     spans.push(Span::styled(name, name_style));
     if !marker.is_empty() {
-        spans.push(Span::styled(marker, base.fg(Color::Red)));
+        let marker_style = if selected {
+            base.fg(Color::LightRed)
+        } else {
+            base.fg(Color::Red)
+        };
+        spans.push(Span::styled(marker, marker_style));
     }
     if name_pad > 0 {
         spans.push(Span::styled(" ".repeat(name_pad), base));
@@ -759,10 +788,11 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
     let mut lines = Vec::new();
     for (i, e) in out.errors[start..end].iter().enumerate() {
         let sel = start + i == sel_idx;
-        let style = if sel {
-            Style::new().bg(SELECTED_BG)
+        let style = if sel { selected_base() } else { Style::new() };
+        let index_style = if sel {
+            style.fg(SELECTED_DIM)
         } else {
-            Style::new()
+            style.fg(Color::DarkGray)
         };
         let text = format!(
             "{}: {}",
@@ -770,7 +800,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
             sanitize_display(&crate::l10n::scan_error_message(app.locale, &e.kind))
         );
         lines.push(Line::from(vec![
-            Span::styled(format!("{:>5} ", start + i + 1), style.fg(Color::DarkGray)),
+            Span::styled(format!("{:>5} ", start + i + 1), index_style),
             Span::styled(fit_width(&text, inner_w.saturating_sub(6)), style),
         ]));
     }
@@ -1021,7 +1051,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
             ),
             Span::styled(
                 format!("[ {input} ]"),
-                Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD),
+                selected_base().add_modifier(Modifier::BOLD),
             ),
         ]));
         bottom.push(Line::from(Span::styled(
@@ -1122,7 +1152,7 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let marker = |f: ExportFocus| if focus == f { ">" } else { " " };
     let field_style = |f: ExportFocus| {
         if focus == f {
-            Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD)
+            selected_base().add_modifier(Modifier::BOLD)
         } else {
             Style::new()
         }
@@ -1945,22 +1975,25 @@ mod tests {
 
     #[test]
     fn bar_uses_background_colored_spaces() {
-        let quarter = bar_spans(25.0, 20);
+        let quarter = bar_spans(25.0, 20, false);
         assert_eq!(quarter[0].content.as_ref(), " ".repeat(5).as_str());
         assert_eq!(quarter[1].content.as_ref(), " ".repeat(15).as_str());
         assert_eq!(quarter[0].style.bg, Some(BAR_FILLED_BG));
         assert_eq!(quarter[1].style.bg, Some(BAR_EMPTY_BG));
         assert!(quarter.iter().all(|s| s.content.chars().all(|c| c == ' ')));
 
-        let full = bar_spans(100.0, 20);
+        let full = bar_spans(100.0, 20, false);
         assert_eq!(full[0].content.as_ref(), " ".repeat(20).as_str());
         assert!(full[1].content.is_empty());
 
-        let empty = bar_spans(0.0, 20);
+        let empty = bar_spans(0.0, 20, false);
         assert!(empty[0].content.is_empty());
         assert_eq!(empty[1].content.as_ref(), " ".repeat(20).as_str());
 
-        let zero = bar_spans(50.0, 0);
+        let selected = bar_spans(50.0, 20, true);
+        assert_eq!(selected[1].style.bg, Some(SELECTED_BAR_EMPTY_BG));
+
+        let zero = bar_spans(50.0, 0, false);
         assert!(zero[0].content.is_empty() && zero[1].content.is_empty());
     }
 
@@ -2004,6 +2037,24 @@ mod tests {
 
     /// 通常・走査中・ヘルプ・削除確認・エクスポート・エラー一覧を ja/en で描画し、
     /// 端末フォント依存で幅が崩れる文字が出ないことを確認する。
+    #[test]
+    fn selected_row_uses_high_contrast_colors() {
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+
+        let size = buf[(1, 5)].style();
+        assert_eq!(size.bg, Some(SELECTED_BG));
+        assert_eq!(size.fg, Some(SELECTED_FG));
+
+        let pct = buf[(15, 5)].style();
+        assert_eq!(pct.bg, Some(SELECTED_BG));
+        assert_eq!(pct.fg, Some(SELECTED_DIM));
+    }
+
     #[test]
     fn tui_uses_no_width_ambiguous_glyphs() {
         type Setup = (&'static str, fn(&mut App));
