@@ -42,6 +42,61 @@ fn jstr(s: &str) -> String {
     json_string(s)
 }
 
+/// JSON 文字列をバッファへ確保せずに追加する。
+fn push_json_str(buf: &mut Vec<u8>, s: &str) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    buf.push(b'"');
+    for c in s.chars() {
+        match c {
+            '"' => buf.extend_from_slice(b"\\\""),
+            '\\' => buf.extend_from_slice(b"\\\\"),
+            '\n' => buf.extend_from_slice(b"\\n"),
+            '\r' => buf.extend_from_slice(b"\\r"),
+            '\t' => buf.extend_from_slice(b"\\t"),
+            c if c.is_control() => {
+                let n = c as u32;
+                buf.extend_from_slice(b"\\u");
+                buf.push(HEX[((n >> 12) & 0xf) as usize]);
+                buf.push(HEX[((n >> 8) & 0xf) as usize]);
+                buf.push(HEX[((n >> 4) & 0xf) as usize]);
+                buf.push(HEX[(n & 0xf) as usize]);
+            }
+            c => {
+                let mut tmp = [0u8; 4];
+                buf.extend_from_slice(c.encode_utf8(&mut tmp).as_bytes());
+            }
+        }
+    }
+    buf.push(b'"');
+}
+
+fn push_json_os_str(buf: &mut Vec<u8>, s: &std::ffi::OsStr) {
+    push_json_str(buf, &s.to_string_lossy());
+}
+
+fn push_u64(buf: &mut Vec<u8>, mut n: u64) {
+    let mut tmp = [0u8; 20];
+    let mut i = tmp.len();
+    loop {
+        i -= 1;
+        tmp[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    buf.extend_from_slice(&tmp[i..]);
+}
+
+fn push_i64(buf: &mut Vec<u8>, n: i64) {
+    if n < 0 {
+        buf.push(b'-');
+        push_u64(buf, n.unsigned_abs());
+    } else {
+        push_u64(buf, n as u64);
+    }
+}
+
 /// JSON 文字列リテラルへ安全にエスケープする。
 pub fn json_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -139,46 +194,50 @@ pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -
     Ok(())
 }
 
-/// ノードの共通部分を書き、子を持つ場合は `children` 配列を開く。
-/// 戻り値が true のとき、呼び出し側が `]}` で閉じる必要がある。
-fn write_json_node_prefix(
-    w: &mut dyn Write,
+/// ノードの共通部分をバッファへ追加し、子を持つ場合は `children` 配列を
+/// 開く。戻り値が true のとき、呼び出し側が `]}` で閉じる必要がある。
+fn append_json_node(
+    buf: &mut Vec<u8>,
     n: &crate::scan::node::Node,
     name: &std::ffi::OsStr,
     has_children: bool,
-) -> io::Result<bool> {
+) -> bool {
     let ty = match n.kind {
         NodeKind::Dir => "dir",
         NodeKind::File => "file",
         NodeKind::Other => "other",
         NodeKind::Blocked => "blocked",
     };
+    buf.extend_from_slice(b"{\"name\":");
+    push_json_os_str(buf, name);
+    buf.extend_from_slice(b",\"type\":");
+    push_json_str(buf, ty);
+    buf.extend_from_slice(b",\"allocated\":");
+    push_u64(buf, n.total_alloc);
+    buf.extend_from_slice(b",\"logical\":");
+    push_u64(buf, n.total_logical);
+    buf.extend_from_slice(b",\"files\":");
+    push_u64(buf, n.file_count);
+    buf.extend_from_slice(b",\"dirs\":");
+    push_u64(buf, n.dir_count);
+    buf.extend_from_slice(b",\"errors\":");
+    push_u64(buf, u64::from(n.err_count));
+    buf.extend_from_slice(b",\"mtime\":");
     // mtime 0 は取得できなかったことを表す (UI も "-" 表示)。
     // JSON では 1970年と誤認しないよう null にする。
-    let mtime = if n.mtime == 0 {
-        "null".to_string()
+    if n.mtime == 0 {
+        buf.extend_from_slice(b"null");
     } else {
-        n.mtime.to_string()
-    };
-    write!(
-        w,
-        "{{\"name\":{},\"type\":{},\"allocated\":{},\"logical\":{},\"files\":{},\"dirs\":{},\"errors\":{},\"mtime\":{},\"truncated\":{}",
-        jstr(&name.to_string_lossy()),
-        jstr(ty),
-        n.total_alloc,
-        n.total_logical,
-        n.file_count,
-        n.dir_count,
-        n.err_count,
-        mtime,
-        n.truncated,
-    )?;
+        push_i64(buf, n.mtime);
+    }
+    buf.extend_from_slice(b",\"truncated\":");
+    buf.extend_from_slice(if n.truncated { b"true" } else { b"false" });
     if n.kind == NodeKind::Dir && has_children {
-        w.write_all(b",\"children\":[")?;
-        Ok(true)
+        buf.extend_from_slice(b",\"children\":[");
+        true
     } else {
-        w.write_all(b"}")?;
-        Ok(false)
+        buf.push(b'}');
+        false
     }
 }
 
@@ -186,30 +245,35 @@ fn write_json_node_prefix(
 /// 再帰を使わないため、深いツリーでもスタックオーバーフローしない。
 fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
     let mut stack: Vec<(u32, usize)> = Vec::new();
-    if write_json_node_prefix(
-        w,
+    let mut out = Vec::with_capacity(512);
+    out.clear();
+    if append_json_node(
+        &mut out,
         t.node(t.root),
         t.name(t.root),
         !t.children(t.root).is_empty(),
-    )? {
+    ) {
         stack.push((t.root, 0));
     }
+    w.write_all(&out)?;
     while let Some(&(idx, next)) = stack.last() {
         let children = t.children(idx);
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("json stack").1 += 1;
+            out.clear();
             if next > 0 {
-                w.write_all(b",")?;
+                out.push(b',');
             }
-            if write_json_node_prefix(
-                w,
+            if append_json_node(
+                &mut out,
                 t.node(child),
                 t.name(child),
                 !t.children(child).is_empty(),
-            )? {
+            ) {
                 stack.push((child, 0));
             }
+            w.write_all(&out)?;
         } else {
             w.write_all(b"]}")?;
             stack.pop();
