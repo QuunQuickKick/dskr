@@ -8,6 +8,8 @@
 # - Linux では /proc から RSS と I/O を取得します。
 # - macOS では ps から RSS と CPU を取得します (I/O は未対応)。
 # - Windows は WSL など bash が動く環境で実行してください。
+# - 計測後は stderr に中央値サマリを出します (BENCH_SUMMARY=0 で無効)。
+# - BENCH_STRICT=1 はツール欠落や status != 0 の測定をエラーにします。
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,12 +44,16 @@ KEEP=${BENCH_KEEP:-1}
 DROP_CACHES=${BENCH_DROP_CACHES:-0}
 WITH_DU=${BENCH_DU:-1}
 CANCEL_AFTER_MS=${BENCH_CANCEL_AFTER_MS:-0}
-TOOLS=${BENCH_TOOLS:-""}
+TOOLS=${BENCH_TOOLS-"gdu dua ncdu"}
 GDU_CMD=${BENCH_GDU_CMD:-"gdu -n"}
 DUA_CMD=${BENCH_DUA_CMD:-"dua aggregate"}
 NCDU_CMD=${BENCH_NCDU_CMD:-"ncdu -o"}
 HIDDEN_RATIO=${BENCH_HIDDEN_RATIO:-0}
 DSKR_ARGS=${BENCH_DSKR_ARGS:-""}
+DSKR_FORMAT=${BENCH_DSKR_FORMAT:-json}
+STRICT=${BENCH_STRICT:-0}
+SUMMARY=${BENCH_SUMMARY:-1}
+COMMIT=${BENCH_COMMIT:-""}
 # メタデータ専用の任意項目。loop / FUSE などの実行環境を呼び出し側が補足する。
 LABEL=${BENCH_LABEL:-""}
 FSTYPE=${BENCH_FSTYPE:-"unknown"}
@@ -57,8 +63,10 @@ MOUNT_OPTIONS=${BENCH_MOUNT_OPTIONS:-"unknown"}
 SOURCE=${BENCH_SOURCE:-"unknown"}
 REDACT_ROOT=${BENCH_REDACT_ROOT:-""}
 BIN_SHA256=${BENCH_BIN_SHA256:-""}
+FAILURES=0
 
 TMP_OUT=$(mktemp -d "${TMPDIR:-/tmp}/dskr-bench-out.XXXXXX")
+ROWS="$TMP_OUT/rows.tsv"
 trap 'rm -rf "$TMP_OUT"' EXIT
 
 if [ ! -x "$BIN" ]; then
@@ -89,10 +97,76 @@ if ! [[ "$HIDDEN_RATIO" =~ ^[0-9]+$ ]] || [ "$HIDDEN_RATIO" -gt 100 ]; then
     echo "BENCH_HIDDEN_RATIO は 0〜100 の整数で指定してください: $HIDDEN_RATIO" >&2
     exit 1
 fi
+case "$STRICT" in
+    0 | 1) ;;
+    *)
+        echo "BENCH_STRICT は 0 または 1 で指定してください: $STRICT" >&2
+        exit 1
+        ;;
+esac
+case "$SUMMARY" in
+    0 | 1) ;;
+    *)
+        echo "BENCH_SUMMARY は 0 または 1 で指定してください: $SUMMARY" >&2
+        exit 1
+        ;;
+esac
+case "$DSKR_FORMAT" in
+    report | tree | flat | markdown | html | json | csv) ;;
+    *)
+        echo "BENCH_DSKR_FORMAT が不正です: $DSKR_FORMAT" >&2
+        echo "report / tree / flat / markdown / html / json / csv から指定してください。" >&2
+        exit 1
+        ;;
+esac
+for tool in $TOOLS; do
+    case "$tool" in
+        gdu | dua | ncdu) ;;
+        *)
+            echo "BENCH_TOOLS が不正です: $tool" >&2
+            echo "gdu / dua / ncdu から指定してください。" >&2
+            exit 1
+            ;;
+    esac
+done
+for count in $SIZES; do
+    if ! [[ "$count" =~ ^[0-9]+$ ]] || [ "$count" -le 0 ]; then
+        echo "BENCH_SIZES は正の整数で指定してください: $count" >&2
+        exit 1
+    fi
+done
+
+# バイナリの出自をメタデータに残す。リポジトリ外の成果物では推測しない。
+if [ -z "$COMMIT" ]; then
+    case "$BIN" in
+        "$ROOT_DIR"/target/*)
+            COMMIT=$(git -C "$ROOT_DIR" describe --tags --always --dirty 2>/dev/null || echo unknown)
+            ;;
+        *)
+            COMMIT="unknown (set BENCH_COMMIT)"
+            ;;
+    esac
+fi
+if [ -z "$BIN_SHA256" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then
+        BIN_SHA256=$(sha256sum "$BIN" | awk '{print $1}')
+    elif command -v shasum >/dev/null 2>&1; then
+        BIN_SHA256=$(shasum -a 256 "$BIN" | awk '{print $1}')
+    fi
+fi
 
 DSKR_EXTRA=()
 if [ -n "$DSKR_ARGS" ]; then
     read -r -a DSKR_EXTRA <<<"$DSKR_ARGS"
+fi
+
+if [ -z "$TOOLS" ]; then
+    for count in $SIZES; do
+        if [ "$count" -ge 1000000 ]; then
+            echo "ヒント: BENCH_TOOLS が空のため他ツール比較はありません。BENCH_TOOLS=\"gdu dua ncdu\" を指定すると比較できます。" >&2
+            break
+        fi
+    done
 fi
 
 if ! command -v ps >/dev/null 2>&1; then
@@ -113,6 +187,22 @@ tool_version() {
     bin=$(tool_bin "$cmd")
     "$bin" --version 2>/dev/null | head -1 || true
 }
+
+# strict では測定を始める前に必要なツールを確認する。
+if [ "$STRICT" = "1" ]; then
+    for tool in $TOOLS; do
+        case "$tool" in
+            gdu) cmd=$GDU_CMD ;;
+            dua) cmd=$DUA_CMD ;;
+            ncdu) cmd=$NCDU_CMD ;;
+        esac
+        bin=$(tool_bin "$cmd")
+        if ! command -v "$bin" >/dev/null 2>&1; then
+            echo "エラー: tool=$tool が見つかりません (BENCH_STRICT=1)" >&2
+            exit 1
+        fi
+    done
+fi
 
 print_metadata() {
     local cpu fs cache mem storage threads empty kernel wsl safe_options
@@ -222,13 +312,13 @@ print_metadata() {
     printf '# sizes=%s\n' "$SIZES"
     printf '# files_per_dir=%s file_size=%s repeats=%s warmup=%s\n' \
         "$FILES_PER_DIR" "$FILE_SIZE" "$REPEATS" "$WARMUP"
-    printf '# dskr_format=json\n'
+    printf '# dskr_format=%s\n' "$DSKR_FORMAT"
     printf '# dskr_args=%s\n' "${DSKR_ARGS:-none}"
     printf '# dskr=%s\n' "$("$BIN" --version 2>/dev/null | head -1 || true)"
     if [ -n "$BIN_SHA256" ]; then
         printf '# dskr_sha256=%s\n' "$BIN_SHA256"
     fi
-    printf '# commit=%s\n' "$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    printf '# commit=%s\n' "$COMMIT"
     for tool in $TOOLS; do
         case "$tool" in
             gdu) cmd=$GDU_CMD ;;
@@ -366,8 +456,18 @@ measure() {
     else
         cpu_s=$(cpu_seconds "${last_cpu:-}")
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$label" "$wall_ms" "$max_rss" "$cpu_s" "$read_bytes" "$write_bytes" "$status"
+    local row
+    row=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' \
+        "$label" "$wall_ms" "$max_rss" "$cpu_s" "$read_bytes" "$write_bytes" "$status")
+    printf '%s\n' "$row"
+    printf '%s\n' "$row" >>"$ROWS"
+    if [ "$status" -ne 0 ]; then
+        FAILURES=$((FAILURES + 1))
+        echo "警告: $label が status=$status で終了しました" >&2
+        if [ -s "$err" ]; then
+            sed -n '1,3p' "$err" >&2 || true
+        fi
+    fi
 }
 
 # SIGINT を送ってから終了するまでの時間を wall_ms として返す。
@@ -395,8 +495,18 @@ measure_cancel() {
     fi
     end=$(now_ns)
     local cancel_ms=$(( (end - kill_at) / 1000000 ))
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$label" "$cancel_ms" "$rss" "0" "0" "0" "$status"
+    local row
+    row=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' \
+        "$label" "$cancel_ms" "$rss" "0" "0" "0" "$status")
+    printf '%s\n' "$row"
+    printf '%s\n' "$row" >>"$ROWS"
+    if [ "$status" -ne 0 ] && [ "$status" -ne 130 ]; then
+        FAILURES=$((FAILURES + 1))
+        echo "警告: $label が status=$status で終了しました" >&2
+        if [ -s "$err" ]; then
+            sed -n '1,3p' "$err" >&2 || true
+        fi
+    fi
 }
 
 run_dskr() {
@@ -406,7 +516,7 @@ run_dskr() {
     local r
     for ((r = 1; r <= REPEATS; r++)); do
         # bash 3.2 でも空配列を安全に展開する。
-        measure "$label-$r" "$BIN" "$root" --no-tui --format json \
+        measure "$label-$r" "$BIN" "$root" --no-tui --format "$DSKR_FORMAT" \
             ${DSKR_EXTRA[@]+"${DSKR_EXTRA[@]}"}
     done
 }
@@ -426,6 +536,10 @@ run_tool() {
     local bin
     bin=$(tool_bin "$cmd")
     if ! command -v "$bin" >/dev/null 2>&1; then
+        if [ "$STRICT" = "1" ]; then
+            echo "エラー: tool=$tool が見つかりません (BENCH_STRICT=1)" >&2
+            exit 1
+        fi
         echo "# skip tool=$tool count=$count reason=not-installed" >&2
         return 0
     fi
@@ -443,15 +557,68 @@ run_tool() {
     done
 }
 
+summarize() {
+    [ "$SUMMARY" = "1" ] || return 0
+    [ -s "$ROWS" ] || return 0
+    echo "# summary: median of measured runs (rss_mib; failed=non-zero status)" >&2
+    awk -F'\t' '
+        function median(a, n,    i, j, t) {
+            for (i = 1; i <= n; i++) {
+                for (j = i + 1; j <= n; j++) {
+                    if (a[i] > a[j]) {
+                        t = a[i]
+                        a[i] = a[j]
+                        a[j] = t
+                    }
+                }
+            }
+            if (n % 2 == 1) {
+                return a[(n + 1) / 2]
+            }
+            return (a[n / 2] + a[n / 2 + 1]) / 2
+        }
+        $1 ~ /-warmup$/ { next }
+        {
+            key = $1
+            if (key ~ /-cancel$/) {
+                sub(/-cancel$/, "", key)
+                key = key " cancel"
+            } else {
+                sub(/-[0-9]+$/, "", key)
+            }
+            n[key]++
+            i = n[key]
+            W[key, i] = $2
+            R[key, i] = $3
+            C[key, i] = $4
+            if ($7 != 0 && !(key ~ / cancel$/ && $7 == 130)) {
+                bad[key]++
+            }
+        }
+        END {
+            for (key in n) {
+                m = n[key]
+                for (i = 1; i <= m; i++) {
+                    tw[i] = W[key, i]
+                    tr[i] = R[key, i]
+                    tc[i] = C[key, i]
+                }
+                printf "%s\tn=%d\twall_ms=%.0f\trss_mib=%.1f\tcpu_s=%.2f", \
+                    key, m, median(tw, m), median(tr, m) / 1024, median(tc, m)
+                if (key in bad) {
+                    printf "\tfailed=%d", bad[key]
+                }
+                printf "\n"
+            }
+        }
+    ' "$ROWS" | LC_ALL=C sort >&2
+}
+
 print_metadata
 
 COUNTS=()
 ROOTS=()
 for count in $SIZES; do
-    if ! [[ "$count" =~ ^[0-9]+$ ]]; then
-        echo "BENCH_SIZES の値が不正です: $count" >&2
-        exit 1
-    fi
     root=$(fixture "$count")
     COUNTS+=("$count")
     ROOTS+=("$root")
@@ -465,7 +632,7 @@ for i in "${!COUNTS[@]}"; do
 
     # ウォームアップ (ページキャッシュ・バイナリの読み込み)
     if [ "$WARMUP" -gt 0 ]; then
-        measure "dskr-$count-warmup" "$BIN" "$root" --no-tui --format json \
+        measure "dskr-$count-warmup" "$BIN" "$root" --no-tui --format "$DSKR_FORMAT" \
             ${DSKR_EXTRA[@]+"${DSKR_EXTRA[@]}"} >/dev/null
     fi
     run_dskr "$count" "$root" "dskr-$count"
@@ -482,10 +649,17 @@ for i in "${!COUNTS[@]}"; do
 
     if [ "$CANCEL_AFTER_MS" -gt 0 ]; then
         measure_cancel "dskr-$count-cancel" "$CANCEL_AFTER_MS" \
-            "$BIN" "$root" --no-tui --format json \
+            "$BIN" "$root" --no-tui --format "$DSKR_FORMAT" \
             ${DSKR_EXTRA[@]+"${DSKR_EXTRA[@]}"}
     fi
 done
+
+summarize
+
+if [ "$STRICT" = "1" ] && [ "$FAILURES" -gt 0 ]; then
+    echo "エラー: $FAILURES 件の測定が失敗しました (BENCH_STRICT=1)" >&2
+    exit 1
+fi
 
 if [ "$KEEP" != "1" ]; then
     rm -rf "$BASE"

@@ -12,7 +12,7 @@
 
 | 日付 | データ | 結果 |
 |---|---|---|
-| 2026-12-12 | 1,000,000 空ファイル (warm cache, Linux ext4, static musl) | dskr 0.7.4: 762 ms / 最大 RSS 85.9 MiB / キャンセル 6 ms、du 9.7: 1.11 秒、ローカル glibc ビルド: 316 ms |
+| 2026-12-12 | 1,000,000 ファイル (0 B と 1 KiB、warm cache, Linux ext4, static musl) | dskr 0.7.4: 763〜795 ms / 最大 RSS 85 MiB / キャンセル 6 ms、gdu 0.39〜0.40 秒 / 623〜629 MiB、du 1.04〜1.15 秒、ncdu 1.09〜1.23 秒、dua 4.06〜4.36 秒、ローカル glibc ビルド: 316 ms |
 | 2026-12-12 | 100,000 隠しファイル (warm cache, Linux ext4, static musl) | dskr 0.7.4: 86 ms / 10.3 MiB、`--exclude-hidden`: 19 ms / 2.6 MiB |
 | 2026-12-11 | loop イメージ上の 7 ファイルシステム (1,000〜10,000 ファイル) | dskr 0.7.1: 10k で vfat/exFAT/XFS/Btrfs は 63〜75 ms、ntfs-3g は 777 ms |
 
@@ -39,8 +39,27 @@ ncdu `1.22`、du (GNU coreutils) `9.7`。
 | | gdu | 75 | 59.1 | 0.34 |
 | | dua | 389 | 4.3 | 1.02 |
 | | ncdu | 120 | 2.6 | 0.09 |
-| 1,000,000 × 0 B | dskr | 762 | 85.9 | 2.67 |
-| | du | 1,109 | 2.6 | 1.08 |
+| 1,000,000 × 0 B | dskr | 763 | 85.4 | 2.67 |
+| | du | 1,043 | 2.6 | 1.00 |
+| | gdu | 392 | 622.7 | 3.58 |
+| | dua | 4,061 | 4.2 | 10.69 |
+| | ncdu | 1,093 | 2.6 | 1.06 |
+| 1,000,000 × 1 KiB | dskr | 795 | 85.1 | 2.85 |
+| | du | 1,154 | 2.6 | 1.11 |
+| | gdu | 404 | 628.5 | 3.50 |
+| | dua | 4,359 | 4.2 | 10.75 |
+| | ncdu | 1,227 | 2.6 | 1.18 |
+
+1,000,000 ファイルでは gdu の wall time が最小ですが、ツリー全体をメモリに
+保持するため最大 RSS は約 623〜629 MiB になります。dua は dskr の約 5 倍遅く、
+CPU 時間が最も大きくなります (wall 4.1〜4.4 秒に対して CPU 約 10.7 秒)。
+ncdu と du は近い値です。dskr は 100 MiB 未満に収まり、du より約 1.4 倍速く、
+gdu より約 2 倍遅い結果です。
+
+0 B のフィクスチャはメタデータ処理のオーバーヘッドを分離し、1 KiB の
+フィクスチャはデータブロックを追加します。0 B から 1 KiB にすると各ツールは
+およそ 3〜12 % 遅くなりますが、順位は変わりません。
+[ベンチマークの実行](#ベンチマークの実行) に両方のコマンドを示します。
 
 dskr の中止応答 (SIGINT 送信から終了まで): 10k 1 ms / 100k 1 ms /
 1M 6 ms (SIGINT は 20 ms / 30 ms / 100 ms 後に送信)。
@@ -95,21 +114,34 @@ cargo build --release
 scripts/bench.sh
 ```
 
-既定では 10,000 / 100,000 ファイルを生成し、各ケースを3回測ります。`du -s` も比較対象として実行します。
+既定では 10,000 / 100,000 ファイルを生成し、各ケースを3回測ります。`du -s` も実行し、導入済みの gdu / dua / ncdu があれば比較対象に加えます。TSV 行の後に、ケースごとの中央値サマリを stderr へ出力します。
 
 ```sh
-# 大規模データを測る (ディスク容量に注意)
-BENCH_SIZES="1000000" BENCH_FILES_PER_DIR=1000 scripts/bench.sh
+# 大規模データをツール比較付きで測る (ディスク容量に注意)
+BENCH_SIZES="1000000" BENCH_FILES_PER_DIR=1000 BENCH_FILE_SIZE=0 \
+    BENCH_TOOLS="gdu dua ncdu" scripts/bench.sh
+
+# 空ファイルではなくデータを持つ 1M の木 (約 1 GiB)
+BENCH_SIZES="1000000" BENCH_FILES_PER_DIR=1000 BENCH_FILE_SIZE=1024 \
+    BENCH_TOOLS="gdu dua ncdu" scripts/bench.sh
 
 # 100ms 後に SIGINT を送り、中止までの応答時間も測る
-BENCH_SIZES="1000000" BENCH_CANCEL_AFTER_MS=100 scripts/bench.sh
+BENCH_SIZES="1000000" BENCH_FILES_PER_DIR=1000 BENCH_FILE_SIZE=0 \
+    BENCH_CANCEL_AFTER_MS=100 scripts/bench.sh
 
-# gdu / dua / ncdu も比較する (事前に各自インストールしたものだけを使う)
-BENCH_TOOLS="gdu dua ncdu" scripts/bench.sh
+# dskr と du だけを比較する (既定では導入済みの gdu / dua / ncdu も比較)
+BENCH_TOOLS="" scripts/bench.sh
+
+# ツール欠落や測定失敗をスキップせずエラーにする
+BENCH_STRICT=1 BENCH_TOOLS="gdu dua ncdu" scripts/bench.sh
+
+# 別の dskr 出力形式を測る
+BENCH_DSKR_FORMAT=csv scripts/bench.sh
 
 # 隠しファイルが多い木 (既定と --exclude-hidden を比較)
-BENCH_SIZES="100000" BENCH_HIDDEN_RATIO=100 scripts/bench.sh
-BENCH_SIZES="100000" BENCH_HIDDEN_RATIO=100 BENCH_DSKR_ARGS="--exclude-hidden" scripts/bench.sh
+BENCH_SIZES="100000" BENCH_FILE_SIZE=0 BENCH_HIDDEN_RATIO=100 scripts/bench.sh
+BENCH_SIZES="100000" BENCH_FILE_SIZE=0 BENCH_HIDDEN_RATIO=100 \
+    BENCH_DSKR_ARGS="--exclude-hidden" scripts/bench.sh
 
 # フィクスチャを消す / コールドキャッシュで測る
 BENCH_KEEP=0 scripts/bench.sh
@@ -133,17 +165,24 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 | `BENCH_CANCEL_AFTER_MS` | `0` | 指定ミリ秒後に SIGINT を送り、中止応答を測る |
 | `BENCH_HIDDEN_RATIO` | `0` | 1 ディレクトリあたりドット始まりにするファイルの割合 (0〜100) |
 | `BENCH_DSKR_ARGS` | 空 | dskr に渡す追加引数 (例: `--exclude-hidden`) |
-| `BENCH_TOOLS` | 空 | 比較する外部ツール (`gdu dua ncdu`) |
+| `BENCH_DSKR_FORMAT` | `json` | dskr の出力形式 (`report`、`tree`、`flat`、`markdown`、`html`、`json`、`csv`) |
+| `BENCH_TOOLS` | `gdu dua ncdu` | 比較する外部ツール。未導入のものはスキップ。空にすると dskr / du だけを比較 |
 | `BENCH_GDU_CMD` | `gdu -n` | gdu のコマンド |
 | `BENCH_DUA_CMD` | `dua aggregate` | dua のコマンド |
 | `BENCH_NCDU_CMD` | `ncdu -o` | ncdu の非対話コマンド |
+| `BENCH_COMMIT` | `target/` のビルドは自動、それ以外は unknown | メタデータに記録するコミットまたはタグ。Release 成果物や別ディレクトリのバイナリを測るときに指定する |
+| `BENCH_BIN_SHA256` | 自動計算 | バイナリの SHA-256 の上書き (`sha256sum` または `shasum` で計算) |
+| `BENCH_STRICT` | `0` | 要求したツールの欠落や status != 0 の測定をエラーにする |
+| `BENCH_SUMMARY` | `1` | 計測後に中央値サマリを stderr へ出す |
 
-出力は TSV です。先頭に `#` コメントで OS・CPU・スレッド数・メモリ・ストレージ・ファイルシステム・キャッシュ状態・フィクスチャの形 (深さ、空ファイル比率、隠しファイル比率、ハードリンク有無)・dskr のバージョンと引数・コミットを記録します。Linux では `/proc` から RSS と I/O を取得し、macOS では `ps` から RSS/CPU を取得します (I/O は未対応)。Windows は WSL など bash が動く環境で実行できます。Windows ネイティブの計測は
+出力は TSV です。先頭に `#` コメントで OS・CPU・スレッド数・メモリ・ストレージ・ファイルシステム・キャッシュ状態・フィクスチャの形 (深さ、空ファイル比率、隠しファイル比率、ハードリンク有無)・dskr のバージョン、出力形式、引数、コミット、SHA-256 を記録します。Linux では `/proc` から RSS と I/O を取得し、macOS では `ps` から RSS/CPU を取得します (I/O は未対応)。Windows は WSL など bash が動く環境で実行できます。Windows ネイティブの計測は
 `scripts\bench-windows.ps1` を使います。`-cancel` 行の `wall_ms` は、SIGINT を送ってから終了するまでの時間です。
 
-特定のマウントで測る場合は、`BENCH_LABEL`、`BENCH_FSTYPE`、`BENCH_CLUSTER_BYTES`、`BENCH_IMAGE_BYTES`、`BENCH_MOUNT_OPTIONS`、`BENCH_SOURCE`、`BENCH_REDACT_ROOT`、`BENCH_BIN_SHA256` でメタデータを補足できます。出力では `uid=` / `gid=` の値と loop デバイス名をプレースホルダに置き換えます。ローカルの loop ファイルシステム用ハーネス (`local/linux-fs/`) がこれらを使います。このハーネスはパッケージには含まれません。
+サマリにはケースごとの wall time・最大 RSS・CPU 時間の中央値を出します。ウォームアップ行は除外し、status != 0 のケースには失敗件数を付けます。生の TSV だけが必要なときは `BENCH_SUMMARY=0` にします。`BENCH_STRICT=1` にすると、ツールの欠落や測定失敗をエラーにできます。結果を記録する前の確認に向いています。Release 成果物を測るときは `BENCH_COMMIT` を指定し、現在のチェックアウトのコミットとして記録されないようにしてください。
 
-gdu / dua / ncdu は同梱せず、自動インストールもしません。利用者が導入した実行ファイルだけを任意で呼び出し、未導入ならスキップします。
+特定のマウントで測る場合は、`BENCH_LABEL`、`BENCH_FSTYPE`、`BENCH_CLUSTER_BYTES`、`BENCH_IMAGE_BYTES`、`BENCH_MOUNT_OPTIONS`、`BENCH_SOURCE`、`BENCH_REDACT_ROOT` でメタデータを補足できます。`BENCH_BIN_SHA256` は自動計算した SHA-256 を上書きします。出力では `uid=` / `gid=` の値と loop デバイス名をプレースホルダに置き換えます。ローカルの loop ファイルシステム用ハーネス (`local/linux-fs/`) がこれらを使います。このハーネスはパッケージには含まれません。
+
+gdu / dua / ncdu は同梱せず、自動インストールもしません。既定では利用者が導入した実行ファイルを呼び出し、未導入ならスキップします (`BENCH_STRICT=1` ではエラー)。比較を無効にする場合は `BENCH_TOOLS=` を指定します。1,000,000 以上のサイズを `BENCH_TOOLS` 空で測る場合はヒントを表示し、大規模データの結果だけ他ツール比較が欠けるのを防ぎます。
 
 ## Windows (PowerShell)
 
@@ -168,6 +207,9 @@ cold cache と Defender の除外は自動化しません。
 - cold cache は root 権限が必要なため未実施です。`sudo env BENCH_DROP_CACHES=1 scripts/bench.sh` で実行できます
 - ツールごとに既定のサイズ計測方式が異なります。dskr は allocated と logical の両方を持ち、du / gdu / dua / ncdu の既定は割当サイズです。dua は `-A`、ncdu は `--apparent-size` で見かけのサイズになります
 - ncdu はスキャンと export 生成、gdu / dua は一覧出力を含む時間です。dskr は JSON / CSV の出力を含みます
+- `BENCH_TOOLS` の既定は `gdu dua ncdu` で、導入済みのツールを比較し、未導入のものはスキップします。報告する各サイズで明示し、dskr / du だけを意図する場合以外は空にしないでください
+- `BENCH_FILE_SIZE=0` は空ファイルでメタデータ処理のオーバーヘッドを測ります。データを持つ木を測る場合は既定の `1024` など 0 以外のサイズを使い、比較時はファイルサイズと構成を揃えてください
+- 1,000,000 ファイルでは外部ツールのリソース特性が異なります。gdu はツリー全体をメモリに保持し (0 B の測定で最大 RSS 約 623 MiB)、ncdu は一時ディレクトリへ export ファイルを書き、dua は複数スレッドで多くの CPU を使います (wall 4.06 秒に対して CPU 約 10.7 秒)。wall time だけでなく最大 RSS と CPU も並べて記録してください
 - dskr は隠しファイルを既定で含みます。`BENCH_HIDDEN_RATIO=100` で
   隠しファイルが多い木を作り、`BENCH_DSKR_ARGS="--exclude-hidden"` で
   隠しファイルを除外できます
