@@ -1075,6 +1075,8 @@ pub mod tui {
         pub filter_prompt: &'static str,
         /// 絞り込み入力中のキー案内。
         pub filter_keys: &'static str,
+        /// 適用中の絞り込みを解除するキー案内。
+        pub filter_clear_hint: &'static str,
         pub errors_hint: &'static str,
         pub save_hint: &'static str,
         pub delete_hint: &'static str,
@@ -1182,6 +1184,7 @@ pub mod tui {
                 filter_hint: "絞込",
                 filter_prompt: "絞り込み: ",
                 filter_keys: " [Enter] 適用  [Esc] 解除  [BS] 削除",
+                filter_clear_hint: "[Esc]解除",
                 errors_hint: "エラー",
                 save_hint: "保存",
                 delete_hint: "削除",
@@ -1280,6 +1283,7 @@ pub mod tui {
                 filter_hint: "Filter",
                 filter_prompt: "Filter: ",
                 filter_keys: " [Enter] Apply  [Esc] Clear  [BS] Delete",
+                filter_clear_hint: "[Esc]Clear",
                 errors_hint: "Errors",
                 save_hint: "Save",
                 delete_hint: "Delete",
@@ -1994,6 +1998,7 @@ mod tui_tests {
             labels.filter_hint,
             labels.filter_prompt,
             labels.filter_keys,
+            labels.filter_clear_hint,
             labels.errors_hint,
             labels.save_hint,
             labels.delete_hint,

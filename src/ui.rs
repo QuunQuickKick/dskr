@@ -264,18 +264,28 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
 
     let title = {
         let labels = crate::l10n::tui::labels(app.locale);
-        let mut t = format!(" {}", sanitize_display(&app.current_path()));
+        let title_w = area.width.saturating_sub(2) as usize;
+        let path = sanitize_display(&app.current_path());
         if app.mode != Mode::Filter && !app.filter.is_empty() {
-            t.push_str(&format!(
-                "  [{}: {} ({}/{})]",
-                labels.filter_hint,
-                sanitize_display(&app.filter),
-                app.listing.len(),
-                tree.children(cur).len()
-            ));
+            let hint = labels.filter_clear_hint;
+            let prefix = format!("[{}: ", labels.filter_hint);
+            let counts = format!(" ({}/{})]: ", app.listing.len(), tree.children(cur).len());
+            // 右側の [Esc] 案内を残すため、パスとフィルタ文字列を先に詰める。
+            let min_path = 8.min(title_w);
+            let fixed = prefix.width() + counts.width() + hint.width() + min_path + 4;
+            let filter_max = title_w.saturating_sub(fixed);
+            let filter = fit_width(&sanitize_display(&app.filter), filter_max);
+            let status = format!("{prefix}{filter}{counts}{hint}");
+            let path_w = title_w.saturating_sub(status.width() + 4);
+            let mut t = format!(" {}", fit_width(&path, path_w));
+            t.push_str("  ");
+            t.push_str(&status);
+            t.push(' ');
+            fit_width(&t, title_w)
+        } else {
+            let t = format!(" {path} ");
+            fit_width(&t, title_w)
         }
-        t.push(' ');
-        fit_width(&t, area.width.saturating_sub(2) as usize)
     };
     let block = Block::new().borders(Borders::ALL).title(title);
     let inner = Rect {
@@ -2285,6 +2295,44 @@ mod tests {
         let text = render(&mut app, 80, 24);
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(compact.contains("絞り込み:sub|(1)"), "{text}");
+    }
+
+    #[test]
+    fn applied_filter_title_shows_clear_hint() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.finish(sample_outcome());
+        app.filter = "sub".into();
+        app.filter_cursor = 3;
+        app.rebuild();
+        for (w, h) in [(40u16, 12u16), (80, 24), (100, 30)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(compact.contains("[Esc]解除"), "{w}x{h}: {text}");
+        }
+        for (w, h) in [(80u16, 24u16), (100, 30)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(
+                compact.contains("[絞込:sub(1/1)]:[Esc]解除"),
+                "{w}x{h}: {text}"
+            );
+        }
+
+        let mut app = en_app();
+        app.scanning = false;
+        app.finish(sample_outcome());
+        app.filter = "sub".into();
+        app.rebuild();
+        let text = render(&mut app, 100, 30);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[Filter:sub(1/1)]:[Esc]Clear"), "{text}");
+
+        app.filter = "x".repeat(100);
+        app.rebuild();
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[Esc]Clear"), "{text}");
     }
 
     #[test]

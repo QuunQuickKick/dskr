@@ -216,6 +216,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - 絞り込み入力中は、現在の階層での一致件数を表示します。一覧の再構築は
   `Enter` を押したときだけ行います
 - 絞り込み適用後は、絞り込みモードに入り直さなくても `Esc` で解除できます
+  適用中の絞り込み状態の右側には `[Esc]解除` の案内が表示されます
 
 ![TUI の名前フィルタ](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-filter.png)
 
