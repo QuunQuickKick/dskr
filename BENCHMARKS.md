@@ -15,7 +15,7 @@ environment-dependent.
 |---|---|---|
 | 2026-12-12 | 1,000,000 files, 0 B and 1 KiB (warm cache, Linux ext4, static musl) | dskr 0.7.4: 763–795 ms / 85 MiB / cancel 6 ms; gdu 0.39–0.40 s / 623–629 MiB; du 1.04–1.15 s; ncdu 1.09–1.23 s; dua 4.06–4.36 s; local glibc build: 316 ms |
 | 2026-12-12 | 100,000 hidden files (warm cache, Linux ext4, static musl) | dskr 0.7.4: 86 ms / 10.3 MiB; `--exclude-hidden`: 19 ms / 2.6 MiB |
-| 2026-12-11 | 7 filesystems on loop images (1,000–10,000 files) | dskr 0.7.1: 63–75 ms at 10k on vfat/exFAT/XFS/Btrfs; ntfs-3g 777 ms |
+| 2026-12-13 | 7 filesystems × 6 fixture patterns (1,000–10,000 files) | dskr 0.7.4: 23–47 ms at 10k on vfat/exFAT/XFS/Btrfs (1 KiB); ntfs-3g 752 ms; on ntfs-3g dua 577 ms, gdu 921 ms, du 1,266 ms |
 
 ## Comparison run on 2026-12-12 (v0.7.4)
 
@@ -72,13 +72,26 @@ Hidden files: 100,000 × 0 B, 1,000 files per directory, all dot-prefixed.
 | Default (hidden files included) | 86 | 10.3 | 0.25 |
 | `--exclude-hidden` | 19 | 2.6 | 0.00 |
 
-## Filesystem comparison on 2026-12-11 (v0.7.1, WSL2 loop)
+## Filesystem comparison on 2026-12-13 (v0.7.4, WSL2 loop)
 
-Conditions: same host and dskr `0.7.1` release / loop images on ext4 /
-warm cache / median of 3 runs / 1,000, 5,000, and 10,000 × 1 KiB / 100 files
-per directory / depth 2 / no hard links. Mount options below omit `uid=` and
-`gid=`. This section was not re-run for 0.7.4; it is retained as historical
-data.
+Conditions: same host as the v0.7.4 comparison and the
+`dskr-0.7.4-linux-x86_64.tar.gz` release / loop images on ext4 / warm cache /
+median of 3 runs / 1,000, 5,000, and 10,000 files / depth 2. Tools: dskr, du,
+gdu, dua, ncdu. Mount options below omit `uid=` and `gid=`. The full matrix is
+5 tools × 6 patterns × 3 sizes; the tool and pattern tables below use the
+10,000-file slice, and the baseline table covers 1,000 / 5,000 / 10,000.
+
+| Pattern | File size | Layout |
+|---|---:|---|
+| `empty` | 0 B | 100 files per directory |
+| `small` | 1 KiB | 100 files per directory |
+| `cluster` | 4 KiB | 100 files per directory |
+| `hidden` | 1 KiB | 100 files per directory, all dot-prefixed |
+| `wide` | 1 KiB | 1,000 files per directory |
+| `hardlink` | 1 KiB | 100 files per directory, 50 % hard links |
+
+`hardlink` runs only on XFS, Btrfs, and ntfs-3g; vfat and exFAT do not support
+hard links.
 
 | Mount | fstype | cluster | image | notable mount options |
 |---|---|---:|---:|---|
@@ -90,21 +103,105 @@ data.
 | `btrfs` | Btrfs | 4 KiB | 2 GiB | `discard=async,space_cache=v2` |
 | `ntfs-fuse` | ntfs-3g (FUSE) | 4 KiB | 1 GiB | `default_permissions,allow_other,blksize=4096` |
 
+Baseline (`small`, 1 KiB):
+
 | Mount | dskr 1k | dskr 5k | dskr 10k | du 1k | du 5k | du 10k | 10k RSS (MiB) | 10k CPU (s) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `fat32-4k` | 66 | 68 | 70 | 22 | 22 | 22 | 2.3 | 0.24 |
-| `fat32-32k` | 64 | 70 | 70 | 22 | 22 | 22 | 2.3 | 0.23 |
-| `exfat-4k` | 64 | 72 | 73 | 22 | 43 | 40 | 2.3 | 0.30 |
-| `exfat-64k` | 67 | 73 | 75 | 22 | 43 | 42 | 2.3 | 0.31 |
-| `xfs` | 64 | 69 | 70 | 17 | 18 | 22 | 2.3 | 0.23 |
-| `btrfs` | 63 | 65 | 68 | 17 | 19 | 22 | 2.3 | 0.24 |
-| `ntfs-fuse` | 118 | 420 | 777 | 101 | 439 | 1,262 | 2.4 | 0.25 |
+| `fat32-4k` | 23 | 32 | 27 | 22 | 22 | 22 | 1.8 | 0.08 |
+| `fat32-32k` | 23 | 29 | 29 | 22 | 22 | 22 | 1.8 | 0.10 |
+| `exfat-4k` | 24 | 51 | 47 | 22 | 42 | 39 | 1.4 | 0.08 |
+| `exfat-64k` | 25 | 55 | 47 | 22 | 42 | 41 | 1.9 | 0.04 |
+| `xfs` | 18 | 23 | 23 | 17 | 18 | 22 | 1.9 | 0.02 |
+| `btrfs` | 18 | 23 | 24 | 17 | 18 | 22 | 2.0 | 0.03 |
+| `ntfs-fuse` | 80 | 391 | 752 | 100 | 436 | 1,266 | 2.9 | 0.22 |
 
-At these sizes dskr wall time is dominated by startup and syscall overhead;
-vfat, exFAT, XFS, and Btrfs are close. ntfs-3g (FUSE) is clearly slower, and
-`du -s` is slower than dskr at 10,000 files on ntfs-3g. Allocated size differs
-by filesystem because vfat/exFAT round to the cluster; these tables measure
-time, not size.
+### Tools by pattern (10,000 files, wall ms)
+
+`empty` (0 B):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 26 | 22 | 43 | 45 | 22 |
+| `fat32-32k` | 26 | 22 | 44 | 47 | 22 |
+| `exfat-4k` | 43 | 39 | 64 | 63 | 39 |
+| `exfat-64k` | 50 | 45 | 70 | 68 | 44 |
+| `xfs` | 23 | 22 | 42 | 46 | 23 |
+| `btrfs` | 23 | 21 | 43 | 43 | 21 |
+| `ntfs-fuse` | 754 | 1,269 | 883 | 599 | 1,267 |
+
+`small` (1 KiB):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 27 | 22 | 44 | 46 | 22 |
+| `fat32-32k` | 29 | 22 | 43 | 46 | 22 |
+| `exfat-4k` | 47 | 39 | 64 | 66 | 40 |
+| `exfat-64k` | 47 | 41 | 66 | 69 | 42 |
+| `xfs` | 23 | 22 | 43 | 43 | 22 |
+| `btrfs` | 24 | 22 | 44 | 44 | 21 |
+| `ntfs-fuse` | 752 | 1,266 | 921 | 577 | 1,271 |
+
+`cluster` (4 KiB):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 27 | 23 | 44 | 48 | 22 |
+| `fat32-32k` | 25 | 22 | 44 | 44 | 22 |
+| `exfat-4k` | 45 | 40 | 64 | 63 | 40 |
+| `exfat-64k` | 45 | 40 | 66 | 65 | 41 |
+| `xfs` | 23 | 21 | 43 | 44 | 22 |
+| `btrfs` | 23 | 21 | 43 | 44 | 22 |
+| `ntfs-fuse` | 766 | 1,264 | 914 | 595 | 1,281 |
+
+`hidden` (1 KiB, all dot-prefixed):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 30 | 22 | 43 | 45 | 22 |
+| `fat32-32k` | 28 | 22 | 49 | 46 | 22 |
+| `exfat-4k` | 45 | 39 | 65 | 67 | 40 |
+| `exfat-64k` | 46 | 43 | 66 | 67 | 42 |
+| `xfs` | 23 | 22 | 43 | 43 | 21 |
+| `btrfs` | 23 | 21 | 43 | 44 | 22 |
+| `ntfs-fuse` | 792 | 1,276 | 919 | 579 | 1,281 |
+
+`wide` (1 KiB, 1,000 files/dir):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 28 | 22 | 43 | 45 | 22 |
+| `fat32-32k` | 28 | 22 | 44 | 45 | 22 |
+| `exfat-4k` | 49 | 39 | 70 | 47 | 39 |
+| `exfat-64k` | 40 | 23 | 60 | 46 | 22 |
+| `xfs` | 25 | 23 | 43 | 45 | 21 |
+| `btrfs` | 23 | 21 | 43 | 43 | 22 |
+| `ntfs-fuse` | 752 | 1,231 | 850 | 553 | 1,242 |
+
+`hardlink` (1 KiB, 50 % hard links; XFS / Btrfs / ntfs-3g only):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | — | — | — | — | — |
+| `fat32-32k` | — | — | — | — | — |
+| `exfat-4k` | — | — | — | — | — |
+| `exfat-64k` | — | — | — | — | — |
+| `xfs` | 24 | 22 | 43 | 44 | 21 |
+| `btrfs` | 24 | 22 | 44 | 60 | 21 |
+| `ntfs-fuse` | 761 | 1,249 | 922 | 591 | 1,264 |
+
+On the 1 KiB `small` baseline, dskr takes 23–47 ms at 10,000 files on
+vfat/exFAT/XFS/Btrfs and 752 ms on ntfs-3g. The 0.7.1 run measured 63–75 ms on
+the kernel filesystems; 0.7.4 is about 1.6–3× faster there.
+
+Across all patterns, the tool ordering on vfat/exFAT/XFS/Btrfs is stable:
+dskr, du, and ncdu are close (21–50 ms), while gdu and dua are slower
+(42–70 ms). On ntfs-3g, dua is consistently fastest (553–599 ms), ahead of
+dskr (752–792 ms); gdu is 850–922 ms, and du / ncdu are about 1.23–1.28 s.
+The pattern has little effect on dskr outside ntfs-3g; hidden files add the
+largest cost on ntfs-3g (792 ms), and hardlink is close to `small` (761 ms).
+Hard links are unavailable on vfat/exFAT, so those cells are omitted.
+Allocated size differs by filesystem because vfat/exFAT round to the cluster;
+these tables measure time, not size.
 
 ## Running benchmarks
 
@@ -147,6 +244,9 @@ BENCH_SIZES="100000" BENCH_FILE_SIZE=0 BENCH_HIDDEN_RATIO=100 scripts/bench.sh
 BENCH_SIZES="100000" BENCH_FILE_SIZE=0 BENCH_HIDDEN_RATIO=100 \
     BENCH_DSKR_ARGS="--exclude-hidden" scripts/bench.sh
 
+# Hardlink-heavy tree (XFS, Btrfs, or ntfs-3g)
+BENCH_SIZES="10000" BENCH_HARDLINK_RATIO=50 scripts/bench.sh
+
 # Remove fixtures / measure with cold cache
 BENCH_KEEP=0 scripts/bench.sh
 sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
@@ -168,6 +268,7 @@ Main environment variables:
 | `BENCH_DU` | `1` | Also measure `du -s` |
 | `BENCH_CANCEL_AFTER_MS` | `0` | Send SIGINT after the given milliseconds and measure cancel response |
 | `BENCH_HIDDEN_RATIO` | `0` | Percentage of files per directory to make dot-prefixed (0-100) |
+| `BENCH_HARDLINK_RATIO` | `0` | Percentage of files per directory to create as hard links to the first file (0-100; requires a filesystem that supports hard links) |
 | `BENCH_DSKR_ARGS` | empty | Extra arguments for dskr (for example `--exclude-hidden`) |
 | `BENCH_DSKR_FORMAT` | `json` | Output format for dskr (`report`, `tree`, `flat`, `markdown`, `html`, `json`, `csv`) |
 | `BENCH_TOOLS` | `gdu dua ncdu` | External tools to compare; missing tools are skipped. Set it to empty to compare only dskr / du |
@@ -249,6 +350,10 @@ are not automated.
 - dskr includes hidden files by default. Set
   `BENCH_HIDDEN_RATIO=100` to create a hidden-heavy tree, and
   `BENCH_DSKR_ARGS="--exclude-hidden"` to exclude hidden files.
+- `BENCH_HARDLINK_RATIO` Replaces part of each directory with hard links to its
+  first file. Use only on a filesystem that supports hard links; vfat and exFAT
+  do not. dskr counts the shared inode once, while external tools may report
+  different totals.
 - When comparing, use the same hardware, file layout, and cache state.
 
 ## Related documents

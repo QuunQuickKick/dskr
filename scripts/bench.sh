@@ -49,6 +49,7 @@ GDU_CMD=${BENCH_GDU_CMD:-"gdu -n"}
 DUA_CMD=${BENCH_DUA_CMD:-"dua aggregate"}
 NCDU_CMD=${BENCH_NCDU_CMD:-"ncdu -o"}
 HIDDEN_RATIO=${BENCH_HIDDEN_RATIO:-0}
+HARDLINK_RATIO=${BENCH_HARDLINK_RATIO:-0}
 DSKR_ARGS=${BENCH_DSKR_ARGS:-""}
 DSKR_FORMAT=${BENCH_DSKR_FORMAT:-json}
 STRICT=${BENCH_STRICT:-0}
@@ -95,6 +96,10 @@ if ! [[ "$FILE_SIZE" =~ ^[0-9]+$ ]]; then
 fi
 if ! [[ "$HIDDEN_RATIO" =~ ^[0-9]+$ ]] || [ "$HIDDEN_RATIO" -gt 100 ]; then
     echo "BENCH_HIDDEN_RATIO は 0〜100 の整数で指定してください: $HIDDEN_RATIO" >&2
+    exit 1
+fi
+if ! [[ "$HARDLINK_RATIO" =~ ^[0-9]+$ ]] || [ "$HARDLINK_RATIO" -gt 100 ]; then
+    echo "BENCH_HARDLINK_RATIO は 0〜100 の整数で指定してください: $HARDLINK_RATIO" >&2
     exit 1
 fi
 case "$STRICT" in
@@ -306,8 +311,8 @@ print_metadata() {
     printf '# cluster_bytes=%s\n' "$CLUSTER_BYTES"
     printf '# image_bytes=%s\n' "$IMAGE_BYTES"
     printf '# cache=%s\n' "$cache"
-    printf '# layout=flat-dirs depth=2 files_per_dir=%s empty_ratio=%s%% hidden_ratio=%s%% hardlinks=0\n' \
-        "$FILES_PER_DIR" "$empty" "$HIDDEN_RATIO"
+    printf '# layout=flat-dirs depth=2 files_per_dir=%s empty_ratio=%s%% hidden_ratio=%s%% hardlinks=%s%%\n' \
+        "$FILES_PER_DIR" "$empty" "$HIDDEN_RATIO" "$HARDLINK_RATIO"
     printf '# base=%s\n' "$DISPLAY_BASE"
     printf '# sizes=%s\n' "$SIZES"
     printf '# files_per_dir=%s file_size=%s repeats=%s warmup=%s\n' \
@@ -372,7 +377,7 @@ fixture() {
     local count=$1
     local root="$BASE/files-$count"
     local marker="$BASE/files-$count.marker"
-    local want="$count $FILES_PER_DIR $FILE_SIZE $HIDDEN_RATIO"
+    local want="$count $FILES_PER_DIR $FILE_SIZE $HIDDEN_RATIO $HARDLINK_RATIO"
     if [ -f "$marker" ] && [ "$(cat "$marker")" = "$want" ]; then
         printf '%s\n' "$root"
         return
@@ -383,19 +388,30 @@ fixture() {
     rm -rf "$root"
     mkdir -p "$root"
     local dirs=$(( (count + FILES_PER_DIR - 1) / FILES_PER_DIR ))
-    local n=0 d i name
+    local n=0 d i name path target
     for ((d = 0; d < dirs; d++)); do
         mkdir -p "$root/d$d"
+        target=""
         for ((i = 0; i < FILES_PER_DIR && n < count; i++, n++)); do
             name="f$i"
             if [ "$HIDDEN_RATIO" -gt 0 ] &&
                 [ $((i * 100 / FILES_PER_DIR)) -lt "$HIDDEN_RATIO" ]; then
                 name=".$name"
             fi
-            if [ "$FILE_SIZE" -eq 0 ]; then
-                : >"$root/d$d/$name"
+            path="$root/d$d/$name"
+            if [ "$HARDLINK_RATIO" -gt 0 ] && [ "$i" -gt 0 ] &&
+                [ $((i * 100 / FILES_PER_DIR)) -lt "$HARDLINK_RATIO" ]; then
+                if ! ln "$target" "$path"; then
+                    echo "ハードリンクを作成できません: $path" >&2
+                    exit 1
+                fi
+            elif [ "$FILE_SIZE" -eq 0 ]; then
+                : >"$path"
             else
-                head -c "$FILE_SIZE" /dev/zero >"$root/d$d/$name"
+                head -c "$FILE_SIZE" /dev/zero >"$path"
+            fi
+            if [ -z "$target" ]; then
+                target=$path
             fi
         done
     done
