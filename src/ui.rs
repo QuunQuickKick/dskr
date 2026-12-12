@@ -1,5 +1,6 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::symbols;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use ratatui::Frame;
@@ -18,6 +19,21 @@ const SELECTED_BG: Color = Color::Rgb(45, 50, 70);
 const BAR_FILLED_BG: Color = Color::Cyan;
 /// 容量バーの未塗り部分の背景色。選択行の背景色とも区別できる暗色。
 const BAR_EMPTY_BG: Color = Color::Rgb(60, 65, 80);
+
+/// TUI の枠線。右の縦罫線だけ ASCII にする。
+///
+/// QTerminal/QTermWidget は CJK フォントの `│` を罫線として自前描画するが、
+/// 行内の全角文字と組み合わさると右罫線の位置がずれることがある。
+/// ASCII の `|` は通常の文字として 1 セルで描画されるため、右端だけ
+/// フォント幅の影響を受けない。
+fn tui_block() -> Block<'static> {
+    Block::new()
+        .borders(Borders::ALL)
+        .border_set(symbols::border::Set {
+            vertical_right: "|",
+            ..symbols::border::PLAIN
+        })
+}
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
@@ -252,7 +268,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
             .map(Line::from)
             .collect();
         f.render_widget(
-            Paragraph::new(lines).block(Block::new().borders(Borders::ALL).title(" dskr ")),
+            Paragraph::new(lines).block(tui_block().title(" dskr ")),
             area,
         );
         return;
@@ -281,7 +297,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
         t.push(' ');
         fit_width(&t, area.width.saturating_sub(2) as usize)
     };
-    let block = Block::new().borders(Borders::ALL).title(title);
+    let block = tui_block().title(title);
     let inner = Rect {
         x: area.x + 1,
         y: area.y + 1,
@@ -649,7 +665,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         ),
         area.width.saturating_sub(2) as usize,
     );
-    let block = Block::new().borders(Borders::ALL).title(title);
+    let block = tui_block().title(title);
 
     let Some(out) = app.outcome.as_ref() else {
         f.render_widget(Paragraph::new(labels.no_errors).block(block), area);
@@ -717,7 +733,7 @@ fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
     let title = crate::l10n::tui::labels(app.locale).help_title;
     f.render_widget(
         Paragraph::new(lines)
-            .block(Block::new().borders(Borders::ALL).title(title))
+            .block(tui_block().title(title))
             .scroll((scroll as u16, 0)),
         area,
     );
@@ -733,11 +749,7 @@ fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
             Line::from(""),
             Line::from(labels.confirm_quit_keys),
         ])
-        .block(
-            Block::new()
-                .borders(Borders::ALL)
-                .title(labels.confirm_title),
-        ),
+        .block(tui_block().title(labels.confirm_title)),
         rect,
     );
 }
@@ -759,11 +771,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
         let rect = centered(area, 76, 5);
         f.render_widget(Clear, rect);
         f.render_widget(
-            Paragraph::new(labels.delete_no_target).block(
-                Block::new()
-                    .borders(Borders::ALL)
-                    .title(labels.delete_title),
-            ),
+            Paragraph::new(labels.delete_no_target).block(tui_block().title(labels.delete_title)),
             rect,
         );
         return;
@@ -999,7 +1007,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
         height: scroll_h as u16,
     };
 
-    f.render_widget(Block::new().borders(Borders::ALL).title(title), rect);
+    f.render_widget(tui_block().title(title), rect);
     if show_top {
         f.render_widget(
             Paragraph::new(vec![target_line]),
@@ -1138,8 +1146,7 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
 
     f.render_widget(
         Paragraph::new(lines).block(
-            Block::new()
-                .borders(Borders::ALL)
+            tui_block()
                 .padding(Padding::new(0, 1, 0, 0))
                 .title(labels.export_title),
         ),
@@ -1890,7 +1897,8 @@ mod tests {
         // ヘッダ 2 行 / フッタ 2 行の間がボディ。右罫線の 1 セル手前は
         // 全角グリフのはみ出しを受け止める空白にする。
         for y in 3..21 {
-            assert_eq!(buf[(99, y)].symbol(), "│", "right border y={y}");
+            assert_eq!(buf[(0, y)].symbol(), "│", "left border y={y}");
+            assert_eq!(buf[(99, y)].symbol(), "|", "right border y={y}");
             assert_eq!(buf[(98, y)].symbol(), " ", "padding y={y}");
         }
 
@@ -1902,7 +1910,7 @@ mod tests {
         terminal.draw(|f| draw(f, &mut app)).unwrap();
         let buf = terminal.backend().buffer();
         for y in 4..21 {
-            assert_eq!(buf[(99, y)].symbol(), "│", "scanning border y={y}");
+            assert_eq!(buf[(99, y)].symbol(), "|", "scanning border y={y}");
             assert_eq!(buf[(98, y)].symbol(), " ", "scanning padding y={y}");
         }
 
@@ -1914,7 +1922,7 @@ mod tests {
         terminal.draw(|f| draw(f, &mut app)).unwrap();
         let buf = terminal.backend().buffer();
         for y in 3..27 {
-            assert_eq!(buf[(119, y)].symbol(), "│", "wide border y={y}");
+            assert_eq!(buf[(119, y)].symbol(), "|", "wide border y={y}");
             assert_eq!(buf[(118, y)].symbol(), " ", "wide padding y={y}");
         }
     }
