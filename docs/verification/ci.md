@@ -1,5 +1,26 @@
 # CI
 
+## 2026-12-12 - dskr 0.7.3
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #19) and Release (tag `v0.7.3`)
+- Runs: `48946170438` (CI), `48946395420` (Release)
+- Commit: `0114ef9` (release merge), `fde3469` (version bump),
+  `d88072a` (screenshots)
+- Result: CI 10 / 10 jobs PASS; Release workflow PASS
+  - `lint` (including `--features probe`)
+  - `msrv` (including `--features probe`)
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`
+  - `linux-packages` / `macos-packages`
+  - `windows-build-script` / `windows-unc-error-handling` / `windows-unc-smoke`
+  - Release assets: Linux tar.gz / .deb / .rpm, macOS universal2 tar.gz,
+    Windows zip, each with SHA-256
+- CI speedup: Rust cache enabled; warm-cache run completed in about 1m16s
+  (Windows test 1m24s, Linux test 44s, macOS test 33s).
+- Notes: release notes use the template (Japanese body with the supported
+  environment first, plus an English summary).
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-12 - dskr 0.7.2
 
 - Environment: GitHub Actions
