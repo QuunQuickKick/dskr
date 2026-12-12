@@ -196,6 +196,35 @@ const RUNNING: u8 = 0;
 const PAUSED: u8 = 1;
 const CANCELLING: u8 = 2;
 
+/// 一時停止していた時間の計測。`Control` の状態遷移と同じロックで更新する。
+#[derive(Default)]
+struct PauseClock {
+    started: Option<Instant>,
+    total: Duration,
+}
+
+impl PauseClock {
+    fn start(&mut self) {
+        if self.started.is_none() {
+            self.started = Some(Instant::now());
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(started) = self.started.take() {
+            self.total += started.elapsed();
+        }
+    }
+
+    fn duration_at(&self, now: Instant) -> Duration {
+        self.total
+            + self
+                .started
+                .map(|started| now.saturating_duration_since(started))
+                .unwrap_or_default()
+    }
+}
+
 /// 走査制御の状態。
 ///
 /// 状態は `AtomicU8` だけが保持し、`Mutex<()>` は一時停止からの起床にだけ使う。
@@ -208,11 +237,14 @@ const CANCELLING: u8 = 2;
 ///
 /// この 2 つにより、状態確認と待機の間に `notify_all` が割り込んでも
 /// 起床が失われない (Lost Wakeup が起きない)。
+///
+/// 一時停止時間の計測も `wait` を保持して状態遷移と一緒に更新する。
 pub struct Control {
     state: AtomicU8,
     /// 待機専用。状態は持たない。
     wait: Mutex<()>,
     cv: Condvar,
+    pause_clock: Mutex<PauseClock>,
 }
 
 impl Control {
@@ -221,6 +253,7 @@ impl Control {
             state: AtomicU8::new(RUNNING),
             wait: Mutex::new(()),
             cv: Condvar::new(),
+            pause_clock: Mutex::new(PauseClock::default()),
         }
     }
 
@@ -234,17 +267,26 @@ impl Control {
 
     pub fn pause(&self) {
         // Running のときだけ Paused へ。paused を待つ側はいないため通知しない。
-        let _ = self
+        let _g = lock(&self.wait);
+        if self
             .state
-            .compare_exchange(RUNNING, PAUSED, Ordering::AcqRel, Ordering::Acquire);
+            .compare_exchange(RUNNING, PAUSED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            lock(&self.pause_clock).start();
+        }
     }
 
     pub fn resume(&self) {
         {
             let _g = lock(&self.wait);
-            let _ =
-                self.state
-                    .compare_exchange(PAUSED, RUNNING, Ordering::AcqRel, Ordering::Acquire);
+            if self
+                .state
+                .compare_exchange(PAUSED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                lock(&self.pause_clock).stop();
+            }
         }
         self.cv.notify_all();
     }
@@ -254,8 +296,30 @@ impl Control {
             let _g = lock(&self.wait);
             // 一時停止中でもキャンセルが勝つ。
             self.state.store(CANCELLING, Ordering::Release);
+            lock(&self.pause_clock).stop();
         }
         self.cv.notify_all();
+    }
+
+    /// 一時停止していた合計時間。現在一時停止中ならその経過も含む。
+    pub fn paused_duration(&self) -> Duration {
+        self.paused_duration_at(Instant::now())
+    }
+
+    /// 指定時刻を基準にした一時停止時間。`active_elapsed_at` と組み合わせて
+    /// 同一時刻で経過時間を計算するために使う。
+    pub fn paused_duration_at(&self, now: Instant) -> Duration {
+        lock(&self.pause_clock).duration_at(now)
+    }
+
+    /// 走査開始からの経過時間から一時停止時間を除いた時間。
+    pub fn active_elapsed(&self, wall: Duration) -> Duration {
+        self.active_elapsed_at(wall, Instant::now())
+    }
+
+    /// 指定時刻を基準に、一時停止時間を除いた経過時間を返す。
+    pub fn active_elapsed_at(&self, wall: Duration, now: Instant) -> Duration {
+        wall.saturating_sub(self.paused_duration_at(now))
     }
 
     /// 一時停止中なら再開またはキャンセルされるまでブロックする。
@@ -324,7 +388,15 @@ impl Progress {
     }
 
     pub fn elapsed(&self) -> Duration {
-        lock(&self.started).map(|t| t.elapsed()).unwrap_or_default()
+        self.elapsed_at(Instant::now())
+    }
+
+    /// 指定時刻を基準にした経過時間。`Control::active_elapsed_at` と同じ
+    /// 時刻を使うことで、一時停止中も表示値が揺れないようにする。
+    pub fn elapsed_at(&self, now: Instant) -> Duration {
+        lock(&self.started)
+            .map(|started| now.saturating_duration_since(started))
+            .unwrap_or_default()
     }
 
     pub fn current_dir(&self) -> String {
@@ -804,8 +876,13 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
         .expect("scan: errors");
 
+    let now = Instant::now();
+    let elapsed = shared
+        .control
+        .active_elapsed_at(shared.progress.elapsed_at(now), now);
+
     #[cfg(feature = "probe")]
-    probe::summary(tree.nodes.len(), shared.progress.elapsed(), threads);
+    probe::summary(tree.nodes.len(), elapsed, threads);
 
     ScanOutcome {
         entries: shared.progress.entries.load(Ordering::Relaxed),
@@ -813,7 +890,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         error_count: shared.progress.errors.load(Ordering::Relaxed),
         bytes_alloc: shared.progress.bytes_alloc.load(Ordering::Relaxed),
         bytes_logical: shared.progress.bytes_logical.load(Ordering::Relaxed),
-        elapsed: shared.progress.elapsed(),
+        elapsed,
         tree,
         errors,
         hardlink_groups,
@@ -1909,6 +1986,37 @@ mod tests {
         assert_eq!(c.state(), ControlState::Cancelling);
         c.pause();
         assert_eq!(c.state(), ControlState::Cancelling);
+    }
+
+    #[test]
+    fn paused_duration_excludes_resumed_time() {
+        let c = Control::new();
+        assert_eq!(c.paused_duration(), Duration::ZERO);
+        assert_eq!(
+            c.active_elapsed(Duration::from_secs(10)),
+            Duration::from_secs(10)
+        );
+
+        c.pause();
+        std::thread::sleep(Duration::from_millis(30));
+        let during = c.paused_duration();
+        assert!(during >= Duration::from_millis(15), "{during:?}");
+        assert!(c.active_elapsed(Duration::from_secs(10)) < Duration::from_secs(10));
+
+        c.resume();
+        let after_resume = c.paused_duration();
+        assert!(after_resume >= during);
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(c.paused_duration(), after_resume);
+
+        // 再停止すると加算され、キャンセルで止まる。
+        c.pause();
+        std::thread::sleep(Duration::from_millis(15));
+        assert!(c.paused_duration() > after_resume);
+        c.cancel();
+        let after_cancel = c.paused_duration();
+        std::thread::sleep(Duration::from_millis(15));
+        assert_eq!(c.paused_duration(), after_cancel);
     }
 
     #[test]

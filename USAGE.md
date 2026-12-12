@@ -219,12 +219,12 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 | `a` | Total kind (disk usage ⇔ apparent size) |
 | `u` | Change display unit (Auto → B → KiB → MiB → …) |
 | `U` | Unit base (IEC = 1024 ⇔ SI = 1000) |
-| `/` | Filter by name (`Enter` apply / `Esc` clear) |
+| `/` | Filter by name (`Left`/`Right`/`Home`/`End`, `Delete`, `Ctrl+U`, `Ctrl+W` edit; `Enter` apply / `Esc` clear) |
 | `E` | Error list |
 | `e` | Export results |
 | `d` | Delete the selected item (only with `--allow-delete`) |
 | `?` | Full-screen help |
-| `q` | Quit |
+| `q` | Quit (clears an applied filter first) |
 
 The full-screen help scrolls with `j` / `k` and `PageUp` / `PageDown`.
 
@@ -237,7 +237,9 @@ The full-screen help scrolls with `j` / `k` and `PageUp` / `PageDown`.
 | `q` | Cancel and quit (force quit with `y`) |
 
 Canceling an unresponsive network host may take time. If `Esc` does not stop it,
-press `q` → `y` to force quit. The terminal is restored.
+press `q` → `y` to force quit. The terminal is restored. The quit confirmation
+dialog wraps to fit narrow terminals. Elapsed time and entries/s exclude time
+spent paused.
 
 ### Filtering and sorting
 
@@ -246,6 +248,13 @@ press `q` → `y` to force quit. The terminal is restored.
 - `S` reverses ascending / descending.
 - The string entered with `/` is matched as a substring of item names in the
   current level.
+- While entering a filter, `Left`/`Right`/`Home`/`End` move the cursor,
+  `Delete` deletes forward, `Ctrl+U` clears the input, and `Ctrl+W` deletes the
+  previous word.
+- The number of matching items in the current level is shown while entering a
+  filter. The listing is rebuilt only when `Enter` is pressed.
+- After a filter is applied, `Esc` or `q` clears it without re-entering filter mode.
+  The filter status in the title shows the `[Esc/q]` clear hint.
 - On sufficiently wide screens the modification time (`YYYY-MM-DD HH:MM`) is
   also shown.
 
@@ -262,7 +271,8 @@ press `q` → `y` to force quit. The terminal is restored.
 ### Error list
 
 Pressing `E` shows paths that could not be scanned, such as permission errors,
-together with messages. Press `Esc` to close.
+together with messages. Press `Esc` or `q` to close. The selected error's full
+path and message are shown below the list.
 
 ![Error list in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-errors.png)
 
@@ -272,14 +282,16 @@ together with messages. Press `Esc` to close.
 
 Pressing `e` opens export settings.
 
-- `Tab` / `Shift+Tab`: move through format → count → depth → save
-- `←` / `→`: change format
-- Digits / `↑` / `↓`: set count and depth
+- `↑` / `↓` (or `Tab` / `Shift+Tab`): move through format → count → depth → save
+- `←` / `→`: change the focused value (format, count, or depth)
+- Digits: set count and depth
+- `Backspace`: delete a digit
 - `Enter`: next field / save
 - `Esc`: cancel
 
 Files are saved in the current directory. Existing files are not overwritten.
 Options that do not apply to the selected format are disabled automatically.
+On narrow terminals, labels and values share one line and the key hints wrap.
 
 ![Export settings in the TUI](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-export.png)
 

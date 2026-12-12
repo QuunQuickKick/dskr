@@ -117,10 +117,11 @@ impl SortDir {
         }
     }
 
+    /// 並び順の記号。日本語フォントで全角になり得る `↑` / `↓` は使わない。
     pub fn arrow(self) -> &'static str {
         match self {
-            SortDir::Asc => "↑",
-            SortDir::Desc => "↓",
+            SortDir::Asc => "^",
+            SortDir::Desc => "v",
         }
     }
 
@@ -316,6 +317,12 @@ mod tests {
 
         assert!("unknown".parse::<SortSpec>().is_err());
         assert!("size:sideways".parse::<SortSpec>().is_err());
+    }
+
+    #[test]
+    fn arrow_is_ascii() {
+        assert_eq!(SortDir::Asc.arrow(), "^");
+        assert_eq!(SortDir::Desc.arrow(), "v");
     }
 
     #[test]

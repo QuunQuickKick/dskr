@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -122,6 +123,12 @@ pub struct App {
     pub delete_scroll: u16,
     pub delete_scroll_max: u16,
     pub filter: String,
+    /// 絞り込み入力のカーソル位置 (バイト境界)。
+    pub filter_cursor: usize,
+    /// 絞り込み入力中の一致件数。ツリーがないときは None。
+    pub filter_match_count: Option<usize>,
+    /// 絞り込み入力中の候補キャッシュ。
+    filter_cache: Option<FilterCache>,
     pub mode: Mode,
     pub err_sel: usize,
     pub message: Option<String>,
@@ -248,6 +255,132 @@ fn rescan_failure_detail(locale: Locale, outcome: &ScanOutcome) -> Option<String
     })
 }
 
+/// 端末によっては Backspace が `Ctrl+H` (0x08) として届く。
+///
+/// crossterm は 0x7F を `KeyCode::Backspace`、0x08 を `Ctrl+H` として
+/// 解析する。QTerminal などは 0x08 を送る設定があるため、両方を
+/// Backspace として扱う。
+fn is_backspace(key: &KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Backspace)
+        || (key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('h') | KeyCode::Char('H')))
+}
+
+/// Ctrl/Alt/Super/Hyper/Meta が付いていないキーか。
+///
+/// 文字入力や単独キーのショートカットは Shift だけを許可する。
+/// 端末が Backspace を `Ctrl+H` として送る場合があるため、Backspace の
+/// 判定 (`is_backspace`) を先に行ってからこれを使う。
+fn is_plain_key(key: &KeyEvent) -> bool {
+    !key.modifiers.intersects(
+        KeyModifiers::CONTROL
+            | KeyModifiers::ALT
+            | KeyModifiers::SUPER
+            | KeyModifiers::HYPER
+            | KeyModifiers::META,
+    )
+}
+
+/// `idx` より前の文字境界。`idx` が 0 なら 0。
+fn prev_char_boundary(s: &str, idx: usize) -> usize {
+    let mut idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    s[..idx]
+        .char_indices()
+        .next_back()
+        .map(|(i, _)| i)
+        .unwrap_or(0)
+}
+
+/// `idx` より後の文字境界。`idx` が末尾なら末尾。
+fn next_char_boundary(s: &str, idx: usize) -> usize {
+    let mut idx = idx.min(s.len());
+    while idx < s.len() && !s.is_char_boundary(idx) {
+        idx += 1;
+    }
+    s[idx..]
+        .chars()
+        .next()
+        .map(|c| idx + c.len_utf8())
+        .unwrap_or(s.len())
+}
+
+/// カーソル直前の単語を削除する (Ctrl+W)。
+fn delete_word_before(s: &mut String, cursor: &mut usize) {
+    let end = (*cursor).min(s.len());
+    *cursor = end;
+    let mut start = end;
+    while start > 0 {
+        let prev = prev_char_boundary(s, start);
+        if !s[prev..start]
+            .chars()
+            .next()
+            .is_some_and(char::is_whitespace)
+        {
+            break;
+        }
+        start = prev;
+    }
+    while start > 0 {
+        let prev = prev_char_boundary(s, start);
+        if s[prev..start]
+            .chars()
+            .next()
+            .is_some_and(char::is_whitespace)
+        {
+            break;
+        }
+        start = prev;
+    }
+    s.replace_range(start..end, "");
+    *cursor = start;
+}
+
+/// 絞り込み入力中の候補。
+///
+/// 直前の入力で一致した子ノードだけを保持し、文字を追加したときは
+/// その候補だけを再評価する。名前の小文字化を毎回やり直さないための
+/// キャッシュで、現在の階層やフィルタが変わったら作り直す。
+struct FilterCache {
+    node: u32,
+    /// 候補を作ったときの小文字化済みフィルタ。
+    text: String,
+    matches: Vec<u32>,
+}
+
+/// ASCII の大文字小文字を無視した部分一致。
+///
+/// `needle` は小文字化済みの ASCII 文字列を想定する。
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    debug_assert!(needle.is_ascii());
+    if needle.is_empty() {
+        return true;
+    }
+    let needle = needle.as_bytes();
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// 子ノードの名前が絞り込みに一致するか。
+///
+/// ASCII の名前とフィルタでは割り当てなしで比較し、Unicode の
+/// 大文字小文字変換が必要な場合だけ `to_lowercase` にフォールバックする。
+fn name_matches(name: &OsStr, filter_lower: &str) -> bool {
+    if filter_lower.is_empty() {
+        return true;
+    }
+    let name = name.to_string_lossy();
+    if filter_lower.is_ascii() && name.is_ascii() {
+        contains_ignore_ascii_case(&name, filter_lower)
+    } else {
+        name.to_lowercase().contains(filter_lower)
+    }
+}
+
 impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -291,6 +424,9 @@ impl App {
             delete_scroll: 0,
             delete_scroll_max: 0,
             filter: String::new(),
+            filter_cursor: 0,
+            filter_match_count: None,
+            filter_cache: None,
             mode: Mode::Normal,
             err_sel: 0,
             message: None,
@@ -335,6 +471,8 @@ impl App {
                 self.scanning = false;
                 self.outcome = None;
                 self.listing.clear();
+                self.filter_cache = None;
+                self.filter_match_count = None;
                 self.stack = vec![0];
                 self.sel = 0;
                 let next =
@@ -376,6 +514,8 @@ impl App {
         self.scanning = false;
         self.outcome = None;
         self.listing.clear();
+        self.filter_cache = None;
+        self.filter_match_count = None;
         self.stack = vec![0];
         self.sel = 0;
         if was_rescan {
@@ -440,6 +580,8 @@ impl App {
         // 失敗した場合もそのままクリアした状態を維持する。
         self.outcome = None;
         self.listing.clear();
+        self.filter_cache = None;
+        self.filter_match_count = None;
         self.stack = vec![0];
         self.sel = 0;
         self.message = Some(app_message(self.locale, &AppMsg::RecursiveDeleteRescanning));
@@ -490,12 +632,13 @@ impl App {
     }
 
     pub fn rebuild(&mut self) {
+        self.filter_cache = None;
         let Some(t) = self.tree() else { return };
         let cur = self.cur();
         let mut kids: Vec<u32> = t.children(cur).to_vec();
         let f = self.filter.to_lowercase();
         if !f.is_empty() {
-            kids.retain(|&i| t.name(i).to_string_lossy().to_lowercase().contains(&f));
+            kids.retain(|&i| name_matches(t.name(i), &f));
         }
         let field = self.sort_field;
         let dir = self.sort_dir;
@@ -507,11 +650,68 @@ impl App {
         }
     }
 
+    /// 絞り込み入力中の一致件数を更新する。一覧の再構築は行わない。
+    ///
+    /// 文字を追加した場合は直前の一致候補だけを再評価する。削除や
+    /// カーソル移動でフィルタが前方一致でなくなった場合は全件を調べ直す。
+    fn update_filter_match_count(&mut self) {
+        let cache = self.filter_cache.take();
+        let Some(t) = self.tree() else {
+            self.filter_match_count = None;
+            self.filter_cache = None;
+            return;
+        };
+        let cur = self.cur();
+        let f = self.filter.to_lowercase();
+        let matches: Vec<u32> = match cache {
+            Some(c) if c.node == cur && f.starts_with(&c.text) => c
+                .matches
+                .into_iter()
+                .filter(|&i| name_matches(t.name(i), &f))
+                .collect(),
+            _ => t
+                .children(cur)
+                .iter()
+                .copied()
+                .filter(|&i| name_matches(t.name(i), &f))
+                .collect(),
+        };
+        self.filter_match_count = Some(matches.len());
+        self.filter_cache = Some(FilterCache {
+            node: cur,
+            text: f,
+            matches,
+        });
+    }
+
+    /// 適用中の絞り込みを解除して一覧を再構築する。
+    fn clear_filter(&mut self) {
+        self.filter.clear();
+        self.filter_cursor = 0;
+        self.filter_match_count = None;
+        self.sel = 0;
+        self.rebuild();
+        self.message = Some(app_message(self.locale, &AppMsg::FilterCleared));
+    }
+
     pub fn sort_label(&self) -> String {
         format!(
             "{}{}",
             crate::l10n::tui::sort_field_label(self.locale, self.sort_field),
             self.sort_dir.arrow()
+        )
+    }
+
+    /// 実行時のオプションとルートに合わせたヘルプ行。
+    pub(crate) fn help_lines(&self) -> Vec<&'static str> {
+        crate::l10n::tui::help_lines(
+            self.locale,
+            crate::l10n::tui::HelpOptions {
+                allow_delete: self.allow_delete,
+                allow_recursive_delete: self.allow_recursive_delete,
+                delete_blocked: self.delete_blocked_reason.is_some(),
+                metric_toggle_enabled: self.show_allocated || self.alloc_collected,
+            },
         )
     }
 
@@ -793,6 +993,22 @@ impl App {
 
     fn on_key_confirm_delete(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        let is_dir = self
+            .delete_target
+            .as_ref()
+            .is_some_and(|t| t.kind == NodeKind::Dir);
+        if is_backspace(&key) {
+            if is_dir {
+                if let Some(t) = self.delete_target.as_mut() {
+                    t.input.pop();
+                    t.error = None;
+                }
+            }
+            return;
+        }
+        if !is_plain_key(&key) {
+            return;
+        }
         // スクロールキー。ブロック中でも安全注意を読めるようにする。
         match key.code {
             Up => {
@@ -839,10 +1055,6 @@ impl App {
             }
             return;
         }
-        let is_dir = self
-            .delete_target
-            .as_ref()
-            .is_some_and(|t| t.kind == NodeKind::Dir);
         let is_recursive = self
             .delete_target
             .as_ref()
@@ -873,12 +1085,6 @@ impl App {
                             &AppMsg::ConfirmYesRequired
                         },
                     ));
-                }
-            }
-            Backspace if is_dir => {
-                if let Some(t) = self.delete_target.as_mut() {
-                    t.input.pop();
-                    t.error = None;
                 }
             }
             Char(c) if is_dir && !c.is_control() => {
@@ -1103,8 +1309,32 @@ impl App {
         self.export_error = None;
     }
 
+    /// フォーカス中の項目の値を変更する。形式は前後、数値は +/-1。
+    fn adjust_export_value(&mut self, delta: i64) {
+        match self.export_focus {
+            ExportFocus::Format => self.change_export_format(delta.signum() as isize),
+            ExportFocus::Top | ExportFocus::Depth => self.bump_export_number(delta),
+            ExportFocus::Save => {}
+        }
+    }
+
     fn on_key_export_form(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        if is_backspace(&key) {
+            if matches!(self.export_focus, ExportFocus::Top | ExportFocus::Depth) {
+                let value = if self.export_focus == ExportFocus::Top {
+                    &mut self.export_top
+                } else {
+                    &mut self.export_depth
+                };
+                value.pop();
+                self.export_error = None;
+            }
+            return;
+        }
+        if !is_plain_key(&key) {
+            return;
+        }
         match key.code {
             Tab => self.focus_next_export(true),
             BackTab => self.focus_next_export(false),
@@ -1116,37 +1346,12 @@ impl App {
                     self.focus_next_export(true);
                 }
             }
-            Left | Char('h') => {
-                if self.export_focus == ExportFocus::Format {
-                    self.change_export_format(-1);
-                }
-            }
-            Right | Char('l') => {
-                if self.export_focus == ExportFocus::Format {
-                    self.change_export_format(1);
-                }
-            }
-            Up => match self.export_focus {
-                ExportFocus::Format => self.change_export_format(-1),
-                ExportFocus::Top | ExportFocus::Depth => self.bump_export_number(1),
-                ExportFocus::Save => {}
-            },
-            Down => match self.export_focus {
-                ExportFocus::Format => self.change_export_format(1),
-                ExportFocus::Top | ExportFocus::Depth => self.bump_export_number(-1),
-                ExportFocus::Save => {}
-            },
-            Backspace => {
-                if matches!(self.export_focus, ExportFocus::Top | ExportFocus::Depth) {
-                    let value = if self.export_focus == ExportFocus::Top {
-                        &mut self.export_top
-                    } else {
-                        &mut self.export_depth
-                    };
-                    value.pop();
-                    self.export_error = None;
-                }
-            }
+            // 一覧と同じく上下で項目を移動する。無効な項目は飛ばす。
+            Up | Char('k') => self.focus_next_export(false),
+            Down | Char('j') => self.focus_next_export(true),
+            // 左右はフォーカス中の値を変更する。
+            Left | Char('h') => self.adjust_export_value(-1),
+            Right | Char('l') => self.adjust_export_value(1),
             Char(c) if c.is_ascii_digit() => {
                 if matches!(self.export_focus, ExportFocus::Top | ExportFocus::Depth) {
                     let value = if self.export_focus == ExportFocus::Top {
@@ -1292,10 +1497,14 @@ impl App {
         match self.mode {
             Mode::Filter => self.on_key_filter(key),
             Mode::Help => self.on_key_help(key),
-            Mode::ConfirmQuit => match key.code {
-                KeyCode::Char('y') | KeyCode::Char('Y') => self.force_quit = true,
-                _ => self.mode = Mode::Normal,
-            },
+            Mode::ConfirmQuit => {
+                if is_plain_key(&key) && matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'))
+                {
+                    self.force_quit = true;
+                } else {
+                    self.mode = Mode::Normal;
+                }
+            }
             Mode::ExportForm => self.on_key_export_form(key),
             Mode::ConfirmDelete => self.on_key_confirm_delete(key),
             Mode::Errors => self.on_key_errors(key),
@@ -1305,6 +1514,9 @@ impl App {
 
     fn on_key_help(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        if !is_plain_key(&key) {
+            return;
+        }
         match key.code {
             Esc | Char('?') | Char('q') => self.mode = Mode::Normal,
             Up | Char('k') => self.help_scroll = self.help_scroll.saturating_sub(1),
@@ -1318,36 +1530,91 @@ impl App {
     }
 
     fn on_key_filter(&mut self, key: KeyEvent) {
+        self.filter_cursor = self.filter_cursor.min(self.filter.len());
+        while self.filter_cursor > 0 && !self.filter.is_char_boundary(self.filter_cursor) {
+            self.filter_cursor -= 1;
+        }
+        if is_backspace(&key) {
+            if self.filter_cursor > 0 {
+                let prev = prev_char_boundary(&self.filter, self.filter_cursor);
+                self.filter.remove(prev);
+                self.filter_cursor = prev;
+                self.update_filter_match_count();
+            }
+            return;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('u') | KeyCode::Char('U') => {
+                    self.filter.clear();
+                    self.filter_cursor = 0;
+                    self.update_filter_match_count();
+                }
+                KeyCode::Char('w') | KeyCode::Char('W') => {
+                    delete_word_before(&mut self.filter, &mut self.filter_cursor);
+                    self.update_filter_match_count();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if !is_plain_key(&key) {
+            return;
+        }
         match key.code {
             KeyCode::Enter => {
                 self.mode = Mode::Normal;
                 self.sel = 0;
                 self.rebuild();
-                self.message = Some(app_message(
-                    self.locale,
-                    &AppMsg::FilterApplied {
-                        filter: self.filter.clone(),
-                        count: self.listing.len(),
-                    },
-                ));
+                self.message = if self.filter.is_empty() {
+                    None
+                } else {
+                    Some(app_message(
+                        self.locale,
+                        &AppMsg::FilterApplied {
+                            filter: self.filter.clone(),
+                            count: self.listing.len(),
+                        },
+                    ))
+                };
+                self.filter_cursor = 0;
+                self.filter_match_count = None;
             }
             KeyCode::Esc => {
                 self.filter.clear();
+                self.filter_cursor = 0;
+                self.filter_match_count = None;
                 self.mode = Mode::Normal;
                 self.sel = 0;
                 self.rebuild();
             }
-            KeyCode::Backspace => {
-                self.filter.pop();
+            KeyCode::Left => {
+                self.filter_cursor = prev_char_boundary(&self.filter, self.filter_cursor);
             }
-            KeyCode::Char(c) => {
-                self.filter.push(c);
+            KeyCode::Right => {
+                self.filter_cursor = next_char_boundary(&self.filter, self.filter_cursor);
+            }
+            KeyCode::Home => self.filter_cursor = 0,
+            KeyCode::End => self.filter_cursor = self.filter.len(),
+            KeyCode::Delete => {
+                if self.filter_cursor < self.filter.len() {
+                    self.filter.remove(self.filter_cursor);
+                    self.update_filter_match_count();
+                }
+            }
+            KeyCode::Char(c) if !c.is_control() => {
+                self.filter.insert(self.filter_cursor, c);
+                self.filter_cursor += c.len_utf8();
+                self.update_filter_match_count();
             }
             _ => {}
         }
     }
 
     fn on_key_errors(&mut self, key: KeyEvent) {
+        if !is_plain_key(&key) {
+            return;
+        }
         let count = self.outcome.as_ref().map(|o| o.errors.len()).unwrap_or(0);
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.err_sel = self.err_sel.saturating_sub(1),
@@ -1361,6 +1628,10 @@ impl App {
 
     fn on_key_normal(&mut self, key: KeyEvent) {
         use KeyCode::*;
+        let backspace = is_backspace(&key);
+        if !backspace && !is_plain_key(&key) {
+            return;
+        }
         if self.scanning {
             match key.code {
                 Char(' ') => match self.control.state() {
@@ -1391,7 +1662,14 @@ impl App {
             }
             return;
         }
+        if backspace {
+            self.go_up();
+            return;
+        }
         match key.code {
+            Esc if !self.filter.is_empty() => self.clear_filter(),
+            Esc => {}
+            Char('q') if !self.filter.is_empty() => self.clear_filter(),
             Char('q') => self.quit = true,
             Up | Char('k') => {
                 self.sel = self.sel.saturating_sub(1);
@@ -1463,7 +1741,12 @@ impl App {
             }
             Char('/') => {
                 self.filter.clear();
+                self.filter_cursor = 0;
+                self.sel = 0;
+                self.rebuild();
+                self.update_filter_match_count();
                 self.mode = Mode::Filter;
+                self.message = None;
             }
             Char('E') => {
                 self.mode = Mode::Errors;
@@ -1570,6 +1853,32 @@ mod tests {
             elapsed: Duration::from_millis(5),
             root: PathBuf::from("/tmp"),
         });
+    }
+
+    /// ルート直下に指定した名前のファイルを持つアプリを作る。
+    fn app_with_children(names: &[&str]) -> App {
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 0);
+        for name in names {
+            tree.push_child_capped(0, OsStr::new(name), Node::file(0, 1, 1, 1, 0), 100)
+                .unwrap();
+        }
+        tree.aggregate();
+        let mut app = test_app();
+        app.finish(ScanOutcome {
+            tree,
+            errors: Vec::new(),
+            hardlink_groups: Default::default(),
+            truncated: false,
+            cancelled: false,
+            entries: names.len() as u64 + 1,
+            dirs: 1,
+            error_count: 0,
+            bytes_alloc: names.len() as u64,
+            bytes_logical: names.len() as u64,
+            elapsed: Duration::from_millis(1),
+            root: PathBuf::from("/tmp"),
+        });
+        app
     }
 
     fn test_app_at(root: &std::path::Path, allow_delete: bool) -> App {
@@ -2006,6 +2315,363 @@ mod tests {
         let mut app = test_app();
         app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(app.force_quit);
+    }
+
+    #[test]
+    fn ctrl_h_is_treated_as_backspace() {
+        assert!(is_backspace(&KeyEvent::new(
+            KeyCode::Char('h'),
+            KeyModifiers::CONTROL
+        )));
+        assert!(is_backspace(&KeyEvent::new(
+            KeyCode::Char('H'),
+            KeyModifiers::CONTROL
+        )));
+        assert!(is_backspace(&KeyEvent::new(
+            KeyCode::Backspace,
+            KeyModifiers::NONE
+        )));
+        assert!(!is_backspace(&KeyEvent::new(
+            KeyCode::Char('h'),
+            KeyModifiers::NONE
+        )));
+    }
+
+    #[test]
+    fn plain_key_allows_shift_but_not_command_modifiers() {
+        assert!(is_plain_key(&KeyEvent::new(
+            KeyCode::Char('S'),
+            KeyModifiers::SHIFT
+        )));
+        assert!(is_plain_key(&KeyEvent::new(
+            KeyCode::Char('q'),
+            KeyModifiers::NONE
+        )));
+        assert!(!is_plain_key(&KeyEvent::new(
+            KeyCode::Char('q'),
+            KeyModifiers::CONTROL
+        )));
+        assert!(!is_plain_key(&KeyEvent::new(
+            KeyCode::Char('s'),
+            KeyModifiers::ALT
+        )));
+    }
+
+    #[test]
+    fn entering_filter_mode_clears_applied_filter_and_listing() {
+        let mut app = test_app();
+        app.scanning = false;
+        finish_scan(&mut app);
+        app.filter = "zzz".into();
+        app.filter_cursor = 3;
+        app.rebuild();
+        assert!(app.listing.is_empty());
+
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Filter);
+        assert!(app.filter.is_empty());
+        assert_eq!(app.filter_cursor, 0);
+        assert_eq!(app.listing.len(), 1);
+        assert!(app.message.is_none());
+    }
+
+    #[test]
+    fn q_clears_applied_filter_before_quitting() {
+        let mut app = test_app();
+        app.scanning = false;
+        finish_scan(&mut app);
+        app.filter = "sub".into();
+        app.filter_cursor = 3;
+        app.rebuild();
+
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        assert!(!app.quit);
+        assert!(app.filter.is_empty());
+        assert_eq!(app.listing.len(), 1);
+        assert!(app.message.as_deref().unwrap_or("").contains("解除"));
+
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn q_is_a_normal_character_while_editing_a_filter() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "q");
+        assert!(!app.quit);
+    }
+
+    #[test]
+    fn esc_clears_applied_filter_in_normal_mode() {
+        let mut app = test_app();
+        app.scanning = false;
+        finish_scan(&mut app);
+        app.filter = "zzz".into();
+        app.filter_cursor = 3;
+        app.filter_match_count = Some(0);
+        app.rebuild();
+        assert!(app.listing.is_empty());
+
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.filter.is_empty());
+        assert_eq!(app.filter_cursor, 0);
+        assert_eq!(app.filter_match_count, None);
+        assert_eq!(app.listing.len(), 1);
+        assert!(app.message.as_deref().unwrap_or("").contains("解除"));
+    }
+
+    #[test]
+    fn filter_match_count_tracks_input() {
+        let mut app = test_app();
+        app.scanning = false;
+        finish_scan(&mut app);
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(1));
+
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(1));
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(0));
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter_match_count, Some(1));
+
+        app.filter = "SUB".into();
+        app.update_filter_match_count();
+        assert_eq!(app.filter_match_count, Some(1));
+    }
+
+    #[test]
+    fn name_matches_handles_ascii_and_unicode_case() {
+        assert!(name_matches(OsStr::new("ReadMe.MD"), "readme"));
+        assert!(name_matches(OsStr::new("README.md"), "readme.md"));
+        assert!(!name_matches(OsStr::new("readme"), "xyz"));
+        assert!(name_matches(OsStr::new("ÄBC"), "äbc"));
+        assert!(name_matches(OsStr::new("あい"), "あ"));
+        assert!(name_matches(OsStr::new("anything"), ""));
+    }
+
+    #[test]
+    fn filter_cache_refines_prefix_matches() {
+        let mut app = app_with_children(&["alpha", "alpine", "beta", "ALPHA"]);
+        app.scanning = false;
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(4));
+        assert_eq!(app.filter_cache.as_ref().unwrap().matches.len(), 4);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(4));
+        let cache = app.filter_cache.as_ref().unwrap();
+        assert_eq!(cache.text, "a");
+        assert_eq!(cache.matches.len(), 4);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(3));
+        let cache = app.filter_cache.as_ref().unwrap();
+        assert_eq!(cache.text, "al");
+        assert_eq!(cache.matches.len(), 3);
+
+        // 削除で前方一致が崩れると全件を調べ直す。
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(4));
+        assert_eq!(app.filter_cache.as_ref().unwrap().text, "a");
+
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.filter_cache.is_none());
+        assert_eq!(app.listing.len(), 4);
+    }
+
+    #[test]
+    fn filter_input_accepts_ctrl_h_and_ignores_modified_chars() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        app.filter_cursor = 3;
+
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "ab");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "abh");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "abh");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT));
+        assert_eq!(app.filter, "abh");
+
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.filter, "ab");
+    }
+
+    #[test]
+    fn filter_cursor_edits_in_the_middle() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        app.filter_cursor = 3;
+
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 2);
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 1);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "aXbc");
+        assert_eq!(app.filter_cursor, 2);
+
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(app.filter, "aXc");
+        assert_eq!(app.filter_cursor, 2);
+
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.filter, "ac");
+        assert_eq!(app.filter_cursor, 1);
+        app.on_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "abc");
+        assert_eq!(app.filter_cursor, 2);
+
+        app.on_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 0);
+        app.on_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 3);
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 3);
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, 2);
+    }
+
+    #[test]
+    fn filter_cursor_handles_multibyte_chars() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "あい".into();
+        app.filter_cursor = app.filter.len();
+
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.filter_cursor, "あ".len());
+        app.on_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
+        assert_eq!(app.filter, "あXい");
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.filter, "あい");
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(app.filter, "あ");
+    }
+
+    #[test]
+    fn filter_ctrl_u_and_w_edit_at_cursor() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "one two three".into();
+        app.filter_cursor = app.filter.len();
+
+        app.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "one two ");
+        assert_eq!(app.filter_cursor, 8);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "one ");
+        assert_eq!(app.filter_cursor, 4);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter, "");
+        assert_eq!(app.filter_cursor, 0);
+    }
+
+    #[test]
+    fn filter_enter_resets_cursor() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        app.filter_cursor = 1;
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.filter_cursor, 0);
+        assert!(app.message.as_deref().unwrap_or("").contains("abc"));
+    }
+
+    #[test]
+    fn modified_keys_do_not_trigger_normal_shortcuts() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        assert!(!app.quit);
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT));
+        assert_eq!(app.sort_field, SortField::Size);
+
+        // 走査中も Ctrl+Space / Ctrl+Q は一時停止・終了確認にしない。
+        app.scanning = true;
+        app.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+        assert_eq!(app.control.state(), ControlState::Running);
+        app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        assert!(!matches!(app.mode, Mode::ConfirmQuit));
+    }
+
+    #[test]
+    fn ctrl_y_does_not_confirm_force_quit() {
+        let mut app = test_app();
+        app.mode = Mode::ConfirmQuit;
+        app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+        assert!(!app.force_quit);
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn export_number_accepts_ctrl_h_as_backspace() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::ExportForm;
+        app.export_focus = ExportFocus::Top;
+        app.export_top = "10".into();
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        assert_eq!(app.export_top, "1");
+
+        app.export_focus = ExportFocus::Format;
+        let before = app.current_export_format();
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        assert_eq!(app.current_export_format(), before);
+    }
+
+    #[test]
+    fn delete_confirmation_accepts_ctrl_h_as_backspace() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.allow_delete = true;
+        app.mode = Mode::ConfirmDelete;
+        app.delete_target = Some(DeleteTarget {
+            node: 1,
+            path: PathBuf::from("/tmp/victim"),
+            kind: NodeKind::Dir,
+            expected: FileId::UNKNOWN,
+            expected_link_like: false,
+            bytes: 100,
+            files: 0,
+            dirs: 0,
+            truncated: false,
+            hidden: false,
+            blocked_reason: None,
+            recursive: None,
+            input: "yes".into(),
+            error: None,
+        });
+
+        app.on_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        assert_eq!(app.delete_target.as_ref().unwrap().input, "ye");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        assert_eq!(app.delete_target.as_ref().unwrap().input, "ye");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert_eq!(app.delete_target.as_ref().unwrap().input, "yes");
     }
 
     #[test]
@@ -2781,6 +3447,55 @@ mod tests {
     }
 
     #[test]
+    fn export_form_up_down_moves_focus() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = test_app();
+        finish_scan(&mut app);
+        app.on_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+
+        // JSON では Format と Save だけ。
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Format);
+        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+
+        // Markdown では Format → Top → Depth → Save。
+        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Format);
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.current_export_format(), OutputFormat::Markdown);
+        let top = app.export_top.clone();
+        let depth = app.export_depth.clone();
+
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Top);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Depth);
+        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Top);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Format);
+        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+
+        // 上下移動では値が変わらない。
+        assert_eq!(app.export_top, top);
+        assert_eq!(app.export_depth, depth);
+
+        // j/k も上下移動の別名。
+        app.on_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Format);
+        app.on_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.export_focus, ExportFocus::Save);
+    }
+
+    #[test]
     fn export_form_edits_numbers_and_validates() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -2797,9 +3512,9 @@ mod tests {
         assert_eq!(app.export_top, "");
         app.on_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
         assert_eq!(app.export_top, "5");
-        app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
         assert_eq!(app.export_top, "6");
-        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
         assert_eq!(app.export_top, "5");
 
         // 空欄のまま保存しようとするとエラーになり、フォームに留まる。

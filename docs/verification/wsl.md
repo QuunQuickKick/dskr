@@ -1,5 +1,90 @@
 # WSL
 
+## 2026-12-12 - 保存フォームのキー案内更新
+
+- Environment: WSL2, Debian GNU/Linux 13 (trixie), Xvfb + xterm
+- Privilege: 標準ユーザー
+- dskr: `fix/tui-glyph-width-compat` (`6ea469e`)
+- Command: `scripts/screenshot.sh --only export`
+- Result: `docs/tui-export.png` を再生成。キー案内が
+  `[Tab/Up/Down] Move` / `[Left/Right] Change` であることを確認。
+- Not run: Linux ネイティブ / macOS / Windows 実機、CI
+- Logs: not committed
+
+## 2026-12-12 - 絞り込み一致件数計算の高速化 (fix/tui-glyph-width-compat)
+
+- Environment: WSL2, Debian GNU/Linux 13 (trixie), kernel
+  6.18.58.1-microsoft-standard-WSL2, x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB
+- Filesystem: ext4 (root, `/dev/sdd`), 4096 bytes block, warm cache
+- Privilege: 標準ユーザー
+- dskr: 0.7.2 `fix/tui-glyph-width-compat`、改善前 `fe063c9`、改善後 `dc7855d`
+- Command: 一時的な `examples/filter_bench.rs` (コミットせず削除) を release
+  ビルドし、`cargo run --release --quiet --example filter_bench -- 200000` を
+  各コミット 3 回実行
+- 方法: `/tmp` をルートとするインメモリの合成ツリーに `file-000000-data`
+  形式の子ノードを 20 万件登録。`/` で絞り込みを開始し、`123456` を 1 文字ずつ
+  入力、Backspace 1 回、Enter で適用。値は 3 回の中央値 (ms)。
+- Result: PASS
+
+  | Commit | enter_filter | typing_total | backspace | enter_apply |
+  |---|---:|---:|---:|---:|
+  | `fe063c9` | 2.191 | 48.132 | 8.650 | 8.395 |
+  | `dc7855d` | 3.963 | 11.515 | 6.433 | 6.380 |
+
+  - `typing_total` は 48.132 ms → 11.515 ms (-76.1%、約 4.2 倍高速)。
+  - `backspace` (全件再評価の worst case) は 8.650 ms → 6.433 ms (-25.6%)。
+  - `enter_apply` は 8.395 ms → 6.380 ms (-24.0%)。
+  - `enter_filter` は 2.191 ms → 3.963 ms (+80.9%)。絞り込み開始時に候補
+    キャッシュを作る一回限りのコストで、主目的の入力中コストは下がっている。
+  - 各プレフィックスの一致件数は改善前後で一致: 開始時 200,000、
+    `1` = 140,951、`12` = 17,641、`123` = 1,599、`1234` = 140、
+    `12345` = 12、`123456` = 1、Backspace 後 = 12、適用後 listing = 12。
+  - `cargo test` - PASS (単体 287、統合 72、0 failed)
+  - `cargo clippy --all-targets -- -D warnings` - PASS
+  - `cargo fmt --all -- --check` - PASS
+- Not run: 実ファイルシステム I/O、TUI 描画、実端末での目視、Unicode 名の
+  絞り込み、Windows / macOS / Linux ネイティブ実機
+- Limitations: インメモリの合成ツリーで、実ファイルシステム I/O や TUI 描画は
+  含まない。名前に ASCII 以外を含むケースと Backspace 以外のカーソル移動は
+  この計測の対象外。数値はこの環境に依存する。
+- Logs: not committed (`<tmp>/dskr-filter-bench`)
+
+## 2026-12-12 - TUI スクリーンショット更新 (fix/tui-glyph-width-compat)
+
+- Environment: WSL2, Debian GNU/Linux 13 (trixie), kernel
+  6.18.58.1-microsoft-standard-WSL2, x86_64, Xvfb + xterm
+- Filesystem: ext4 (root)、フィクスチャは `<tmp>/dskr-demo`
+- Privilege: 標準ユーザー
+- dskr: 0.7.2 `fix/tui-glyph-width-compat` (`fe063c9`、スクリーンショット
+  更新は本コミット)
+- Commands:
+  - `cargo build --release` - PASS
+  - `scripts/screenshot.sh --all` - PASS (5 枚)
+  - `cargo test` - PASS (単体 285、統合 72、0 failed)
+  - `cargo clippy --all-targets -- -D warnings` - PASS
+  - `cargo fmt --all -- --check` - PASS
+- Result:
+  - `docs/tui.png`: 選択行の背景色と文字色を確認。フッタに `[j/k]↑↓`、
+    `[h/l]←→`、`[S]Desc`、`[U]IEC` を確認。`--allow-delete` なしのため
+    `[d]Delete` は非表示。右端の更新日時まで表示され、切れなし。
+  - `docs/tui-filter.png`: `[Filter: s (14/25)]: [Esc/q]Clear` と
+    `Filter: "s" (14 shown)` を確認。一覧が 14 件に絞り込まれている。
+  - `docs/tui-export.png`: 形式 JSON / `.json`、件数、深さ、保存先を確認。
+    130x30 の広い画面用レイアウトで、右側に `(0 = unlimited)` などの
+    ヒントが桁揃えで表示される。
+  - `docs/tui-errors.png`: タイトル `[Esc/q] Close` を確認。選択中エラーの
+    パスとメッセージ全文が一覧の下に表示され、選択行を判別できる。
+  - `docs/tui-delete.png`: 対象パス、安全注意、`Type yes to confirm` の
+    入力欄を確認。入力欄のカーソルを判別できる。
+  - 全画像 1430x690、英語 UI (`--lang en`)。写っているパスは
+    `<tmp>/dskr-demo` 配下の汎用名のみ。
+- Not run: 狭幅レイアウトの実機目視、Linux ネイティブ / macOS / Windows 実機
+- Limitations: スクリーンショットは 130x30 の英語 UI。Xvfb + xterm 上の
+  描画で、実端末のフォント・テーマ差や狭幅レイアウトは未検証。CI の
+  Linux / macOS / Windows 実行結果は本記録では確認していない。
+- Logs: not committed
+
 ## 2026-12-12 - probe 計測と Phase 5 の判断
 
 - Environment: WSL2, kernel 6.18.58.1-microsoft-standard-WSL2, x86_64 /

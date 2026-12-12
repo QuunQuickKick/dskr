@@ -6,14 +6,27 @@ use ratatui::Frame;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, ExportFocus, Mode, EXPORT_FORMATS};
-use crate::format::{human_count, pct, sanitize_display};
+use crate::format::{ellipsis, human_count, pct, sanitize_display};
 use crate::path::short_path_display;
 use crate::recursive_delete::RecursiveDeleteRisk;
 use crate::scan::node::{NodeKind, Tree};
-use crate::sort::SortField;
+use crate::sort::{SortDir, SortField};
 use crate::timefmt;
 
-const SELECTED_BG: Color = Color::Rgb(45, 50, 70);
+const SELECTED_BG: Color = Color::Rgb(48, 78, 128);
+const SELECTED_FG: Color = Color::Rgb(240, 245, 255);
+const SELECTED_DIM: Color = Color::Rgb(185, 195, 215);
+const SELECTED_DIR: Color = Color::Rgb(110, 230, 255);
+const SELECTED_BAR_EMPTY_BG: Color = Color::Rgb(80, 105, 150);
+/// 容量バーの塗り部分の背景色。
+const BAR_FILLED_BG: Color = Color::Cyan;
+/// 容量バーの未塗り部分の背景色。選択行の背景色とも区別できる暗色。
+const BAR_EMPTY_BG: Color = Color::Rgb(60, 65, 80);
+
+/// 選択行の基本スタイル。背景色だけでなく文字色も明るくする。
+fn selected_base() -> Style {
+    Style::new().bg(SELECTED_BG).fg(SELECTED_FG)
+}
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
@@ -25,7 +38,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 
     let header_len: u16 = if app.scanning || app.deleting { 3 } else { 2 };
-    let footer_len: u16 = 2 + u16::from(app.message.is_some());
+    // フッタはパス + キー案内 + メッセージ。メッセージは折り返すが、
+    // 本文を最低 3 行残し、最大 6 行までに抑える。
+    let max_footer = area.height.saturating_sub(header_len + 3);
+    let max_message_lines = max_footer
+        .saturating_sub(2)
+        .min(FOOTER_MESSAGE_MAX_LINES as u16) as usize;
+    let message_lines = footer_message_lines(app, area.width as usize, max_message_lines);
+    let footer_len: u16 = 2 + message_lines.len() as u16;
     let chunks = Layout::vertical([
         Constraint::Length(header_len),
         Constraint::Min(3),
@@ -39,7 +59,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     } else {
         draw_body(f, app, chunks[1]);
     }
-    draw_footer(f, app, chunks[2]);
+    draw_footer(f, app, chunks[2], &message_lines);
 
     if app.mode == Mode::ConfirmQuit {
         draw_confirm_quit(f, app, area);
@@ -82,7 +102,9 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         )));
     } else if app.scanning {
         let p = &app.progress;
-        let secs = p.elapsed().as_secs_f64().max(0.001);
+        let now = std::time::Instant::now();
+        let active = app.control.active_elapsed_at(p.elapsed_at(now), now);
+        let secs = active.as_secs_f64().max(0.001);
         let entries = p.entries.load(std::sync::atomic::Ordering::Relaxed);
         let rate = entries as f64 / secs;
         let status = if app.post_delete_rescan {
@@ -105,7 +127,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
                 &sanitize_display(&p.current_dir()),
                 area.width.saturating_sub(30) as usize
             ),
-            p.elapsed().as_secs(),
+            active.as_secs(),
             labels.seconds_short,
         );
         lines.push(Line::from(fit_width(&line, area.width as usize)));
@@ -237,8 +259,14 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             labels.body_no_results
         };
+        // 長い日本語メッセージが切れないように折り返す。
+        let text_w = area.width.saturating_sub(2) as usize;
+        let lines: Vec<Line<'static>> = wrap_display(msg, text_w)
+            .into_iter()
+            .map(Line::from)
+            .collect();
         f.render_widget(
-            Paragraph::new(msg).block(Block::new().borders(Borders::ALL).title(" dskr ")),
+            Paragraph::new(lines).block(Block::new().borders(Borders::ALL).title(" dskr ")),
             area,
         );
         return;
@@ -254,18 +282,28 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
 
     let title = {
         let labels = crate::l10n::tui::labels(app.locale);
-        let mut t = format!(" {}", sanitize_display(&app.current_path()));
-        if !app.filter.is_empty() {
-            t.push_str(&format!(
-                "  [{}: {} ({}/{})]",
-                labels.filter_hint,
-                sanitize_display(&app.filter),
-                app.listing.len(),
-                tree.children(cur).len()
-            ));
+        let title_w = area.width.saturating_sub(2) as usize;
+        let path = sanitize_display(&app.current_path());
+        if app.mode != Mode::Filter && !app.filter.is_empty() {
+            let hint = labels.filter_clear_hint;
+            let prefix = format!("[{}: ", labels.filter_hint);
+            let counts = format!(" ({}/{})]: ", app.listing.len(), tree.children(cur).len());
+            // 右側の [Esc] 案内を残すため、パスとフィルタ文字列を先に詰める。
+            let min_path = 8.min(title_w);
+            let fixed = prefix.width() + counts.width() + hint.width() + min_path + 4;
+            let filter_max = title_w.saturating_sub(fixed);
+            let filter = fit_width(&sanitize_display(&app.filter), filter_max);
+            let status = format!("{prefix}{filter}{counts}{hint}");
+            let path_w = title_w.saturating_sub(status.width() + 4);
+            let mut t = format!(" {}", fit_width(&path, path_w));
+            t.push_str("  ");
+            t.push_str(&status);
+            t.push(' ');
+            fit_width(&t, title_w)
+        } else {
+            let t = format!(" {path} ");
+            fit_width(&t, title_w)
         }
-        t.push(' ');
-        fit_width(&t, area.width.saturating_sub(2) as usize)
     };
     let block = Block::new().borders(Borders::ALL).title(title);
     let inner = Rect {
@@ -291,7 +329,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     }
     if header_rows >= 2 {
         lines.push(Line::from(Span::styled(
-            "─".repeat(inner_w),
+            "-".repeat(inner_w),
             Style::new().fg(Color::DarkGray),
         )));
     }
@@ -336,7 +374,7 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
     let arrow = app.sort_dir.arrow();
 
     let size_label = if sort_field == SortField::Size {
-        format!("{}{arrow}", labels.size)
+        format!("{} {arrow}", labels.size)
     } else {
         labels.size.to_string()
     };
@@ -350,14 +388,14 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
     }
 
     let name_label = if sort_field == SortField::Name {
-        format!("{}{arrow}", labels.name)
+        format!("{} {arrow}", labels.name)
     } else {
         labels.name.to_string()
     };
     spans.push(Span::styled(pad_right(&name_label, cols.name), style));
 
     let count_label = if sort_field == SortField::Count {
-        format!("{}{arrow}", labels.file_count)
+        format!("{} {arrow}", labels.file_count)
     } else {
         labels.file_count.to_string()
     };
@@ -366,7 +404,7 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
 
     if cols.mtime > 0 {
         let mtime_label = if sort_field == SortField::Mtime {
-            format!("{}{arrow}", labels.modified)
+            format!("{} {arrow}", labels.modified)
         } else {
             labels.modified.to_string()
         };
@@ -375,6 +413,24 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
     }
 
     Line::from(spans)
+}
+
+/// 容量バーを文字ではなく背景色付きの空白で描く。
+///
+/// `█` / `░` は日本語フォントで全角グリフになり、端末の文字幅計算 (1セル) と
+/// 食い違って隣の名前カラムへはみ出すことがある。空白セルの背景色なら
+/// フォントのグリフ幅に依存しない。
+fn bar_spans(percent: f64, width: usize, selected: bool) -> [Span<'static>; 2] {
+    let filled = (((percent / 100.0) * width as f64).round() as usize).min(width);
+    let empty_bg = if selected {
+        SELECTED_BAR_EMPTY_BG
+    } else {
+        BAR_EMPTY_BG
+    };
+    [
+        Span::styled(" ".repeat(filled), Style::new().bg(BAR_FILLED_BG)),
+        Span::styled(" ".repeat(width - filled), Style::new().bg(empty_bg)),
+    ]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -395,11 +451,15 @@ fn row(
     let p = pct(metric, total);
 
     let base = if selected {
-        Style::new().bg(SELECTED_BG)
+        selected_base()
     } else {
         Style::new()
     };
-    let dim = base.fg(Color::DarkGray);
+    let dim = if selected {
+        base.fg(SELECTED_DIM)
+    } else {
+        base.fg(Color::DarkGray)
+    };
 
     let size_text = pad_left(&app.size_format.format(metric), cols.size);
 
@@ -414,17 +474,7 @@ fn row(
     }
 
     if cols.bar > 0 {
-        let filled = ((p / 100.0) * cols.bar as f64).round() as usize;
-        let filled = filled.min(cols.bar);
-        let bar = format!("{}{}", "█".repeat(filled), "░".repeat(cols.bar - filled));
-        spans.push(Span::styled(
-            bar,
-            if filled > 0 {
-                base.fg(Color::Cyan)
-            } else {
-                dim
-            },
-        ));
+        spans.extend(bar_spans(p, cols.bar, selected));
         spans.push(Span::styled("  ", base));
     }
 
@@ -451,13 +501,24 @@ fn row(
     let name_pad = cols.name.saturating_sub(name.width() + marker_w);
 
     let name_style = match n.kind {
-        NodeKind::Dir => base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        NodeKind::Dir => {
+            if selected {
+                base.fg(SELECTED_DIR).add_modifier(Modifier::BOLD)
+            } else {
+                base.fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            }
+        }
         NodeKind::Other | NodeKind::Blocked => dim,
         NodeKind::File => base,
     };
     spans.push(Span::styled(name, name_style));
     if !marker.is_empty() {
-        spans.push(Span::styled(marker, base.fg(Color::Red)));
+        let marker_style = if selected {
+            base.fg(Color::LightRed)
+        } else {
+            base.fg(Color::Red)
+        };
+        spans.push(Span::styled(marker, marker_style));
     }
     if name_pad > 0 {
         spans.push(Span::styled(" ".repeat(name_pad), base));
@@ -483,23 +544,51 @@ fn row(
     Line::from(spans)
 }
 
-fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
+/// フッタに表示する操作メッセージの最大行数。
+const FOOTER_MESSAGE_MAX_LINES: usize = 6;
+
+/// フッタのメッセージを表示幅で折り返す。
+///
+/// `max_lines` を超える場合は末尾を `...` で省略し、本文の表示領域を
+/// 圧迫しすぎないようにする。
+fn footer_message_lines(app: &App, width: usize, max_lines: usize) -> Vec<String> {
+    let Some(msg) = &app.message else {
+        return Vec::new();
+    };
+    if width == 0 || max_lines == 0 {
+        return Vec::new();
+    }
+    let mut lines = wrap_display(&format!(" {}", sanitize_display(msg)), width);
+    if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        if let Some(last) = lines.last_mut() {
+            *last = fit_width(&format!("{last} ..."), width);
+        }
+    }
+    lines
+}
+
+fn draw_footer(f: &mut Frame, app: &App, area: Rect, message_lines: &[String]) {
     let width = area.width as usize;
-    let mut lines = Vec::with_capacity(3);
+    let mut lines = Vec::with_capacity(2 + message_lines.len());
 
     lines.push(Line::from(Span::styled(
         short_path_display(&sanitize_display(&app.current_path()), width),
         Style::new().fg(Color::Cyan),
     )));
 
-    lines.push(Line::from(Span::styled(
-        fit_width(&footer_hints(app, width), width),
-        Style::new().fg(Color::DarkGray),
-    )));
-
-    if let Some(msg) = &app.message {
+    if app.mode == Mode::Filter {
+        lines.push(filter_input_line(app, width));
+    } else {
         lines.push(Line::from(Span::styled(
-            fit_width(&format!(" {}", sanitize_display(msg)), width),
+            fit_width(&footer_hints(app, width), width),
+            Style::new().fg(Color::DarkGray),
+        )));
+    }
+
+    for line in message_lines {
+        lines.push(Line::from(Span::styled(
+            line.clone(),
             Style::new().fg(Color::Yellow),
         )));
     }
@@ -507,8 +596,96 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
+/// 絞り込み入力の表示窓。
+///
+/// カーソルが常に見えるように、必要ならカーソル前後の文字を省略する。
+/// 返り値は (カーソル前, カーソル, カーソル後)。
+fn filter_window(text: &str, cursor: usize, max: usize) -> (String, String, String) {
+    let mut cursor = cursor.min(text.len());
+    while cursor > 0 && !text.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    if max == 0 {
+        return (String::new(), String::new(), String::new());
+    }
+    if text.width() < max {
+        return (
+            text[..cursor].to_string(),
+            "|".to_string(),
+            text[cursor..].to_string(),
+        );
+    }
+    let budget = max.saturating_sub(1);
+    let mut start = cursor;
+    let mut w = 0usize;
+    for (i, ch) in text[..cursor].char_indices().rev() {
+        let cw = ch.width().unwrap_or(0);
+        if w + cw > budget {
+            break;
+        }
+        w += cw;
+        start = i;
+    }
+    let before = &text[start..cursor];
+    let mut after = String::new();
+    let mut used = before.width();
+    for ch in text[cursor..].chars() {
+        let cw = ch.width().unwrap_or(0);
+        if used + cw > budget {
+            break;
+        }
+        after.push(ch);
+        used += cw;
+    }
+    (before.to_string(), "|".to_string(), after)
+}
+
+/// 絞り込み入力中のフッタ行。入力欄とカーソルを常に表示する。
+fn filter_input_line(app: &App, width: usize) -> Line<'static> {
+    let labels = crate::l10n::tui::labels(app.locale);
+    let prefix = labels.filter_prompt;
+    let keys = labels.filter_keys;
+    let prefix_w = prefix.width();
+    let count = app
+        .filter_match_count
+        .map(|n| format!(" ({n})"))
+        .unwrap_or_default();
+    let count = if !count.is_empty() && width >= prefix_w + 8 + count.width() {
+        count
+    } else {
+        String::new()
+    };
+    // 狭い画面ではキー案内を省略して入力欄を優先する。
+    let show_keys = width >= prefix_w + 12 + count.width() + keys.width();
+    let keys = if show_keys { keys } else { "" };
+    let text_w = width.saturating_sub(prefix_w + count.width() + keys.width());
+    let (before, cursor, after) = filter_window(&app.filter, app.filter_cursor, text_w);
+    Line::from(vec![
+        Span::styled(
+            prefix,
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(sanitize_display(&before), Style::new().fg(Color::Cyan)),
+        Span::styled(
+            cursor,
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(sanitize_display(&after), Style::new().fg(Color::Cyan)),
+        Span::styled(count, Style::new().fg(Color::DarkGray)),
+        Span::styled(keys, Style::new().fg(Color::DarkGray)),
+    ])
+}
+
 fn footer_hints(app: &App, width: usize) -> String {
     let labels = crate::l10n::tui::labels(app.locale);
+    // モーダル表示中は通常画面のキーが効かない。各ダイアログが自前の
+    // キー案内を出すため、背後のフッタには何も出さない。
+    if matches!(
+        app.mode,
+        Mode::ConfirmDelete | Mode::ExportForm | Mode::ConfirmQuit
+    ) {
+        return String::new();
+    }
     if app.deleting {
         return labels.footer_deleting.to_string();
     }
@@ -523,57 +700,113 @@ fn footer_hints(app: &App, width: usize) -> String {
         };
     }
 
-    let sort = app.sort_label();
+    // エラー一覧では通常画面のキー (並び順・絞り込みなど) は効かないため、
+    // 一覧で実際に使えるキーだけを案内する。
+    if app.mode == Mode::Errors {
+        let candidates = [
+            format!("{} [Esc/q]{}", labels.move_list, labels.close_hint_short),
+            format!("[Esc/q]{}", labels.close_hint_short),
+            format!("[q]{}", labels.close_hint_short),
+            "[q]".to_string(),
+        ];
+        return fit_hint(&candidates, width);
+    }
+
+    let sort_field = crate::l10n::tui::sort_field_label(app.locale, app.sort_field);
+    let sort_dir = match app.sort_dir {
+        SortDir::Asc => labels.sort_asc,
+        SortDir::Desc => labels.sort_desc,
+    };
+    let unit = crate::l10n::tui::size_display_label(
+        app.locale,
+        app.size_format.is_auto(),
+        &app.size_format.display_label(),
+    );
+    let system = app.size_format.system_label();
     let delete = if app.allow_delete {
         format!("[d]{} ", labels.delete_hint)
     } else {
         String::new()
     };
-    if width >= 110 {
+    let delete_compact = if app.allow_delete {
+        format!("[d]{} ", labels.delete_compact)
+    } else {
+        String::new()
+    };
+    let quit = if app.mode == Mode::Normal && !app.filter.is_empty() {
+        labels.clear_hint
+    } else {
+        labels.quit_hint
+    };
+    // 幅に応じて情報量の多い順に候補を並べ、最初に収まったものを採用する。
+    // 固定のしきい値だと削除キーの有無などで境界付近にはみ出すため。
+    let candidates = [
         format!(
-            "[Enter]{} [h/BS]{} [j/k]{} [s]{}:{} [S]{} [u]{}:{} [U]IEC/SI [/]{} [E]{} [e]{} {delete}[?]{} [q]{}",
-            labels.open,
-            labels.up,
-            labels.move_hint,
+            "{} [s]{}:{} [S]{} [u]{}:{} [U]{} [/]{} [E]{} [e]{} {delete}[?]{} [q]{}",
+            labels.move_wide,
             labels.sort_hint,
-            sort,
-            labels.reverse,
+            sort_field,
+            sort_dir,
             labels.unit_hint,
-            crate::l10n::tui::size_display_label(
-                app.locale,
-                app.size_format.is_auto(),
-                &app.size_format.display_label(),
-            ),
+            unit,
+            system,
             labels.filter_hint,
             labels.errors_hint,
             labels.save_hint,
             labels.help_hint,
-            labels.quit_hint,
-        )
-    } else if width >= 80 {
+            quit,
+        ),
         format!(
-            "[Enter]{} [h/BS]{} [s]{} [S]{} [u]{} [U]IEC/SI [/]{} {delete}[?]{} [q]{}",
-            labels.open,
-            labels.up,
-            sort,
-            labels.reverse,
+            "{} [s]{} [S]{} [u]{} [U]{} [/]{} {delete}[?]{} [q]{}",
+            labels.move_compact,
+            sort_field,
+            sort_dir,
             labels.unit_hint,
+            system,
             labels.filter_hint,
             labels.help_hint,
-            labels.quit_hint,
-        )
-    } else {
+            quit,
+        ),
         format!(
-            "[Enter]{} [h/BS]{} [s]{} [S]{} [/]{} [?]{} [q]{}",
-            labels.open,
-            labels.up,
+            "{} [s]{} [S]{} [U]{} [/]{} {delete_compact}[?]{} [q]{}",
+            labels.move_compact,
             labels.sort_hint,
-            labels.reverse,
+            sort_dir,
+            system,
             labels.filter_hint,
             labels.help_hint,
-            labels.quit_hint,
-        )
+            quit,
+        ),
+        format!(
+            "{} [s]{} [S]{} [/]{} {delete_compact}[?]{} [q]{}",
+            labels.move_compact,
+            labels.sort_hint,
+            sort_dir,
+            labels.filter_hint,
+            labels.help_hint,
+            quit,
+        ),
+        format!(
+            "{} [/]{} {delete_compact}[?]{} [q]{}",
+            labels.move_compact, labels.filter_hint, labels.help_hint, quit,
+        ),
+        format!("{} [q]{}", labels.move_compact, quit),
+        format!("[/]{} [q]{}", labels.filter_hint, quit),
+        format!("[q]{}", quit),
+    ];
+    fit_hint(&candidates, width)
+}
+
+/// 候補のうち、端末幅に収まる最も情報量の多いものを返す。
+fn fit_hint(candidates: &[String], width: usize) -> String {
+    let mut chosen = candidates.last().map(String::as_str).unwrap_or_default();
+    for candidate in candidates {
+        if candidate.width() <= width {
+            chosen = candidate;
+            break;
+        }
     }
+    chosen.to_string()
 }
 
 fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
@@ -587,7 +820,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         .unwrap_or((0, 0));
     let title = fit_width(
         &format!(
-            " {}: {}{} ({}{})  [Esc] {} ",
+            " {}: {}{} ({}{})  [Esc/q] {} ",
             labels.errors_hint,
             total,
             labels.count_unit,
@@ -607,19 +840,52 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         f.render_widget(Paragraph::new(labels.no_errors).block(block), area);
         return;
     }
-    let start = app.err_sel.saturating_sub(inner_h / 2).min(
+    let sel_idx = app.err_sel.min(out.errors.len() - 1);
+    let max_detail_h = if inner_h >= 8 {
+        4
+    } else if inner_h >= 6 {
+        3
+    } else if inner_h >= 4 {
+        2
+    } else {
+        0
+    };
+    let mut detail = out
+        .errors
+        .get(sel_idx)
+        .map(|e| {
+            wrap_display(
+                &format!(
+                    "{}: {}",
+                    sanitize_display(&e.path),
+                    sanitize_display(&crate::l10n::scan_error_message(app.locale, &e.kind))
+                ),
+                inner_w,
+            )
+        })
+        .unwrap_or_default();
+    if detail.len() > max_detail_h {
+        detail.truncate(max_detail_h);
+        if let Some(last) = detail.last_mut() {
+            *last = fit_width(&format!("{last} ..."), inner_w);
+        }
+    }
+    let detail_count = detail.len();
+    let list_h = inner_h.saturating_sub(detail_count + usize::from(detail_count > 0));
+    let start = sel_idx.saturating_sub(list_h / 2).min(
         out.errors
             .len()
-            .saturating_sub(inner_h.min(out.errors.len())),
+            .saturating_sub(list_h.min(out.errors.len())),
     );
-    let end = (start + inner_h).min(out.errors.len());
+    let end = (start + list_h).min(out.errors.len());
     let mut lines = Vec::new();
     for (i, e) in out.errors[start..end].iter().enumerate() {
-        let sel = start + i == app.err_sel;
-        let style = if sel {
-            Style::new().bg(SELECTED_BG)
+        let sel = start + i == sel_idx;
+        let style = if sel { selected_base() } else { Style::new() };
+        let index_style = if sel {
+            style.fg(SELECTED_DIM)
         } else {
-            Style::new()
+            style.fg(Color::DarkGray)
         };
         let text = format!(
             "{}: {}",
@@ -627,9 +893,18 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
             sanitize_display(&crate::l10n::scan_error_message(app.locale, &e.kind))
         );
         lines.push(Line::from(vec![
-            Span::styled(format!("{:>5} ", start + i + 1), style.fg(Color::DarkGray)),
+            Span::styled(format!("{:>5} ", start + i + 1), index_style),
             Span::styled(fit_width(&text, inner_w.saturating_sub(6)), style),
         ]));
+    }
+    if detail_count > 0 {
+        lines.push(Line::from(Span::styled(
+            "-".repeat(inner_w),
+            Style::new().fg(Color::DarkGray),
+        )));
+        for line in detail {
+            lines.push(Line::from(Span::styled(line, Style::new())));
+        }
     }
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
@@ -647,10 +922,13 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 
 fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Clear, area);
-    let lines: Vec<Line<'static>> = crate::l10n::tui::help_lines(app.locale)
-        .into_iter()
-        .map(|text| Line::from(fit_width(text, area.width.saturating_sub(4) as usize)))
-        .collect();
+    let width = area.width.saturating_sub(4) as usize;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for text in app.help_lines() {
+        for piece in wrap_help_line(text, width) {
+            lines.push(Line::from(piece));
+        }
+    }
 
     let inner_h = area.height.saturating_sub(2) as usize;
     let max_scroll = lines.len().saturating_sub(inner_h);
@@ -669,15 +947,29 @@ fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
     let labels = crate::l10n::tui::labels(app.locale);
-    let rect = centered(area, 62, 5);
+    let width = 62u16.min(area.width);
+    let inner_w = width.saturating_sub(2) as usize;
+    let body = labels.confirm_quit_body;
+    let keys = labels.confirm_quit_keys;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if body.width() <= inner_w && keys.width() <= inner_w {
+        lines.push(Line::from(body));
+        lines.push(Line::from(""));
+        lines.push(Line::from(keys));
+    } else {
+        for piece in wrap_display(body, inner_w) {
+            lines.push(Line::from(piece));
+        }
+        lines.push(Line::from(""));
+        for piece in wrap_display(keys, inner_w) {
+            lines.push(Line::from(piece));
+        }
+    }
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let rect = centered(area, width, height);
     f.render_widget(Clear, rect);
     f.render_widget(
-        Paragraph::new(vec![
-            Line::from(labels.confirm_quit_body),
-            Line::from(""),
-            Line::from(labels.confirm_quit_keys),
-        ])
-        .block(
+        Paragraph::new(lines).block(
             Block::new()
                 .borders(Borders::ALL)
                 .title(labels.confirm_title),
@@ -691,9 +983,9 @@ fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
 /// 全ロケール共通の仕様:
 ///
 /// - パス以外の行 (安全注意・ブロック理由・エラー) は表示幅で折り返し、
-///   `…` で切らない。
+///   `...` で切らない。
 /// - 高さは内容に応じて伸縮し、端末高さを超える分は中央をスクロールする
-///   (`↑↓` / `PgUp` / `PgDn` / `Home` / `End`)。スクロール中はタイトルに
+///   (`Up/Down` / `PgUp` / `PgDn` / `Home` / `End`)。スクロール中はタイトルに
 ///   位置を表示する。
 /// - 上端に対象パス、下端に確認プロンプト / キー案内とエラーを固定する。
 ///   極小端末ではパス固定を先に外し、プロンプトと Esc 案内を最後まで残す。
@@ -866,7 +1158,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
             ),
             Span::styled(
                 format!("[ {input} ]"),
-                Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD),
+                selected_base().add_modifier(Modifier::BOLD),
             ),
         ]));
         bottom.push(Line::from(Span::styled(
@@ -919,7 +1211,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let title = if scroll_max > 0 {
         format!(
-            " {} {}/{} [↑↓] ",
+            " {} {}/{} [Up/Down] ",
             title_label.trim(),
             scroll + 1,
             scroll_max + 1
@@ -959,15 +1251,14 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(bottom), bottom_area);
 }
 fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
-    let rect = centered(area, 72, 13);
-    f.render_widget(Clear, rect);
-    let inner_w = rect.width.saturating_sub(2) as usize;
+    let width = 72u16.min(area.width);
+    let inner_w = width.saturating_sub(2) as usize;
     let format = EXPORT_FORMATS[app.export_sel.min(EXPORT_FORMATS.len() - 1)];
     let focus = app.export_focus;
     let marker = |f: ExportFocus| if focus == f { ">" } else { " " };
     let field_style = |f: ExportFocus| {
         if focus == f {
-            Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD)
+            selected_base().add_modifier(Modifier::BOLD)
         } else {
             Style::new()
         }
@@ -975,101 +1266,147 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let dim = Style::new().fg(Color::DarkGray);
     let labels = crate::l10n::tui::labels(app.locale);
 
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled(
-            format!(" {} {}", marker(ExportFocus::Format), labels.format_label),
-            Style::new(),
+    let format_text = format!(
+        "{}  .{}",
+        crate::l10n::tui::export_format_label(
+            app.locale,
+            format.label(),
+            export_machine_name(format),
         ),
-        Span::styled(
-            pad_right(
-                &format!(
-                    "{}  .{}",
-                    crate::l10n::tui::export_format_label(
-                        app.locale,
-                        format.label(),
-                        export_machine_name(format),
-                    ),
-                    format.extension()
-                ),
-                28,
-            ),
-            field_style(ExportFocus::Format),
-        ),
-    ]));
-
+        format.extension()
+    );
     let top_enabled = format.uses_top();
     let top_text = if top_enabled {
         format!("[ {} ]", app.export_top)
     } else {
-        "—".to_string()
+        "-".to_string()
     };
-    lines.push(Line::from(vec![
-        Span::styled(
-            format!(" {} {}", marker(ExportFocus::Top), labels.count_label),
-            Style::new(),
-        ),
-        Span::styled(
-            pad_right(&top_text, 28),
+    let depth_enabled = format.uses_depth();
+    let depth_text = if depth_enabled {
+        format!("[ {} ]", app.export_depth)
+    } else {
+        "-".to_string()
+    };
+    let save_text = if focus == ExportFocus::Save {
+        labels.export_save_active
+    } else {
+        labels.export_save_idle
+    };
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if inner_w >= 56 {
+        // 広い画面: 値を 28 桁に揃え、注記を同じ行に置く。
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {} {}", marker(ExportFocus::Format), labels.format_label),
+                Style::new(),
+            ),
+            Span::styled(
+                pad_right(&format_text, 28),
+                field_style(ExportFocus::Format),
+            ),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {} {}", marker(ExportFocus::Top), labels.count_label),
+                Style::new(),
+            ),
+            Span::styled(
+                pad_right(&top_text, 28),
+                if top_enabled {
+                    field_style(ExportFocus::Top)
+                } else {
+                    dim
+                },
+            ),
+            Span::styled(labels.unlimited, dim),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {} {}", marker(ExportFocus::Depth), labels.depth_label),
+                Style::new(),
+            ),
+            Span::styled(
+                pad_right(&depth_text, 28),
+                if depth_enabled {
+                    field_style(ExportFocus::Depth)
+                } else {
+                    dim
+                },
+            ),
+            Span::styled(labels.no_tree, dim),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {} ", marker(ExportFocus::Save)), Style::new()),
+            Span::styled(save_text, field_style(ExportFocus::Save)),
+        ]));
+        lines.push(Line::from(""));
+        push_export_path(&mut lines, app, labels, inner_w);
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            fit_width(labels.export_keys_1, inner_w),
+            dim,
+        )));
+        lines.push(Line::from(Span::styled(
+            fit_width(labels.export_keys_2, inner_w),
+            dim,
+        )));
+    } else {
+        // 狭い画面: 固定幅のパディングをやめ、ラベルと値を 1 行にまとめる。
+        lines.push(export_field_line(
+            marker(ExportFocus::Format),
+            labels.format_label,
+            &format_text,
+            field_style(ExportFocus::Format),
+            None,
+            inner_w,
+        ));
+        lines.push(export_field_line(
+            marker(ExportFocus::Top),
+            labels.count_label,
+            &top_text,
             if top_enabled {
                 field_style(ExportFocus::Top)
             } else {
                 dim
             },
-        ),
-        Span::styled(labels.unlimited, dim),
-    ]));
-
-    let depth_enabled = format.uses_depth();
-    let depth_text = if depth_enabled {
-        format!("[ {} ]", app.export_depth)
-    } else {
-        "—".to_string()
-    };
-    lines.push(Line::from(vec![
-        Span::styled(
-            format!(" {} {}", marker(ExportFocus::Depth), labels.depth_label),
-            Style::new(),
-        ),
-        Span::styled(
-            pad_right(&depth_text, 28),
+            Some((labels.unlimited, dim)),
+            inner_w,
+        ));
+        lines.push(export_field_line(
+            marker(ExportFocus::Depth),
+            labels.depth_label,
+            &depth_text,
             if depth_enabled {
                 field_style(ExportFocus::Depth)
             } else {
                 dim
             },
-        ),
-        Span::styled(labels.no_tree, dim),
-    ]));
-
-    lines.push(Line::from(vec![
-        Span::styled(format!(" {} ", marker(ExportFocus::Save)), Style::new()),
-        Span::styled(
-            if focus == ExportFocus::Save {
-                labels.export_save_active
-            } else {
-                labels.export_save_idle
-            },
+            Some((labels.no_tree, dim)),
+            inner_w,
+        ));
+        lines.push(export_field_line(
+            marker(ExportFocus::Save),
+            "",
+            save_text,
             field_style(ExportFocus::Save),
-        ),
-    ]));
-
-    lines.push(Line::from(""));
-    let preview = app.export_preview_path().display().to_string();
-    let path = short_path_display(&sanitize_display(&preview), inner_w.saturating_sub(9));
-    lines.push(Line::from(Span::styled(
-        fit_width(&format!("{}{path}", labels.save_dest), inner_w),
-        Style::new().fg(Color::Cyan),
-    )));
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        fit_width(labels.export_keys_1, inner_w),
-        dim,
-    )));
-    lines.push(Line::from(Span::styled(
-        fit_width(labels.export_keys_2, inner_w),
-        dim,
-    )));
+            None,
+            inner_w,
+        ));
+        push_export_path(&mut lines, app, labels, inner_w);
+        if inner_w >= 28 {
+            for text in [labels.export_keys_compact_1, labels.export_keys_compact_2] {
+                for piece in wrap_display(text, inner_w) {
+                    lines.push(Line::from(Span::styled(piece, dim)));
+                }
+            }
+        } else {
+            lines.push(Line::from(Span::styled(
+                fit_width(labels.export_keys_min, inner_w),
+                dim,
+            )));
+        }
+    }
     lines.push(match &app.export_error {
         Some(err) => Line::from(Span::styled(
             fit_width(&format!(" ! {err}"), inner_w),
@@ -1078,6 +1415,15 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
         None => Line::from(""),
     });
 
+    let needed_h = lines.len() as u16 + 2;
+    let height = if inner_w >= 56 {
+        needed_h.max(13)
+    } else {
+        needed_h
+    }
+    .min(area.height);
+    let rect = centered(area, width, height);
+    f.render_widget(Clear, rect);
     f.render_widget(
         Paragraph::new(lines).block(
             Block::new()
@@ -1086,6 +1432,51 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
         ),
         rect,
     );
+}
+
+/// 保存フォームの保存先パス行を追加する。
+fn push_export_path(
+    lines: &mut Vec<Line<'static>>,
+    app: &App,
+    labels: crate::l10n::tui::Labels,
+    inner_w: usize,
+) {
+    let preview = app.export_preview_path().display().to_string();
+    let path = short_path_display(&sanitize_display(&preview), inner_w.saturating_sub(9));
+    lines.push(Line::from(Span::styled(
+        fit_width(&format!("{}{path}", labels.save_dest), inner_w),
+        Style::new().fg(Color::Cyan),
+    )));
+}
+
+/// 狭い保存フォームの 1 行。`label` が空ならマーカーだけの行にする。
+fn export_field_line(
+    marker: &str,
+    label: &str,
+    value: &str,
+    value_style: Style,
+    note: Option<(&str, Style)>,
+    inner_w: usize,
+) -> Line<'static> {
+    let prefix = if label.is_empty() {
+        format!(" {marker} ")
+    } else {
+        format!(" {marker} {} ", label.trim_end())
+    };
+    let prefix = fit_width(&prefix, inner_w);
+    let prefix_w = prefix.width();
+    let value = fit_width(value, inner_w.saturating_sub(prefix_w));
+    let value_w = value.width();
+    let mut spans = vec![
+        Span::styled(prefix, Style::new()),
+        Span::styled(value, value_style),
+    ];
+    if let Some((note, style)) = note {
+        if !note.is_empty() && prefix_w + value_w + note.width() <= inner_w {
+            spans.push(Span::styled(note.to_string(), style));
+        }
+    }
+    Line::from(spans)
 }
 
 /// `OutputFormat` の機械処理用の値。CLI の `--format` 引数と同じ表現。
@@ -1110,17 +1501,19 @@ fn fit_width(s: &str, max: usize) -> String {
     if s.width() <= max {
         return s.to_string();
     }
+    let tail = ellipsis(max);
+    let limit = max - tail.width();
     let mut out = String::new();
     let mut w = 0usize;
     for c in s.chars() {
         let cw = c.width().unwrap_or(0);
-        if w + cw > max.saturating_sub(1) {
+        if w + cw > limit {
             break;
         }
         out.push(c);
         w += cw;
     }
-    out.push('…');
+    out.push_str(tail);
     out
 }
 
@@ -1202,6 +1595,75 @@ fn push_wrapped(lines: &mut Vec<Line<'static>>, text: &str, style: Style, width:
     }
 }
 
+/// ヘルプ行の「説明の開始位置」を返す。
+///
+/// キー一覧は `キー + 2 スペース以上 + 説明` の形なので、最初の
+/// 2 スペース以上の連続を区切りとして (バイト位置, 表示列) を返す。
+fn help_description_start(text: &str) -> Option<(usize, usize)> {
+    let indent_w = text.chars().take_while(|&c| c == ' ').count();
+    let mut seen_content = false;
+    let mut run = 0usize;
+    let mut col = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if ch == ' ' {
+            if seen_content {
+                run += 1;
+            }
+        } else {
+            if seen_content && run >= 2 {
+                if col > indent_w {
+                    return Some((idx, col));
+                }
+                return None;
+            }
+            run = 0;
+            seen_content = true;
+        }
+        col += ch.width().unwrap_or(0);
+    }
+    None
+}
+
+/// ヘルプ行を表示幅で折り返す。
+///
+/// キー一覧では説明の開始列に継続行を揃え、注記行では先頭のインデントを
+/// 引き継ぐ。狭すぎてキー列を保てない場合はインデントだけを揃える。
+fn wrap_help_line(text: &str, max: usize) -> Vec<String> {
+    if max == 0 || text.width() <= max {
+        return vec![text.to_string()];
+    }
+    let indent: String = text.chars().take_while(|&c| c == ' ').collect();
+    let indent_w = indent.width();
+
+    if let Some((idx, col)) = help_description_start(text) {
+        let avail = max.saturating_sub(col);
+        if avail >= 2 {
+            let prefix = &text[..idx];
+            let desc = text[idx..].trim_start();
+            let parts = wrap_display(desc, avail);
+            let mut out = Vec::with_capacity(parts.len());
+            for (i, part) in parts.into_iter().enumerate() {
+                if i == 0 {
+                    out.push(format!("{prefix}{part}"));
+                } else {
+                    out.push(format!("{}{part}", " ".repeat(col)));
+                }
+            }
+            return out;
+        }
+    }
+
+    let avail = max.saturating_sub(indent_w);
+    if avail < 2 {
+        return vec![fit_width(text, max)];
+    }
+    let body = text[indent.len()..].trim_start();
+    wrap_display(body, avail)
+        .into_iter()
+        .map(|part| format!("{indent}{part}"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1247,7 +1709,11 @@ mod tests {
     fn padding_handles_wide_chars() {
         assert_eq!(pad_left("あ", 4).width(), 4);
         assert_eq!(pad_right("あ", 4).width(), 4);
-        assert_eq!(fit_width("abcdef", 4), "abc…");
+        assert_eq!(fit_width("abcdef", 4), "a...");
+        assert_eq!(fit_width("abcdef", 3), "...");
+        assert_eq!(fit_width("abcdef", 2), "..");
+        assert_eq!(fit_width("abcdef", 1), ".");
+        assert_eq!(fit_width("abcdef", 0), "");
         assert!(fit_width("あいうえお", 6).width() <= 6);
     }
 
@@ -1436,6 +1902,45 @@ mod tests {
         }
     }
 
+    /// 走査中などの長いメッセージが切れずに折り返されること。
+    #[test]
+    fn scanning_message_wraps_instead_of_truncating() {
+        let mut app = test_app();
+        app.scanning = true;
+        let text = render(&mut app, 40, 12);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("走査中"), "{text}");
+        assert!(compact.contains("q:終了"), "{text}");
+    }
+
+    #[test]
+    fn help_wrap_preserves_key_columns_and_width() {
+        let key = "  s              Sort order (size > name > files > mtime)";
+        let pieces = wrap_help_line(key, 40);
+        assert!(pieces.len() > 1, "{pieces:?}");
+        assert!(pieces.iter().all(|p| p.width() <= 40), "{pieces:?}");
+        assert!(pieces[0].starts_with("  s"), "{pieces:?}");
+        assert!(pieces[1].starts_with(&" ".repeat(17)), "{pieces:?}");
+        assert!(pieces.concat().contains("mtime"), "{pieces:?}");
+    }
+
+    #[test]
+    fn help_wrap_notes_keep_indent_and_fit() {
+        let note = "  これは長い注記で、狭い画面では折り返して表示されます";
+        let pieces = wrap_help_line(note, 20);
+        assert!(pieces.len() > 1, "{pieces:?}");
+        assert!(pieces.iter().all(|p| p.width() <= 20), "{pieces:?}");
+        assert!(pieces.iter().all(|p| p.starts_with("  ")), "{pieces:?}");
+    }
+
+    #[test]
+    fn help_wrap_very_narrow_does_not_exceed_width() {
+        let key = "  s              Sort order (size > name > files > mtime)";
+        let pieces = wrap_help_line(key, 10);
+        assert!(pieces.len() > 1, "{pieces:?}");
+        assert!(pieces.iter().all(|p| p.width() <= 10), "{pieces:?}");
+    }
+
     /// 折り返しが文字を失わず、各行が幅に収まること。
     #[test]
     fn wrap_display_preserves_content_and_respects_width() {
@@ -1487,7 +1992,7 @@ mod tests {
             app.delete_scroll_max > 0,
             "40x10 ではスクロールが必要: {text}"
         );
-        assert!(text.contains("[↑↓]"), "位置表示がある: {text}");
+        assert!(text.contains("[Up/Down]"), "位置表示がある: {text}");
 
         let scroll_max = app.delete_scroll_max;
         for s in 0..=scroll_max {
@@ -1522,7 +2027,7 @@ mod tests {
             app.mode = Mode::ConfirmDelete;
             let text = render(&mut app, 80, 24);
             assert_eq!(app.delete_scroll_max, 0, "{locale:?}: {text}");
-            assert!(!text.contains("[↑↓]"), "{locale:?}: {text}");
+            assert!(!text.contains("[Up/Down]"), "{locale:?}: {text}");
             // TestBackend は全角文字の隣に空白セルを置くため、
             // 空白を詰めて比較する。
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -1608,6 +2113,23 @@ mod tests {
         assert!(text.contains("Errors 1 (E: list)"), "{text}");
     }
 
+    #[test]
+    fn errors_screen_shows_selected_error_in_full() {
+        let mut out = sample_outcome_with_error();
+        out.errors[0].path = format!("/tmp/{}TAIL", "a".repeat(120));
+        let mut app = en_app();
+        app.finish(out);
+        app.mode = Mode::Errors;
+
+        let text = render(&mut app, 100, 30);
+        assert!(text.contains("TAIL"), "{text}");
+        assert!(text.contains("permission denied"), "{text}");
+        assert!(text.contains("[Esc/q]"), "{text}");
+
+        let text = render(&mut app, 40, 12);
+        assert!(text.contains("TAIL"), "{text}");
+    }
+
     /// ja は既定文言と一致する (ヘッダ・フッタ・削除確認の代表例)。
     #[test]
     fn tui_ja_keeps_canonical_texts() {
@@ -1659,6 +2181,131 @@ mod tests {
     }
 
     #[test]
+    fn bar_uses_background_colored_spaces() {
+        let quarter = bar_spans(25.0, 20, false);
+        assert_eq!(quarter[0].content.as_ref(), " ".repeat(5).as_str());
+        assert_eq!(quarter[1].content.as_ref(), " ".repeat(15).as_str());
+        assert_eq!(quarter[0].style.bg, Some(BAR_FILLED_BG));
+        assert_eq!(quarter[1].style.bg, Some(BAR_EMPTY_BG));
+        assert!(quarter.iter().all(|s| s.content.chars().all(|c| c == ' ')));
+
+        let full = bar_spans(100.0, 20, false);
+        assert_eq!(full[0].content.as_ref(), " ".repeat(20).as_str());
+        assert!(full[1].content.is_empty());
+
+        let empty = bar_spans(0.0, 20, false);
+        assert!(empty[0].content.is_empty());
+        assert_eq!(empty[1].content.as_ref(), " ".repeat(20).as_str());
+
+        let selected = bar_spans(50.0, 20, true);
+        assert_eq!(selected[1].style.bg, Some(SELECTED_BAR_EMPTY_BG));
+
+        let zero = bar_spans(50.0, 0, false);
+        assert!(zero[0].content.is_empty() && zero[1].content.is_empty());
+    }
+
+    /// 端末フォントのグリフ幅とアプリの計算が食い違いやすい文字か。
+    ///
+    /// East Asian Ambiguous (CJK フォントで全角になり得る) と、
+    /// 日本語フォントで全角になりやすいブロック要素を検出する。
+    fn is_ambiguous_glyph(ch: char) -> bool {
+        let narrow = ch.width().unwrap_or(0);
+        let cjk = ch.width_cjk().unwrap_or(0);
+        (cjk > narrow) || (0x2580..=0x259F).contains(&(ch as u32))
+    }
+
+    /// TUI に幅が曖昧な文字を出さないことを確認する。
+    ///
+    /// ratatui の Block が使う罫線 (U+2500..=U+257F) は、端末が1セルとして
+    /// 扱う前提なので許可する (QTerminal は自前描画する)。
+    /// フッタの移動キーに使う矢印 (U+2190..=U+21FF) も許可する。フッタには
+    /// 罫線がないため、端末フォントで全角になっても右罫線を壊さない。
+    fn assert_no_ambiguous_glyphs(text: &str, context: &str) {
+        for ch in text.chars() {
+            let cp = ch as u32;
+            if (0x2500..=0x257F).contains(&cp) || (0x2190..=0x21FF).contains(&cp) {
+                continue;
+            }
+            assert!(
+                !is_ambiguous_glyph(ch),
+                "{context}: 幅が曖昧な文字 U+{cp:04X} {ch:?} が TUI に出ています"
+            );
+        }
+    }
+
+    #[test]
+    fn ambiguous_glyph_guard_detects_known_symbols() {
+        for ch in ['░', '█', '…', '↑', '±', '—', '─'] {
+            assert!(is_ambiguous_glyph(ch), "{ch:?} を検出できません");
+        }
+        assert!(!is_ambiguous_glyph('A'));
+        assert!(!is_ambiguous_glyph('あ'));
+    }
+
+    /// 通常・走査中・ヘルプ・削除確認・エクスポート・エラー一覧を ja/en で描画し、
+    /// 端末フォント依存で幅が崩れる文字が出ないことを確認する。
+    #[test]
+    fn selected_row_uses_high_contrast_colors() {
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+
+        let size = buf[(1, 5)].style();
+        assert_eq!(size.bg, Some(SELECTED_BG));
+        assert_eq!(size.fg, Some(SELECTED_FG));
+
+        let pct = buf[(15, 5)].style();
+        assert_eq!(pct.bg, Some(SELECTED_BG));
+        assert_eq!(pct.fg, Some(SELECTED_DIM));
+    }
+
+    #[test]
+    fn tui_uses_no_width_ambiguous_glyphs() {
+        type Setup = (&'static str, fn(&mut App));
+        let setups: &[Setup] = &[
+            ("normal", |app| app.finish(sample_outcome())),
+            ("filter", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::Filter;
+            }),
+            ("scanning", |app| app.scanning = true),
+            ("help", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::Help;
+            }),
+            ("delete", |app| {
+                app.allow_delete = true;
+                app.finish(sample_outcome());
+                app.delete_target = Some(delete_target(NodeKind::Dir, true, None));
+                app.mode = Mode::ConfirmDelete;
+            }),
+            ("export", |app| {
+                app.finish(sample_outcome());
+                app.mode = Mode::ExportForm;
+            }),
+            ("errors", |app| {
+                app.finish(sample_outcome_with_error());
+                app.mode = Mode::Errors;
+            }),
+        ];
+
+        for locale in [crate::locale::Locale::En, crate::locale::Locale::Ja] {
+            for (name, setup) in setups {
+                for (w, h) in [(40u16, 12u16), (80, 24), (120, 40)] {
+                    let mut app = test_app();
+                    app.locale = locale;
+                    setup(&mut app);
+                    let text = render(&mut app, w, h);
+                    assert_no_ambiguous_glyphs(&text, &format!("{locale:?}/{name}/{w}x{h}"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn help_renders_full_screen_without_panic() {
         let mut app = test_app();
         app.scanning = false;
@@ -1668,9 +2315,55 @@ mod tests {
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
             assert!(compact.contains("キー操作"));
         }
-        assert!(crate::l10n::tui::help_lines(crate::locale::Locale::Ja)
-            .iter()
-            .any(|l| l.contains("削除")));
+        let options = crate::l10n::tui::HelpOptions {
+            allow_delete: true,
+            allow_recursive_delete: false,
+            delete_blocked: false,
+            metric_toggle_enabled: true,
+        };
+        assert!(
+            crate::l10n::tui::help_lines(crate::locale::Locale::Ja, options)
+                .iter()
+                .any(|l| l.contains("削除"))
+        );
+    }
+
+    #[test]
+    fn help_matches_delete_and_metric_state() {
+        let mut app = en_app();
+        app.scanning = false;
+        app.mode = Mode::Help;
+        app.allow_delete = false;
+        app.show_allocated = false;
+        app.alloc_collected = false;
+
+        let text = render(&mut app, 100, 40);
+        assert!(text.contains("--allow-delete"), "{text}");
+        assert!(!text.contains("Delete selection"), "{text}");
+        assert!(!text.contains("Total kind"), "{text}");
+        assert!(text.contains("Allocated size is unavailable"), "{text}");
+
+        app.allow_delete = true;
+        app.show_allocated = true;
+        app.alloc_collected = true;
+        let text = render(&mut app, 100, 40);
+        assert!(text.contains("Delete selection"), "{text}");
+        assert!(text.contains("Total kind"), "{text}");
+        assert!(text.contains("--allow-recursive-delete"), "{text}");
+        assert!(!text.contains("type delete"), "{text}");
+
+        app.allow_recursive_delete = true;
+        let text = render(&mut app, 100, 40);
+        assert!(text.contains("type delete"), "{text}");
+        assert!(text.contains("OS-standard recursive deletion"), "{text}");
+
+        app.delete_blocked_reason = Some(crate::delete::DeleteBlockReason::NetworkProfile);
+        let text = render(&mut app, 100, 40);
+        assert!(
+            text.contains("Deletion is unavailable for this root"),
+            "{text}"
+        );
+        assert!(!text.contains("Files: y"), "{text}");
     }
 
     #[test]
@@ -1825,13 +2518,290 @@ mod tests {
     }
 
     #[test]
-    fn footer_uses_bs_label_and_fits_width() {
-        let mut app = test_app();
+    fn footer_uses_compact_movement_and_current_settings() {
+        let mut app = en_app();
         app.scanning = false;
         app.message = Some("x".repeat(300));
-        let text = render(&mut app, 60, 20);
-        assert!(text.contains("BS"));
-        assert!(!text.contains("⌫"));
+        let text = render(&mut app, 120, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[j/k]↑↓"), "{text}");
+        assert!(compact.contains("[h/l]←→"), "{text}");
+        assert!(compact.contains("[S]Desc"), "{text}");
+        assert!(compact.contains("[U]IEC"), "{text}");
+        assert!(!text.contains("⌫"), "{text}");
+
+        app.sort_dir = SortDir::Asc;
+        app.size_format.toggle_system();
+        let text = render(&mut app, 120, 24);
+        assert!(text.contains("[S]Asc"), "{text}");
+        assert!(text.contains("[U]SI"), "{text}");
+
+        app.sort_dir = SortDir::Desc;
+        app.size_format.toggle_system();
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[j/k]↑↓"), "{text}");
+        assert!(compact.contains("[h/l]←→"), "{text}");
+        assert!(compact.contains("[S]Desc"), "{text}");
+        assert!(compact.contains("[U]IEC"), "{text}");
+
+        let mut app = test_app();
+        app.scanning = false;
+        let text = render(&mut app, 120, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[j/k]↑↓"), "{text}");
+        assert!(compact.contains("[h/l]←→"), "{text}");
+        assert!(compact.contains("[S]降順"), "{text}");
+        assert!(compact.contains("[U]IEC"), "{text}");
+    }
+
+    #[test]
+    fn footer_adapts_to_width_without_truncation() {
+        for locale in [crate::locale::Locale::Ja, crate::locale::Locale::En] {
+            for allow_delete in [false, true] {
+                for w in [
+                    20usize, 24, 30, 40, 60, 72, 79, 80, 90, 100, 109, 110, 120, 160,
+                ] {
+                    let mut app = test_app();
+                    app.locale = locale;
+                    app.scanning = false;
+                    app.allow_delete = allow_delete;
+                    let hint = footer_hints(&app, w);
+                    assert!(
+                        hint.width() <= w,
+                        "{locale:?}/delete={allow_delete}/{w}: {hint}"
+                    );
+                    assert!(hint.contains("[q]"), "{locale:?}/{w}: {hint}");
+                    assert!(!hint.contains("..."), "{locale:?}/{w}: {hint}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn footer_drops_optional_hints_before_overflowing() {
+        let mut app = en_app();
+        app.scanning = false;
+        app.allow_delete = true;
+
+        let wide = footer_hints(&app, 120);
+        assert!(wide.contains("[d]Delete"), "{wide}");
+        assert!(wide.contains("[U]IEC"), "{wide}");
+
+        let narrow = footer_hints(&app, 80);
+        assert!(narrow.width() <= 80, "{narrow}");
+        assert!(narrow.contains("[d]Del"), "{narrow}");
+        assert!(!narrow.contains("[u]Unit"), "{narrow}");
+    }
+
+    #[test]
+    fn footer_filter_clear_hint_only_in_normal_mode() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.finish(sample_outcome());
+        app.filter = "sub".into();
+        app.rebuild();
+        assert!(footer_hints(&app, 100).contains("[q]解除"));
+
+        app.mode = Mode::ConfirmQuit;
+        assert!(!footer_hints(&app, 100).contains("[q]解除"));
+        assert!(footer_hints(&app, 100).is_empty());
+    }
+
+    #[test]
+    fn footer_in_error_list_shows_only_list_keys() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.finish(sample_outcome_with_error());
+        app.mode = Mode::Errors;
+        app.filter = "sub".into();
+        app.rebuild();
+
+        let hint = footer_hints(&app, 100);
+        assert!(!hint.contains("解除"), "{hint}");
+        assert!(!hint.contains("並び順"), "{hint}");
+        assert!(!hint.contains("[h/l]"), "{hint}");
+        assert!(hint.contains("[j/k]"), "{hint}");
+        assert!(hint.contains("[Esc/q]"), "{hint}");
+        assert!(hint.contains("閉じる"), "{hint}");
+    }
+
+    #[test]
+    fn footer_message_wraps_and_caps_lines() {
+        let mut app = en_app();
+        app.message = Some(format!("{}TAIL", "x".repeat(120)));
+        let lines = footer_message_lines(&app, 40, FOOTER_MESSAGE_MAX_LINES);
+        assert!(lines.len() > 1, "{lines:?}");
+        assert!(lines.last().unwrap().contains("TAIL"), "{lines:?}");
+
+        app.message = Some(format!("{}TAIL", "x".repeat(1000)));
+        let lines = footer_message_lines(&app, 40, 4);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("TAIL")), "{lines:?}");
+        assert!(lines.last().unwrap().ends_with("..."), "{lines:?}");
+    }
+
+    #[test]
+    fn long_footer_message_keeps_body_visible() {
+        let mut app = en_app();
+        app.finish(sample_outcome());
+        app.message = Some(format!("{}TAIL", "x".repeat(120)));
+
+        let text = render(&mut app, 40, 12);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("TAIL"), "{text}");
+        assert!(compact.contains("sub"), "{text}");
+    }
+
+    #[test]
+    fn filter_mode_shows_prompt_before_input() {
+        for (locale, prompt) in [
+            (crate::locale::Locale::Ja, "絞り込み:|"),
+            (crate::locale::Locale::En, "Filter:|"),
+        ] {
+            for (w, h) in [(40u16, 12u16), (80, 24)] {
+                let mut app = test_app();
+                app.locale = locale;
+                app.scanning = false;
+                app.on_key(crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('/'),
+                    crossterm::event::KeyModifiers::NONE,
+                ));
+                assert_eq!(app.mode, Mode::Filter);
+                let text = render(&mut app, w, h);
+                let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                assert!(compact.contains(prompt), "{locale:?}/{w}x{h}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn filter_mode_shows_typed_text_and_keys() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        app.filter_cursor = 3;
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("絞り込み:abc|"), "{text}");
+        assert!(compact.contains("[Enter]適用"), "{text}");
+        assert!(compact.contains("[Esc]解除"), "{text}");
+        assert!(compact.contains("[BS]削除"), "{text}");
+    }
+
+    #[test]
+    fn filter_mode_shows_match_count() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.finish(sample_outcome());
+        app.on_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('/'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        for c in "sub".chars() {
+            app.on_key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(c),
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        }
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("絞り込み:sub|(1)"), "{text}");
+    }
+
+    #[test]
+    fn applied_filter_title_shows_clear_hint() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.finish(sample_outcome());
+        app.filter = "sub".into();
+        app.filter_cursor = 3;
+        app.rebuild();
+        for (w, h) in [(40u16, 12u16), (80, 24), (100, 30)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(compact.contains("[Esc/q]解除"), "{w}x{h}: {text}");
+        }
+        for (w, h) in [(80u16, 24u16), (100, 30)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(compact.contains("[q]解除"), "{w}x{h}: {text}");
+        }
+        for (w, h) in [(80u16, 24u16), (100, 30)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(
+                compact.contains("[絞込:sub(1/1)]:[Esc/q]解除"),
+                "{w}x{h}: {text}"
+            );
+        }
+
+        let mut app = en_app();
+        app.scanning = false;
+        app.finish(sample_outcome());
+        app.filter = "sub".into();
+        app.rebuild();
+        let text = render(&mut app, 100, 30);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[Filter:sub(1/1)]:[Esc/q]Clear"), "{text}");
+        assert!(compact.contains("[q]Clear"), "{text}");
+
+        app.filter = "x".repeat(100);
+        app.rebuild();
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("[Esc/q]Clear"), "{text}");
+    }
+
+    #[test]
+    fn filter_mode_shows_cursor_in_the_middle() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.mode = Mode::Filter;
+        app.filter = "abc".into();
+        app.filter_cursor = 1;
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("絞り込み:a|bc"), "{text}");
+    }
+
+    #[test]
+    fn filter_window_keeps_cursor_visible() {
+        let (before, cursor, after) = filter_window("abc", 1, 10);
+        assert_eq!(
+            (before.as_str(), cursor.as_str(), after.as_str()),
+            ("a", "|", "bc")
+        );
+
+        let (before, cursor, after) = filter_window("abcdefghij", 10, 6);
+        assert_eq!(
+            (before.as_str(), cursor.as_str(), after.as_str()),
+            ("fghij", "|", "")
+        );
+        assert!(before.width() + 1 + after.width() <= 6);
+
+        let (before, cursor, after) = filter_window("abcdefghij", 0, 6);
+        assert!(before.is_empty());
+        assert_eq!(cursor, "|");
+        assert_eq!(after, "abcde");
+        assert!(before.width() + 1 + after.width() <= 6);
+
+        let (before, cursor, after) = filter_window("あいうえお", "あ".len(), 5);
+        assert_eq!(
+            (before.as_str(), cursor.as_str(), after.as_str()),
+            ("あ", "|", "い")
+        );
+        assert!(before.width() + 1 + after.width() <= 5);
+
+        assert_eq!(
+            filter_window("", 0, 5),
+            (String::new(), "|".to_string(), String::new())
+        );
+        assert_eq!(
+            filter_window("abc", 1, 0),
+            (String::new(), String::new(), String::new())
+        );
     }
 
     #[test]
@@ -1956,7 +2926,7 @@ mod tests {
         app.finish(outcome);
         let text = render(&mut app, 100, 24);
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("サイズ↓"));
+        assert!(compact.contains("サイズv"));
         assert!(compact.contains("割合"));
         assert!(compact.contains("名前"));
         assert!(compact.contains("ファイル数"));
@@ -2049,7 +3019,7 @@ mod tests {
         assert!(compact.contains("保存先"), "{text}");
         assert!(compact.contains("Tab"), "{text}");
         // JSON では top/depth が無効表示。
-        assert!(compact.contains("—"), "{text}");
+        assert!(compact.contains('-'), "{text}");
 
         app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
         assert_eq!(
@@ -2069,6 +3039,39 @@ mod tests {
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(matches!(app.mode, Mode::Normal));
         assert!(app.message.as_deref().unwrap_or("").contains("キャンセル"));
+    }
+
+    #[test]
+    fn export_form_fits_narrow_widths() {
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        app.mode = Mode::ExportForm;
+
+        for (w, h) in [(72u16, 24u16), (60, 24), (40, 12), (30, 12), (24, 12)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            for needle in ["形式", "件数", "深さ", "保存先", "Tab", "Enter", "Esc"] {
+                assert!(compact.contains(needle), "{w}x{h}: {needle}\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn confirm_quit_fits_narrow_widths() {
+        let mut app = test_app();
+        app.mode = Mode::ConfirmQuit;
+
+        for (w, h) in [(62u16, 10u16), (40, 10), (30, 8), (24, 8), (20, 8)] {
+            let text = render(&mut app, w, h);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            for needle in ["中止", "[y]", "[n/Esc]", "キャンセル"] {
+                assert!(compact.contains(needle), "{w}x{h}: {needle}\n{text}");
+            }
+            // 狭い幅では本文が折り返されるため、全文は 1 行に収まる幅で確認する。
+            if w >= 30 {
+                assert!(compact.contains("終了しますか"), "{w}x{h}\n{text}");
+            }
+        }
     }
 
     #[test]

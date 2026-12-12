@@ -1062,18 +1062,32 @@ pub mod tui {
         pub footer_scanning: &'static str,
         pub footer_deleting: &'static str,
         pub footer_rescanning: &'static str,
-        pub open: &'static str,
-        pub up: &'static str,
-        pub move_hint: &'static str,
         pub sort_hint: &'static str,
-        pub reverse: &'static str,
+        pub sort_asc: &'static str,
+        pub sort_desc: &'static str,
+        /// フッタの移動キー表示 (広い画面向け)。
+        pub move_wide: &'static str,
+        /// フッタの移動キー表示 (狭い画面向け)。
+        pub move_compact: &'static str,
+        /// エラー一覧など、上下移動だけを案内するときの表示。
+        pub move_list: &'static str,
         pub unit_hint: &'static str,
         pub filter_hint: &'static str,
+        /// 絞り込み入力欄の前置き (例: "絞り込み: ")。
+        pub filter_prompt: &'static str,
+        /// 絞り込み入力中のキー案内。
+        pub filter_keys: &'static str,
+        /// 適用中の絞り込みを解除するキー案内。
+        pub filter_clear_hint: &'static str,
         pub errors_hint: &'static str,
         pub save_hint: &'static str,
         pub delete_hint: &'static str,
+        /// 狭い画面向けの削除キー表示。
+        pub delete_compact: &'static str,
         pub help_hint: &'static str,
         pub quit_hint: &'static str,
+        /// 絞り込み適用中に q で解除するときの表示。
+        pub clear_hint: &'static str,
         // エラー一覧
         pub no_errors: &'static str,
         pub count_unit: &'static str,
@@ -1121,6 +1135,11 @@ pub mod tui {
         pub save_dest: &'static str,
         pub export_keys_1: &'static str,
         pub export_keys_2: &'static str,
+        /// 狭い保存フォーム向けのキー案内。
+        pub export_keys_compact_1: &'static str,
+        pub export_keys_compact_2: &'static str,
+        /// 極端に狭い保存フォーム向けの最小キー案内。
+        pub export_keys_min: &'static str,
         /// ヘルプ画面のタイトル。
         pub help_title: &'static str,
     }
@@ -1157,9 +1176,9 @@ pub mod tui {
                 file_count: "ファイル数",
                 modified: "更新日時",
                 skipped_mark: "(対象外)",
-                body_scanning: "走査中… (進み具合は上部を参照)  Space: 一時停止  Esc: 中止  q: 終了",
-                body_deleting: "削除しています… (進捗と中止はありません)",
-                body_rescanning: "再帰削除後の再スキャン中… (中止できません)",
+                body_scanning: "走査中... (進み具合は上部を参照)  Space: 一時停止  Esc: 中止  q: 終了",
+                body_deleting: "削除しています... (進捗と中止はありません)",
+                body_rescanning: "再帰削除後の再スキャン中... (中止できません)",
                 body_no_results: "走査結果がありません (走査に失敗しました)",
                 truncated_children: "(子要素は上限により省略されています)",
                 no_children: "(子要素なし)",
@@ -1167,18 +1186,24 @@ pub mod tui {
                 footer_scanning: "Space: 一時停止   Esc: 中止 (部分結果を表示)   q: 中止して終了",
                 footer_deleting: "削除中: 中止できません   Ctrl+C: 強制終了",
                 footer_rescanning: "再スキャン中: 中止できません   Ctrl+C: 強制終了",
-                open: "開く",
-                up: "上へ",
-                move_hint: "移動",
                 sort_hint: "並び順",
-                reverse: "逆順",
+                sort_asc: "昇順",
+                sort_desc: "降順",
+                move_wide: "[j/k]↑↓ [h/l]←→",
+                move_compact: "[j/k]↑↓ [h/l]←→",
+                move_list: "[j/k]↑↓",
                 unit_hint: "単位",
                 filter_hint: "絞込",
+                filter_prompt: "絞り込み: ",
+                filter_keys: " [Enter] 適用  [Esc] 解除  [BS] 削除",
+                filter_clear_hint: "[Esc/q]解除",
                 errors_hint: "エラー",
                 save_hint: "保存",
                 delete_hint: "削除",
+                delete_compact: "削除",
                 help_hint: "ヘルプ",
                 quit_hint: "終了",
+                clear_hint: "解除",
                 no_errors: "エラーはありません",
                 count_unit: "件",
                 shown_brief: "件を表示",
@@ -1221,8 +1246,11 @@ pub mod tui {
                 depth_label: "深さ   : ",
                 no_tree: " (0 = ツリーなし)",
                 save_dest: " 保存先: ",
-                export_keys_1: " [Tab] 項目移動  [←/→] 形式変更  [↑/↓] ±1",
+                export_keys_1: " [Tab/Up/Down] 項目移動  [Left/Right] 値変更",
                 export_keys_2: " [Enter] 次へ / 保存   [Esc] キャンセル",
+                export_keys_compact_1: " [Tab/Up/Down]移動 [Left/Right]変更",
+                export_keys_compact_2: " [Enter]保存 [Esc]戻る",
+                export_keys_min: " [Tab] [Enter] [Esc]",
             },
             Locale::En => Labels {
                 threads: "threads",
@@ -1253,9 +1281,9 @@ pub mod tui {
                 file_count: "Files",
                 modified: "Modified",
                 skipped_mark: "(skipped)",
-                body_scanning: "Scanning… (see the header for progress)  Space: pause  Esc: cancel  q: quit",
-                body_deleting: "Deleting… (no progress or cancellation)",
-                body_rescanning: "Rescanning after recursive deletion… (cannot cancel)",
+                body_scanning: "Scanning... (see the header for progress)  Space: pause  Esc: cancel  q: quit",
+                body_deleting: "Deleting... (no progress or cancellation)",
+                body_rescanning: "Rescanning after recursive deletion... (cannot cancel)",
                 body_no_results: "No scan results (the scan failed)",
                 truncated_children: "(children are omitted due to the node limit)",
                 no_children: "(no children)",
@@ -1263,18 +1291,24 @@ pub mod tui {
                 footer_scanning: "Space: pause   Esc: cancel (partial results)   q: cancel and quit",
                 footer_deleting: "Deleting: cannot cancel   Ctrl+C: force quit",
                 footer_rescanning: "Rescanning: cannot cancel   Ctrl+C: force quit",
-                open: "Open",
-                up: "Up",
-                move_hint: "Move",
                 sort_hint: "Sort",
-                reverse: "Rev",
+                sort_asc: "Asc",
+                sort_desc: "Desc",
+                move_wide: "[j/k]↑↓ [h/l]←→",
+                move_compact: "[j/k]↑↓ [h/l]←→",
+                move_list: "[j/k]↑↓",
                 unit_hint: "Unit",
                 filter_hint: "Filter",
+                filter_prompt: "Filter: ",
+                filter_keys: " [Enter] Apply  [Esc] Clear  [BS] Delete",
+                filter_clear_hint: "[Esc/q]Clear",
                 errors_hint: "Errors",
                 save_hint: "Save",
                 delete_hint: "Delete",
+                delete_compact: "Del",
                 help_hint: "Help",
                 quit_hint: "Quit",
+                clear_hint: "Clear",
                 no_errors: "No errors",
                 count_unit: "",
                 shown_brief: " shown",
@@ -1317,8 +1351,11 @@ pub mod tui {
                 depth_label: "Depth   : ",
                 no_tree: " (0 = no tree)",
                 save_dest: " Save to: ",
-                export_keys_1: " [Tab] Move  [←/→] Format  [↑/↓] ±1",
+                export_keys_1: " [Tab/Up/Down] Move  [Left/Right] Change",
                 export_keys_2: " [Enter] Next / Save   [Esc] Cancel",
+                export_keys_compact_1: " [Tab/Up/Down]Move [Left/Right]Change",
+                export_keys_compact_2: " [Enter]Save [Esc]Cancel",
+                export_keys_min: " [Tab] [Enter] [Esc]",
             },
         }
     }
@@ -1410,73 +1447,189 @@ pub mod tui {
         }
     }
 
+    /// 実行時のオプションに応じてヘルプに出す項目を決める。
+    ///
+    /// `--allow-delete` がないときは削除キーと削除手順を出さず、必要な
+    /// フラグを案内する。`--allow-recursive-delete` の有無で再帰削除の
+    /// 説明を切り替える。
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct HelpOptions {
+        pub allow_delete: bool,
+        pub allow_recursive_delete: bool,
+        /// 現在のルートが削除不可 (ネットワーク / リンク等)。
+        pub delete_blocked: bool,
+        /// `a` で合計の種類を切り替えられるか。
+        pub metric_toggle_enabled: bool,
+    }
+
     /// ヘルプ画面の行。
-    pub fn help_lines(locale: Locale) -> Vec<&'static str> {
+    pub fn help_lines(locale: Locale, options: HelpOptions) -> Vec<&'static str> {
         match locale {
-            Locale::Ja => vec![
-                "キー操作",
-                "",
-                "  j/k / ↑↓      項目を移動",
-                "  PgUp/PgDn      ページ移動 (ヘルプ)",
-                "  Enter / l      フォルダを開く",
-                "  h / BS         一つ上へ (左キーも可)",
-                "  g / G          先頭 / 末尾へ",
-                "",
-                "  s              並び順 (サイズ→名前→ファイル数→更新日時)",
-                "  S              昇順 / 降順の反転",
-                "  a              合計の種類 (ディスク使用量 ⇔ 見かけのサイズ)",
-                "  u              表示単位 (自動→B→KiB→MiB→...)",
-                "  U              単位の基準 (IEC=1024基準 ⇔ SI=1000基準)",
-                "  /              名前で絞り込み (Enter 適用 / Esc 解除)",
-                "  E              エラー一覧",
-                "  e              結果を保存 (形式・件数・深さを指定)",
-                "  d              選択項目を削除 (--allow-delete 指定時のみ)",
-                "  ?              このヘルプ",
-                "  q              終了",
-                "",
-                "  削除は確認ダイアログで確定します (ファイルは y、空のフォルダは yes 入力)",
-                "  削除は完全削除で、フォルダは空のときだけ削除されます",
-                "  削除できるのは現在のフォルダの子項目だけです (走査中は不可)",
-                "  削除確認が画面に収まらないときは ↑↓/PgUp/PgDn/Home/End でスクロールできます",
-                "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
-                "  既定の並び順: サイズの大きい順",
-                "  隠しファイル・システムファイルも既定で表示・集計します (--exclude-hidden で除外)",
-                "  Esc で中止しても q → y で強制終了できます",
-                "  更新日時は画面が広いときだけ表示されます",
-                "  保存設定: Tab で移動, ←→ で形式, ↑↓ で ±1, Enter で保存",
-            ],
-            Locale::En => vec![
-                "Key bindings",
-                "",
-                "  j/k / ↑↓      Move selection",
-                "  PgUp/PgDn      Page (help)",
-                "  Enter / l      Open folder",
-                "  h / BS         Go up (left key also works)",
-                "  g / G          Top / bottom",
-                "",
-                "  s              Sort order (size→name→files→mtime)",
-                "  S              Reverse ascending / descending",
-                "  a              Total kind (disk usage ⇔ apparent size)",
-                "  u              Display unit (Auto→B→KiB→MiB→...)",
-                "  U              Unit base (IEC=1024 ⇔ SI=1000)",
-                "  /              Filter by name (Enter apply / Esc clear)",
-                "  E              Error list",
-                "  e              Save results (format / count / depth)",
-                "  d              Delete selection (--allow-delete only)",
-                "  ?              This help",
-                "  q              Quit",
-                "",
-                "  Deletion is confirmed in a dialog (files: y, empty folders: type yes)",
-                "  Deletion is permanent; folders are deleted only when empty",
-                "  Only children of the current folder can be deleted (not while scanning)",
-                "  If the confirmation does not fit, ↑↓/PgUp/PgDn/Home/End scroll it",
-                "  Scanning: Space=pause/resume, Esc=cancel (shows partial results), q=cancel and quit",
-                "  Default order: largest first",
-                "  Hidden and system files are included by default (--exclude-hidden to skip)",
-                "  After Esc, q → y force-quits",
-                "  Modified time is shown only on wide screens",
-                "  Save settings: Tab to move, ←→ format, ↑↓ ±1, Enter to save",
-            ],
+            Locale::Ja => {
+                let mut lines = vec![
+                    "キー操作",
+                    "",
+                    "  j/k / Up/Down  項目を移動",
+                    "  PgUp/PgDn      ページ移動 (ヘルプ)",
+                    "  Enter / l      フォルダを開く",
+                    "  h / BS         一つ上へ (左キーも可)",
+                    "  g / G          先頭 / 末尾へ",
+                    "",
+                    "  s              並び順 (サイズ > 名前 > ファイル数 > 更新日時)",
+                    "  S              昇順 / 降順の反転",
+                ];
+                if options.metric_toggle_enabled {
+                    lines.push("  a              合計の種類 (ディスク使用量 <-> 見かけのサイズ)");
+                }
+                lines.extend([
+                    "  u              表示単位 (自動 > B > KiB > MiB > ...)",
+                    "  U              単位の基準 (IEC=1024基準 <-> SI=1000基準)",
+                    "  /              名前で絞り込み (Left/Right/Home/End 編集, Enter 適用 / Esc 解除)",
+                    "  E              エラー一覧",
+                    "  e              結果を保存 (形式・件数・深さを指定)",
+                ]);
+                if options.allow_delete {
+                    if options.delete_blocked {
+                        lines.push("  d              削除できない理由を表示");
+                    } else {
+                        lines.push("  d              選択項目を削除");
+                    }
+                }
+                lines.extend([
+                    "  ?              このヘルプ",
+                    "  q              終了 (絞り込み適用中は解除)",
+                    "",
+                ]);
+
+                if !options.allow_delete {
+                    lines.extend([
+                        "  削除は無効です。TUI で削除するには --allow-delete を指定して起動してください",
+                        "  空でないフォルダの再帰削除には --allow-recursive-delete も必要です",
+                    ]);
+                } else if options.delete_blocked {
+                    lines.push("  このルートでは削除できません。d を押すと理由を表示します");
+                } else if options.allow_recursive_delete {
+                    lines.extend([
+                        "  削除は確認ダイアログで確定します",
+                        "  ファイルは y、空のフォルダは yes、空でないフォルダは delete の入力が必要です",
+                        "  削除は完全削除です",
+                        "  空でないフォルダは OS 標準の再帰削除を使います",
+                        "  再帰削除の危険性は確認ダイアログに表示されます",
+                        "  削除できるのは現在のフォルダの子項目だけです (走査中は不可)",
+                        "  削除確認が画面に収まらないときは Up/Down/PgUp/PgDn/Home/End でスクロールできます",
+                    ]);
+                } else {
+                    lines.extend([
+                        "  削除は確認ダイアログで確定します",
+                        "  ファイルは y、空のフォルダは yes の入力が必要です",
+                        "  削除は完全削除です。フォルダは空のときだけ削除されます",
+                        "  空でないフォルダの再帰削除には --allow-recursive-delete が必要です",
+                        "  削除できるのは現在のフォルダの子項目だけです (走査中は不可)",
+                        "  削除確認が画面に収まらないときは Up/Down/PgUp/PgDn/Home/End でスクロールできます",
+                    ]);
+                }
+                if !options.metric_toggle_enabled {
+                    lines.extend([
+                        "  このルートでは割当サイズを取得できないため、",
+                        "  a による合計の切替はできません",
+                    ]);
+                }
+                lines.extend([
+                    "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
+                    "  絞り込み入力: Left/Right/Home/End 移動, Delete 削除, Ctrl+U 全消去, Ctrl+W 単語削除",
+                    "  絞り込み適用中は Esc / q で解除できます",
+                    "  エラー一覧では選択中のエラーの全文を下部に表示します",
+                    "  既定の並び順: サイズの大きい順",
+                    "  隠しファイル・システムファイルは --exclude-hidden で除外できます",
+                    "  Esc で中止しても q -> y で強制終了できます",
+                    "  更新日時は画面が広いときだけ表示されます",
+                    "  保存設定: Up/Down 項目移動, Left/Right 値変更, 数字 入力, Enter 保存",
+                ]);
+                lines
+            }
+            Locale::En => {
+                let mut lines = vec![
+                    "Key bindings",
+                    "",
+                    "  j/k / Up/Down  Move selection",
+                    "  PgUp/PgDn      Page (help)",
+                    "  Enter / l      Open folder",
+                    "  h / BS         Go up (left key also works)",
+                    "  g / G          Top / bottom",
+                    "",
+                    "  s              Sort order (size > name > files > mtime)",
+                    "  S              Reverse ascending / descending",
+                ];
+                if options.metric_toggle_enabled {
+                    lines.push("  a              Total kind (disk usage <-> apparent size)");
+                }
+                lines.extend([
+                    "  u              Display unit (Auto > B > KiB > MiB > ...)",
+                    "  U              Unit base (IEC=1024 <-> SI=1000)",
+                    "  /              Filter by name (Left/Right/Home/End edit, Enter apply / Esc clear)",
+                    "  E              Error list",
+                    "  e              Save results (format / count / depth)",
+                ]);
+                if options.allow_delete {
+                    if options.delete_blocked {
+                        lines.push("  d              Show why deletion is unavailable");
+                    } else {
+                        lines.push("  d              Delete selection");
+                    }
+                }
+                lines.extend([
+                    "  ?              This help",
+                    "  q              Quit (clears an applied filter first)",
+                    "",
+                ]);
+
+                if !options.allow_delete {
+                    lines.extend([
+                        "  Deletion is disabled; start with --allow-delete in the TUI",
+                        "  Non-empty recursive deletion also requires --allow-recursive-delete",
+                    ]);
+                } else if options.delete_blocked {
+                    lines.push("  Deletion is unavailable for this root. Press d for details");
+                } else if options.allow_recursive_delete {
+                    lines.extend([
+                        "  Deletion is confirmed in a dialog.",
+                        "  Files: y. Empty folders: yes. Non-empty folders: type delete.",
+                        "  Deletion is permanent.",
+                        "  Non-empty folders use OS-standard recursive deletion.",
+                        "  Recursive deletion shows its risks in the confirmation dialog.",
+                        "  Only children of the current folder can be deleted (not while scanning).",
+                        "  If the confirmation does not fit, Up/Down/PgUp/PgDn/Home/End scroll it",
+                    ]);
+                } else {
+                    lines.extend([
+                        "  Deletion is confirmed in a dialog.",
+                        "  Files: y. Empty folders: type yes.",
+                        "  Deletion is permanent; folders are deleted only when empty.",
+                        "  Non-empty folders require --allow-recursive-delete",
+                        "  to delete recursively.",
+                        "  Only children of the current folder can be deleted (not while scanning).",
+                        "  If the confirmation does not fit, Up/Down/PgUp/PgDn/Home/End scroll it",
+                    ]);
+                }
+                if !options.metric_toggle_enabled {
+                    lines.extend([
+                        "  Allocated size is unavailable for this root;",
+                        "  a cannot switch the total kind.",
+                    ]);
+                }
+                lines.extend([
+                    "  Scanning: Space=pause/resume, Esc=cancel (shows partial results), q=cancel and quit",
+                    "  Filter input: Left/Right/Home/End move, Delete delete, Ctrl+U clear, Ctrl+W delete word",
+                    "  After applying a filter, Esc / q clears it",
+                    "  The error list shows the selected error's full text below the list",
+                    "  Default order: largest first",
+                    "  Hidden and system files can be excluded with --exclude-hidden",
+                    "  After Esc, q -> y force-quits",
+                    "  Modified time is shown only on wide screens",
+                    "  Save settings: Up/Down move, Left/Right change, digits input, Enter save",
+                ]);
+                lines
+            }
         }
     }
 
@@ -1576,6 +1729,8 @@ pub enum AppMsg {
     ExportPathUnavailable,
     /// 絞込の結果。
     FilterApplied { filter: String, count: usize },
+    /// 絞込を解除した。
+    FilterCleared,
     /// 再開した。
     Resumed,
     /// 一時停止した。
@@ -1668,6 +1823,7 @@ fn ja_app_message(msg: &AppMsg) -> String {
         AppMsg::FilterApplied { filter, count } => {
             format!("絞込: \"{filter}\" ({count} 件表示)")
         }
+        AppMsg::FilterCleared => "絞り込みを解除しました".into(),
         AppMsg::Resumed => "再開しました".into(),
         AppMsg::Paused => "一時停止しました".into(),
         AppMsg::CancelRequested => {
@@ -1755,6 +1911,7 @@ fn en_app_message(msg: &AppMsg) -> String {
         AppMsg::FilterApplied { filter, count } => {
             format!("Filter: \"{filter}\" ({count} shown)")
         }
+        AppMsg::FilterCleared => "Filter cleared".into(),
         AppMsg::Resumed => "Resumed".into(),
         AppMsg::Paused => "Paused".into(),
         AppMsg::CancelRequested => {
@@ -1848,6 +2005,9 @@ mod tui_tests {
             labels.save_dest,
             labels.export_keys_1,
             labels.export_keys_2,
+            labels.export_keys_compact_1,
+            labels.export_keys_compact_2,
+            labels.export_keys_min,
             labels.body_scanning,
             labels.body_no_results,
             labels.truncated_children,
@@ -1865,18 +2025,24 @@ mod tui_tests {
             labels.footer_rescanning,
             labels.body_deleting,
             labels.body_rescanning,
-            labels.open,
-            labels.up,
-            labels.move_hint,
             labels.sort_hint,
-            labels.reverse,
+            labels.sort_asc,
+            labels.sort_desc,
+            labels.move_wide,
+            labels.move_compact,
+            labels.move_list,
             labels.unit_hint,
             labels.filter_hint,
+            labels.filter_prompt,
+            labels.filter_keys,
+            labels.filter_clear_hint,
             labels.errors_hint,
             labels.save_hint,
             labels.delete_hint,
+            labels.delete_compact,
             labels.help_hint,
             labels.quit_hint,
+            labels.clear_hint,
             labels.errors_brief,
             labels.errors_list_hint,
             labels.count_unit,
@@ -1887,16 +2053,168 @@ mod tui_tests {
         for f in fields {
             assert!(!has_cjk(f), "en ラベルに CJK: {f}");
         }
-        for line in tui::help_lines(Locale::En) {
-            assert!(!has_cjk(line), "en ヘルプに CJK: {line}");
+        let help_options = [
+            tui::HelpOptions {
+                allow_delete: false,
+                allow_recursive_delete: false,
+                delete_blocked: false,
+                metric_toggle_enabled: false,
+            },
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: false,
+                delete_blocked: false,
+                metric_toggle_enabled: true,
+            },
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: true,
+                delete_blocked: false,
+                metric_toggle_enabled: true,
+            },
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: false,
+                delete_blocked: true,
+                metric_toggle_enabled: false,
+            },
+        ];
+        for options in help_options {
+            for line in tui::help_lines(Locale::En, options) {
+                assert!(!has_cjk(line), "en ヘルプに CJK: {line} ({options:?})");
+            }
         }
         // 削除確認のスクロールキーがヘルプに記載されていること。
-        assert!(tui::help_lines(Locale::Ja)
+        let delete_help = tui::HelpOptions {
+            allow_delete: true,
+            allow_recursive_delete: false,
+            delete_blocked: false,
+            metric_toggle_enabled: true,
+        };
+        assert!(tui::help_lines(Locale::Ja, delete_help)
             .iter()
-            .any(|l| l.contains("↑↓") && l.contains("スクロール")));
-        assert!(tui::help_lines(Locale::En)
+            .any(|l| l.contains("Up/Down") && l.contains("スクロール")));
+        assert!(tui::help_lines(Locale::En, delete_help)
             .iter()
-            .any(|l| l.contains("↑↓") && l.contains("scroll")));
+            .any(|l| l.contains("Up/Down") && l.contains("scroll")));
+    }
+
+    #[test]
+    fn help_reflects_runtime_state() {
+        let no_delete = tui::help_lines(Locale::En, tui::HelpOptions::default()).join("\n");
+        assert!(!no_delete.contains("Delete selection"), "{no_delete}");
+        assert!(no_delete.contains("--allow-delete"), "{no_delete}");
+        assert!(
+            no_delete.contains("--allow-recursive-delete"),
+            "{no_delete}"
+        );
+
+        let ja_no_delete = tui::help_lines(Locale::Ja, tui::HelpOptions::default()).join("\n");
+        assert!(!ja_no_delete.contains("選択項目を削除"), "{ja_no_delete}");
+        assert!(ja_no_delete.contains("--allow-delete"), "{ja_no_delete}");
+
+        let ja_recursive = tui::help_lines(
+            Locale::Ja,
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: true,
+                delete_blocked: false,
+                metric_toggle_enabled: false,
+            },
+        )
+        .join("\n");
+        assert!(ja_recursive.contains("delete の入力"), "{ja_recursive}");
+        assert!(ja_recursive.contains("OS 標準の再帰削除"), "{ja_recursive}");
+        assert!(
+            ja_recursive.contains("割当サイズを取得できない"),
+            "{ja_recursive}"
+        );
+
+        let ja_blocked = tui::help_lines(
+            Locale::Ja,
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: false,
+                delete_blocked: true,
+                metric_toggle_enabled: true,
+            },
+        )
+        .join("\n");
+        assert!(
+            ja_blocked.contains("このルートでは削除できません"),
+            "{ja_blocked}"
+        );
+
+        let empty_only = tui::help_lines(
+            Locale::En,
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: false,
+                delete_blocked: false,
+                metric_toggle_enabled: true,
+            },
+        )
+        .join("\n");
+        assert!(empty_only.contains("Delete selection"), "{empty_only}");
+        assert!(empty_only.contains("only when empty"), "{empty_only}");
+        assert!(
+            empty_only.contains("--allow-recursive-delete"),
+            "{empty_only}"
+        );
+        assert!(!empty_only.contains("type delete"), "{empty_only}");
+
+        let recursive = tui::help_lines(
+            Locale::En,
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: true,
+                delete_blocked: false,
+                metric_toggle_enabled: true,
+            },
+        )
+        .join("\n");
+        assert!(recursive.contains("type delete"), "{recursive}");
+        assert!(
+            recursive.contains("OS-standard recursive deletion"),
+            "{recursive}"
+        );
+        assert!(!recursive.contains("only when empty"), "{recursive}");
+
+        let blocked = tui::help_lines(
+            Locale::En,
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: false,
+                delete_blocked: true,
+                metric_toggle_enabled: true,
+            },
+        )
+        .join("\n");
+        assert!(
+            blocked.contains("Deletion is unavailable for this root"),
+            "{blocked}"
+        );
+        assert!(
+            blocked.contains("Show why deletion is unavailable"),
+            "{blocked}"
+        );
+        assert!(!blocked.contains("Files: y"), "{blocked}");
+
+        let no_metric = tui::help_lines(
+            Locale::En,
+            tui::HelpOptions {
+                allow_delete: true,
+                allow_recursive_delete: false,
+                delete_blocked: false,
+                metric_toggle_enabled: false,
+            },
+        )
+        .join("\n");
+        assert!(!no_metric.contains("Total kind"), "{no_metric}");
+        assert!(
+            no_metric.contains("Allocated size is unavailable"),
+            "{no_metric}"
+        );
     }
 
     #[test]
@@ -1967,11 +2285,12 @@ mod tui_tests {
                 filter: "a".into(),
                 count: 1,
             },
+            AppMsg::FilterCleared,
             AppMsg::Resumed,
             AppMsg::Paused,
             AppMsg::CancelRequested,
             AppMsg::SortChanged {
-                label: "Size↓".into(),
+                label: "Sizev".into(),
                 hint: true,
             },
             AppMsg::UnitChanged {
