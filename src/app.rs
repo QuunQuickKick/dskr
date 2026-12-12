@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -126,6 +127,8 @@ pub struct App {
     pub filter_cursor: usize,
     /// 絞り込み入力中の一致件数。ツリーがないときは None。
     pub filter_match_count: Option<usize>,
+    /// 絞り込み入力中の候補キャッシュ。
+    filter_cache: Option<FilterCache>,
     pub mode: Mode,
     pub err_sel: usize,
     pub message: Option<String>,
@@ -335,6 +338,49 @@ fn delete_word_before(s: &mut String, cursor: &mut usize) {
     *cursor = start;
 }
 
+/// 絞り込み入力中の候補。
+///
+/// 直前の入力で一致した子ノードだけを保持し、文字を追加したときは
+/// その候補だけを再評価する。名前の小文字化を毎回やり直さないための
+/// キャッシュで、現在の階層やフィルタが変わったら作り直す。
+struct FilterCache {
+    node: u32,
+    /// 候補を作ったときの小文字化済みフィルタ。
+    text: String,
+    matches: Vec<u32>,
+}
+
+/// ASCII の大文字小文字を無視した部分一致。
+///
+/// `needle` は小文字化済みの ASCII 文字列を想定する。
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    debug_assert!(needle.is_ascii());
+    if needle.is_empty() {
+        return true;
+    }
+    let needle = needle.as_bytes();
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// 子ノードの名前が絞り込みに一致するか。
+///
+/// ASCII の名前とフィルタでは割り当てなしで比較し、Unicode の
+/// 大文字小文字変換が必要な場合だけ `to_lowercase` にフォールバックする。
+fn name_matches(name: &OsStr, filter_lower: &str) -> bool {
+    if filter_lower.is_empty() {
+        return true;
+    }
+    let name = name.to_string_lossy();
+    if filter_lower.is_ascii() && name.is_ascii() {
+        contains_ignore_ascii_case(&name, filter_lower)
+    } else {
+        name.to_lowercase().contains(filter_lower)
+    }
+}
+
 impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -380,6 +426,7 @@ impl App {
             filter: String::new(),
             filter_cursor: 0,
             filter_match_count: None,
+            filter_cache: None,
             mode: Mode::Normal,
             err_sel: 0,
             message: None,
@@ -424,6 +471,8 @@ impl App {
                 self.scanning = false;
                 self.outcome = None;
                 self.listing.clear();
+                self.filter_cache = None;
+                self.filter_match_count = None;
                 self.stack = vec![0];
                 self.sel = 0;
                 let next =
@@ -465,6 +514,8 @@ impl App {
         self.scanning = false;
         self.outcome = None;
         self.listing.clear();
+        self.filter_cache = None;
+        self.filter_match_count = None;
         self.stack = vec![0];
         self.sel = 0;
         if was_rescan {
@@ -529,6 +580,8 @@ impl App {
         // 失敗した場合もそのままクリアした状態を維持する。
         self.outcome = None;
         self.listing.clear();
+        self.filter_cache = None;
+        self.filter_match_count = None;
         self.stack = vec![0];
         self.sel = 0;
         self.message = Some(app_message(self.locale, &AppMsg::RecursiveDeleteRescanning));
@@ -579,12 +632,13 @@ impl App {
     }
 
     pub fn rebuild(&mut self) {
+        self.filter_cache = None;
         let Some(t) = self.tree() else { return };
         let cur = self.cur();
         let mut kids: Vec<u32> = t.children(cur).to_vec();
         let f = self.filter.to_lowercase();
         if !f.is_empty() {
-            kids.retain(|&i| t.name(i).to_string_lossy().to_lowercase().contains(&f));
+            kids.retain(|&i| name_matches(t.name(i), &f));
         }
         let field = self.sort_field;
         let dir = self.sort_dir;
@@ -597,16 +651,36 @@ impl App {
     }
 
     /// 絞り込み入力中の一致件数を更新する。一覧の再構築は行わない。
+    ///
+    /// 文字を追加した場合は直前の一致候補だけを再評価する。削除や
+    /// カーソル移動でフィルタが前方一致でなくなった場合は全件を調べ直す。
     fn update_filter_match_count(&mut self) {
-        self.filter_match_count = self.tree().map(|t| {
-            let cur = self.cur();
-            let f = self.filter.to_lowercase();
-            t.children(cur)
+        let cache = self.filter_cache.take();
+        let Some(t) = self.tree() else {
+            self.filter_match_count = None;
+            self.filter_cache = None;
+            return;
+        };
+        let cur = self.cur();
+        let f = self.filter.to_lowercase();
+        let matches: Vec<u32> = match cache {
+            Some(c) if c.node == cur && f.starts_with(&c.text) => c
+                .matches
+                .into_iter()
+                .filter(|&i| name_matches(t.name(i), &f))
+                .collect(),
+            _ => t
+                .children(cur)
                 .iter()
-                .filter(|&&i| {
-                    f.is_empty() || t.name(i).to_string_lossy().to_lowercase().contains(&f)
-                })
-                .count()
+                .copied()
+                .filter(|&i| name_matches(t.name(i), &f))
+                .collect(),
+        };
+        self.filter_match_count = Some(matches.len());
+        self.filter_cache = Some(FilterCache {
+            node: cur,
+            text: f,
+            matches,
         });
     }
 
@@ -1786,6 +1860,32 @@ mod tests {
         });
     }
 
+    /// ルート直下に指定した名前のファイルを持つアプリを作る。
+    fn app_with_children(names: &[&str]) -> App {
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 0);
+        for name in names {
+            tree.push_child_capped(0, OsStr::new(name), Node::file(0, 1, 1, 1, 0), 100)
+                .unwrap();
+        }
+        tree.aggregate();
+        let mut app = test_app();
+        app.finish(ScanOutcome {
+            tree,
+            errors: Vec::new(),
+            hardlink_groups: Default::default(),
+            truncated: false,
+            cancelled: false,
+            entries: names.len() as u64 + 1,
+            dirs: 1,
+            error_count: 0,
+            bytes_alloc: names.len() as u64,
+            bytes_logical: names.len() as u64,
+            elapsed: Duration::from_millis(1),
+            root: PathBuf::from("/tmp"),
+        });
+        app
+    }
+
     fn test_app_at(root: &std::path::Path, allow_delete: bool) -> App {
         App::new(
             root.to_path_buf(),
@@ -2347,6 +2447,47 @@ mod tests {
         app.filter = "SUB".into();
         app.update_filter_match_count();
         assert_eq!(app.filter_match_count, Some(1));
+    }
+
+    #[test]
+    fn name_matches_handles_ascii_and_unicode_case() {
+        assert!(name_matches(OsStr::new("ReadMe.MD"), "readme"));
+        assert!(name_matches(OsStr::new("README.md"), "readme.md"));
+        assert!(!name_matches(OsStr::new("readme"), "xyz"));
+        assert!(name_matches(OsStr::new("ÄBC"), "äbc"));
+        assert!(name_matches(OsStr::new("あい"), "あ"));
+        assert!(name_matches(OsStr::new("anything"), ""));
+    }
+
+    #[test]
+    fn filter_cache_refines_prefix_matches() {
+        let mut app = app_with_children(&["alpha", "alpine", "beta", "ALPHA"]);
+        app.scanning = false;
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(4));
+        assert_eq!(app.filter_cache.as_ref().unwrap().matches.len(), 4);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(4));
+        let cache = app.filter_cache.as_ref().unwrap();
+        assert_eq!(cache.text, "a");
+        assert_eq!(cache.matches.len(), 4);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(3));
+        let cache = app.filter_cache.as_ref().unwrap();
+        assert_eq!(cache.text, "al");
+        assert_eq!(cache.matches.len(), 3);
+
+        // 削除で前方一致が崩れると全件を調べ直す。
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(4));
+        assert_eq!(app.filter_cache.as_ref().unwrap().text, "a");
+
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.filter_cache.is_none());
+        assert_eq!(app.listing.len(), 4);
     }
 
     #[test]
