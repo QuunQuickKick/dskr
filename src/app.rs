@@ -124,6 +124,8 @@ pub struct App {
     pub filter: String,
     /// 絞り込み入力のカーソル位置 (バイト境界)。
     pub filter_cursor: usize,
+    /// 絞り込み入力中の一致件数。ツリーがないときは None。
+    pub filter_match_count: Option<usize>,
     pub mode: Mode,
     pub err_sel: usize,
     pub message: Option<String>,
@@ -377,6 +379,7 @@ impl App {
             delete_scroll_max: 0,
             filter: String::new(),
             filter_cursor: 0,
+            filter_match_count: None,
             mode: Mode::Normal,
             err_sel: 0,
             message: None,
@@ -591,6 +594,20 @@ impl App {
         if self.sel >= self.listing.len() {
             self.sel = self.listing.len().saturating_sub(1);
         }
+    }
+
+    /// 絞り込み入力中の一致件数を更新する。一覧の再構築は行わない。
+    fn update_filter_match_count(&mut self) {
+        self.filter_match_count = self.tree().map(|t| {
+            let cur = self.cur();
+            let f = self.filter.to_lowercase();
+            t.children(cur)
+                .iter()
+                .filter(|&&i| {
+                    f.is_empty() || t.name(i).to_string_lossy().to_lowercase().contains(&f)
+                })
+                .count()
+        });
     }
 
     pub fn sort_label(&self) -> String {
@@ -1443,6 +1460,7 @@ impl App {
                 let prev = prev_char_boundary(&self.filter, self.filter_cursor);
                 self.filter.remove(prev);
                 self.filter_cursor = prev;
+                self.update_filter_match_count();
             }
             return;
         }
@@ -1451,9 +1469,11 @@ impl App {
                 KeyCode::Char('u') | KeyCode::Char('U') => {
                     self.filter.clear();
                     self.filter_cursor = 0;
+                    self.update_filter_match_count();
                 }
                 KeyCode::Char('w') | KeyCode::Char('W') => {
                     delete_word_before(&mut self.filter, &mut self.filter_cursor);
+                    self.update_filter_match_count();
                 }
                 _ => {}
             }
@@ -1479,10 +1499,12 @@ impl App {
                     ))
                 };
                 self.filter_cursor = 0;
+                self.filter_match_count = None;
             }
             KeyCode::Esc => {
                 self.filter.clear();
                 self.filter_cursor = 0;
+                self.filter_match_count = None;
                 self.mode = Mode::Normal;
                 self.sel = 0;
                 self.rebuild();
@@ -1498,11 +1520,13 @@ impl App {
             KeyCode::Delete => {
                 if self.filter_cursor < self.filter.len() {
                     self.filter.remove(self.filter_cursor);
+                    self.update_filter_match_count();
                 }
             }
             KeyCode::Char(c) if !c.is_control() => {
                 self.filter.insert(self.filter_cursor, c);
                 self.filter_cursor += c.len_utf8();
+                self.update_filter_match_count();
             }
             _ => {}
         }
@@ -1638,6 +1662,7 @@ impl App {
                 self.filter_cursor = 0;
                 self.sel = 0;
                 self.rebuild();
+                self.update_filter_match_count();
                 self.mode = Mode::Filter;
                 self.message = None;
             }
@@ -2240,6 +2265,26 @@ mod tests {
         assert_eq!(app.filter_cursor, 0);
         assert_eq!(app.listing.len(), 1);
         assert!(app.message.is_none());
+    }
+
+    #[test]
+    fn filter_match_count_tracks_input() {
+        let mut app = test_app();
+        app.scanning = false;
+        finish_scan(&mut app);
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(1));
+
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(1));
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
+        assert_eq!(app.filter_match_count, Some(0));
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.filter_match_count, Some(1));
+
+        app.filter = "SUB".into();
+        app.update_filter_match_count();
+        assert_eq!(app.filter_match_count, Some(1));
     }
 
     #[test]

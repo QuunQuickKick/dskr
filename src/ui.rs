@@ -574,10 +574,19 @@ fn filter_input_line(app: &App, width: usize) -> Line<'static> {
     let prefix = labels.filter_prompt;
     let keys = labels.filter_keys;
     let prefix_w = prefix.width();
+    let count = app
+        .filter_match_count
+        .map(|n| format!(" ({n})"))
+        .unwrap_or_default();
+    let count = if !count.is_empty() && width >= prefix_w + 8 + count.width() {
+        count
+    } else {
+        String::new()
+    };
     // 狭い画面ではキー案内を省略して入力欄を優先する。
-    let show_keys = width >= prefix_w + 12 + keys.width();
+    let show_keys = width >= prefix_w + 12 + count.width() + keys.width();
     let keys = if show_keys { keys } else { "" };
-    let text_w = width.saturating_sub(prefix_w + keys.width());
+    let text_w = width.saturating_sub(prefix_w + count.width() + keys.width());
     let (before, cursor, after) = filter_window(&app.filter, app.filter_cursor, text_w);
     Line::from(vec![
         Span::styled(
@@ -590,6 +599,7 @@ fn filter_input_line(app: &App, width: usize) -> Line<'static> {
             Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
         ),
         Span::styled(sanitize_display(&after), Style::new().fg(Color::Cyan)),
+        Span::styled(count, Style::new().fg(Color::DarkGray)),
         Span::styled(keys, Style::new().fg(Color::DarkGray)),
     ])
 }
@@ -2255,6 +2265,26 @@ mod tests {
         assert!(compact.contains("[Enter]適用"), "{text}");
         assert!(compact.contains("[Esc]解除"), "{text}");
         assert!(compact.contains("[BS]削除"), "{text}");
+    }
+
+    #[test]
+    fn filter_mode_shows_match_count() {
+        let mut app = test_app();
+        app.scanning = false;
+        app.finish(sample_outcome());
+        app.on_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('/'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        for c in "sub".chars() {
+            app.on_key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(c),
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        }
+        let text = render(&mut app, 80, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("絞り込み:sub|(1)"), "{text}");
     }
 
     #[test]

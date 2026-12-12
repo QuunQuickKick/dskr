@@ -213,6 +213,8 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - `/` で入力した文字列は、現在の階層の項目名に対する部分一致です
 - 絞り込み入力中は `Left`/`Right`/`Home`/`End` でカーソル移動、`Delete` で
   前方削除、`Ctrl+U` で全消去、`Ctrl+W` で直前の単語を削除できます
+- 絞り込み入力中は、現在の階層での一致件数を表示します。一覧の再構築は
+  `Enter` を押したときだけ行います
 
 ![TUI の名前フィルタ](https://raw.githubusercontent.com/QuunQuickKick/dskr/main/docs/tui-filter.png)
 

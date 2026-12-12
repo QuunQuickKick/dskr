@@ -249,6 +249,8 @@ press `q` → `y` to force quit. The terminal is restored.
 - While entering a filter, `Left`/`Right`/`Home`/`End` move the cursor,
   `Delete` deletes forward, `Ctrl+U` clears the input, and `Ctrl+W` deletes the
   previous word.
+- The number of matching items in the current level is shown while entering a
+  filter. The listing is rebuilt only when `Enter` is pressed.
 - On sufficiently wide screens the modification time (`YYYY-MM-DD HH:MM`) is
   also shown.
 
