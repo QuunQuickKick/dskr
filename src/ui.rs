@@ -1,7 +1,7 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use ratatui::Frame;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -228,6 +228,9 @@ impl Columns {
 
 fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     let inner_w = area.width.saturating_sub(2) as usize;
+    // 右端の 1 セルは空けておく。日本語フォントで幅が広く描画される
+    // 文字が最後のセルにあっても、右の縦罫線へはみ出さないようにする。
+    let content_w = inner_w.saturating_sub(1);
     let inner_h = area.height.saturating_sub(2) as usize;
 
     let Some(tree) = app.tree() else {
@@ -254,7 +257,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         tree.node(cur).total_logical
     };
-    let cols = Columns::new(inner_w);
+    let cols = Columns::new(content_w);
 
     let title = {
         let labels = crate::l10n::tui::labels(app.locale);
@@ -295,7 +298,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     }
     if header_rows >= 2 {
         lines.push(Line::from(Span::styled(
-            "-".repeat(inner_w),
+            format!("{} ", "-".repeat(content_w)),
             Style::new().fg(Color::DarkGray),
         )));
     }
@@ -308,7 +311,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
             format!(" {}", labels.no_children)
         };
         lines.push(Line::from(Span::styled(
-            msg.to_string(),
+            format!("{} ", fit_width(&msg, content_w)),
             Style::new().fg(Color::DarkGray),
         )));
     } else {
@@ -378,6 +381,8 @@ fn header_line(app: &App, cols: &Columns) -> Line<'static> {
         spans.push(Span::styled(pad_right(&mtime_label, cols.mtime), style));
     }
 
+    // 右端の 1 セルを空ける (右罫線への全角グリフのはみ出し対策)。
+    spans.push(Span::styled(" ", style));
     Line::from(spans)
 }
 
@@ -487,6 +492,8 @@ fn row(
         spans.push(Span::styled(pad_right(&mtime_text, cols.mtime), dim));
     }
 
+    // 右端の 1 セルを空ける (右罫線への全角グリフのはみ出し対策)。
+    spans.push(Span::styled(" ", base));
     Line::from(spans)
 }
 
@@ -614,7 +621,8 @@ fn footer_hints(app: &App, width: usize) -> String {
 }
 
 fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
-    let inner_w = area.width.saturating_sub(2) as usize;
+    // 右端の 1 セルを空けて、右罫線へのはみ出しを防ぐ。
+    let inner_w = area.width.saturating_sub(3) as usize;
     let inner_h = area.height.saturating_sub(2) as usize;
     let labels = crate::l10n::tui::labels(app.locale);
     let (total, recorded) = app
@@ -666,6 +674,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from(vec![
             Span::styled(format!("{:>5} ", start + i + 1), style.fg(Color::DarkGray)),
             Span::styled(fit_width(&text, inner_w.saturating_sub(6)), style),
+            Span::styled(" ", style),
         ]));
     }
     f.render_widget(Paragraph::new(lines).block(block), area);
@@ -684,11 +693,13 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 
 fn draw_help(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Clear, area);
-    let lines: Vec<Line<'static>> = app
-        .help_lines()
-        .into_iter()
-        .map(|text| Line::from(fit_width(text, area.width.saturating_sub(4) as usize)))
-        .collect();
+    let width = area.width.saturating_sub(4) as usize;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for text in app.help_lines() {
+        for piece in wrap_help_line(text, width) {
+            lines.push(Line::from(piece));
+        }
+    }
 
     let inner_h = area.height.saturating_sub(2) as usize;
     let max_scroll = lines.len().saturating_sub(inner_h);
@@ -772,7 +783,8 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     let hidden = target.hidden;
 
     // 幅は現行の 76 桁 (端末幅でクランプ)。折り返しはクランプ後の内側幅で行う。
-    let inner_w = 76u16.min(area.width).saturating_sub(2) as usize;
+    // 右端の 1 セルを空けて、右罫線へのはみ出しを防ぐ。
+    let inner_w = 76u16.min(area.width).saturating_sub(3) as usize;
     let dim = Style::new().fg(Color::DarkGray);
     let value = Style::new().fg(Color::Cyan);
     let red = Style::new().fg(Color::Red);
@@ -999,7 +1011,8 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
 fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
     let rect = centered(area, 72, 13);
     f.render_widget(Clear, rect);
-    let inner_w = rect.width.saturating_sub(2) as usize;
+    // 右端の 1 セルを空けて、右罫線へのはみ出しを防ぐ。
+    let inner_w = rect.width.saturating_sub(3) as usize;
     let format = EXPORT_FORMATS[app.export_sel.min(EXPORT_FORMATS.len() - 1)];
     let focus = app.export_focus;
     let marker = |f: ExportFocus| if focus == f { ">" } else { " " };
@@ -1120,6 +1133,7 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
         Paragraph::new(lines).block(
             Block::new()
                 .borders(Borders::ALL)
+                .padding(Padding::new(0, 1, 0, 0))
                 .title(labels.export_title),
         ),
         rect,
@@ -1240,6 +1254,75 @@ fn push_wrapped(lines: &mut Vec<Line<'static>>, text: &str, style: Style, width:
     for piece in wrap_display(text, width) {
         lines.push(Line::from(Span::styled(piece, style)));
     }
+}
+
+/// ヘルプ行の「説明の開始位置」を返す。
+///
+/// キー一覧は `キー + 2 スペース以上 + 説明` の形なので、最初の
+/// 2 スペース以上の連続を区切りとして (バイト位置, 表示列) を返す。
+fn help_description_start(text: &str) -> Option<(usize, usize)> {
+    let indent_w = text.chars().take_while(|&c| c == ' ').count();
+    let mut seen_content = false;
+    let mut run = 0usize;
+    let mut col = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if ch == ' ' {
+            if seen_content {
+                run += 1;
+            }
+        } else {
+            if seen_content && run >= 2 {
+                if col > indent_w {
+                    return Some((idx, col));
+                }
+                return None;
+            }
+            run = 0;
+            seen_content = true;
+        }
+        col += ch.width().unwrap_or(0);
+    }
+    None
+}
+
+/// ヘルプ行を表示幅で折り返す。
+///
+/// キー一覧では説明の開始列に継続行を揃え、注記行では先頭のインデントを
+/// 引き継ぐ。狭すぎてキー列を保てない場合はインデントだけを揃える。
+fn wrap_help_line(text: &str, max: usize) -> Vec<String> {
+    if max == 0 || text.width() <= max {
+        return vec![text.to_string()];
+    }
+    let indent: String = text.chars().take_while(|&c| c == ' ').collect();
+    let indent_w = indent.width();
+
+    if let Some((idx, col)) = help_description_start(text) {
+        let avail = max.saturating_sub(col);
+        if avail >= 2 {
+            let prefix = &text[..idx];
+            let desc = text[idx..].trim_start();
+            let parts = wrap_display(desc, avail);
+            let mut out = Vec::with_capacity(parts.len());
+            for (i, part) in parts.into_iter().enumerate() {
+                if i == 0 {
+                    out.push(format!("{prefix}{part}"));
+                } else {
+                    out.push(format!("{}{part}", " ".repeat(col)));
+                }
+            }
+            return out;
+        }
+    }
+
+    let avail = max.saturating_sub(indent_w);
+    if avail < 2 {
+        return vec![fit_width(text, max)];
+    }
+    let body = text[indent.len()..].trim_start();
+    wrap_display(body, avail)
+        .into_iter()
+        .map(|part| format!("{indent}{part}"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1481,6 +1564,34 @@ mod tests {
     }
 
     /// 折り返しが文字を失わず、各行が幅に収まること。
+    #[test]
+    fn help_wrap_preserves_key_columns_and_width() {
+        let key = "  s              Sort order (size > name > files > mtime)";
+        let pieces = wrap_help_line(key, 40);
+        assert!(pieces.len() > 1, "{pieces:?}");
+        assert!(pieces.iter().all(|p| p.width() <= 40), "{pieces:?}");
+        assert!(pieces[0].starts_with("  s"), "{pieces:?}");
+        assert!(pieces[1].starts_with(&" ".repeat(17)), "{pieces:?}");
+        assert!(pieces.concat().contains("mtime"), "{pieces:?}");
+    }
+
+    #[test]
+    fn help_wrap_notes_keep_indent_and_fit() {
+        let note = "  これは長い注記で、狭い画面では折り返して表示されます";
+        let pieces = wrap_help_line(note, 20);
+        assert!(pieces.len() > 1, "{pieces:?}");
+        assert!(pieces.iter().all(|p| p.width() <= 20), "{pieces:?}");
+        assert!(pieces.iter().all(|p| p.starts_with("  ")), "{pieces:?}");
+    }
+
+    #[test]
+    fn help_wrap_very_narrow_does_not_exceed_width() {
+        let key = "  s              Sort order (size > name > files > mtime)";
+        let pieces = wrap_help_line(key, 10);
+        assert!(pieces.len() > 1, "{pieces:?}");
+        assert!(pieces.iter().all(|p| p.width() <= 10), "{pieces:?}");
+    }
+
     #[test]
     fn wrap_display_preserves_content_and_respects_width() {
         let texts = [
@@ -1761,6 +1872,22 @@ mod tests {
 
     /// 通常・走査中・ヘルプ・削除確認・エクスポート・エラー一覧を ja/en で描画し、
     /// 端末フォント依存で幅が崩れる文字が出ないことを確認する。
+    #[test]
+    fn body_keeps_right_padding_column() {
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        // ヘッダ 2 行 / フッタ 2 行の間がボディ。右罫線の 1 セル手前は
+        // 全角グリフのはみ出しを受け止める空白にする。
+        for y in 3..21 {
+            assert_eq!(buf[(99, y)].symbol(), "│", "right border y={y}");
+            assert_eq!(buf[(98, y)].symbol(), " ", "padding y={y}");
+        }
+    }
+
     #[test]
     fn tui_uses_no_width_ambiguous_glyphs() {
         type Setup = (&'static str, fn(&mut App));
