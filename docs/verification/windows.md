@@ -1,12 +1,12 @@
 # Windows
 
-## 2026-12-13 - Phase 1 native directory enumeration (unreleased)
+## 2026-12-13 - Phase 1 native directory enumeration (v0.7.5)
 
 - Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /
   Intel Core i5-11400H / 31.7 GiB
 - Filesystem: local NTFS (4096 bytes/cluster), warm cache
 - Privilege: standard user
-- dskr: `perf/windows-bottleneck` (unreleased) vs 0.7.4 baseline
+- dskr: 0.7.5 vs 0.7.4 baseline
 - Command:
   `scripts\bench-windows.ps1 -Bin <baseline>.exe,target\release\dskr.exe -Label baseline,native -Sizes 100000,1000000 -Repeats 5 -Warmup 1 -Tools gdu,dua -Strict`
   The 1 KiB run adds `-FileSize 1024 -Base <temp>`.
@@ -17,20 +17,20 @@
   | Data | Tool | wall (ms) | Peak working set (MiB) | CPU (s) |
   |---|---|---:|---:|---:|
   | 100,000 × 0 B | dskr 0.7.4 | 1,492 | 20.5 | 8.83 |
-  | | dskr native | 77 | 22.3 | 0.11 |
+  | | dskr 0.7.5 | 77 | 22.3 | 0.11 |
   | | gdu | 92 | 29.1 | 0.22 |
   | | dua | 48 | 16.3 | 0.16 |
   | 1,000,000 × 0 B | dskr 0.7.4 | 14,269 | 96.4 | 90.64 |
-  | | dskr native | 409 | 99.1 | 1.02 |
+  | | dskr 0.7.5 | 409 | 99.1 | 1.02 |
   | | gdu | 248 | 34.1 | 1.59 |
   | | dua | 125 | 70.4 | 1.03 |
   | 1,000,000 × 1 KiB | dskr 0.7.4 | 12,529 | 96.4 | 54.86 |
-  | | dskr native | 442 | 122.2 | 1.05 |
+  | | dskr 0.7.5 | 442 | 122.2 | 1.05 |
   | | gdu | 250 | 35.1 | 1.41 |
   | | dua | 125 | 70.0 | 0.88 |
 
 - Validation:
-  - `cargo test`: PASS (293 unit + integration tests)
+  - `cargo test`: PASS (296 unit + integration tests)
   - `cargo clippy --all-targets -- -D warnings`: PASS
   - `cargo fmt --all -- --check`: PASS
   - `scripts\test-windows.ps1 -SkipUnc`: 35 PASS / 0 FAIL / 1 SKIP (UNC)
