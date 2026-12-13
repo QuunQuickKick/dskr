@@ -245,12 +245,18 @@ fn empty_directory_outcome_is_consistent() {
 
     let result = delete::remove_target(&empty, NodeKind::Dir, expected, false, false);
     println!("空ディレクトリ削除の結果: {result:?}");
-    match result {
-        Ok(()) => assert!(!empty.exists(), "成功したのに空ディレクトリが残っています"),
-        Err(DeleteError::Refused(_)) => {
-            assert!(empty.exists(), "拒否されたのに空ディレクトリが消えています")
+    if expected.is_known() {
+        result
+            .unwrap_or_else(|e| panic!("FileId があるのに空ディレクトリ削除が失敗しました: {e:?}"));
+        assert!(!empty.exists(), "成功したのに空ディレクトリが残っています");
+    } else {
+        match result {
+            Ok(()) => assert!(!empty.exists(), "成功したのに空ディレクトリが残っています"),
+            Err(DeleteError::Refused(_)) => {
+                assert!(empty.exists(), "拒否されたのに空ディレクトリが消えています")
+            }
+            other => panic!("空ディレクトリ削除が想定外の結果です: {other:?}"),
         }
-        other => panic!("空ディレクトリ削除が想定外の結果です: {other:?}"),
     }
 }
 
@@ -280,12 +286,19 @@ fn empty_directory_with_parent_identity_is_consistent() {
         Some(parent),
     );
     println!("{fs_name}: 親 ID 付き空ディレクトリ削除: {result:?}");
-    match result {
-        Ok(()) => assert!(!empty.exists(), "成功したのに空ディレクトリが残っています"),
-        Err(DeleteError::Refused(_)) => {
-            assert!(empty.exists(), "拒否されたのに空ディレクトリが消えています")
+    if expected.is_known() && parent.is_known() {
+        result.unwrap_or_else(|e| {
+            panic!("{fs_name}: FileId があるのに親 ID 付き空ディレクトリ削除が失敗しました: {e:?}")
+        });
+        assert!(!empty.exists(), "成功したのに空ディレクトリが残っています");
+    } else {
+        match result {
+            Ok(()) => assert!(!empty.exists(), "成功したのに空ディレクトリが残っています"),
+            Err(DeleteError::Refused(_)) => {
+                assert!(empty.exists(), "拒否されたのに空ディレクトリが消えています")
+            }
+            other => panic!("親 ID 付き空ディレクトリ削除が想定外の結果です: {other:?}"),
         }
-        other => panic!("親 ID 付き空ディレクトリ削除が想定外の結果です: {other:?}"),
     }
 }
 
