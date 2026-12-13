@@ -217,3 +217,55 @@ fn btrfs_reflink_across_subvolumes_is_counted_once() {
     let out = scan(dir.path());
     assert_dedup(&out, &[&["sub", "original.bin"], &["clone.bin"]]);
 }
+
+/// CLI の `--metric shared-once` が実 Btrfs 上でも exact な dedup 値を返すこと。
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs DSKR_REFLINK_DIR on a mounted Btrfs single-device"]
+fn btrfs_cli_shared_once_metric_is_exact() {
+    let dir = tempdir_on_btrfs();
+    let original = dir.path().join("original.bin");
+    let clone = dir.path().join("clone.bin");
+    std::fs::write(&original, vec![0x5au8; 1024 * 1024]).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&original)
+        .unwrap()
+        .sync_all()
+        .unwrap();
+    clone_file(&original, &clone);
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dskr"))
+        .arg(dir.path())
+        .args([
+            "--no-tui",
+            "--shared-blocks",
+            "--metric",
+            "shared-once",
+            "--format",
+            "json",
+            "--color",
+            "never",
+        ])
+        .output()
+        .expect("run dskr");
+    assert!(
+        output.status.success(),
+        "dskr failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("parse dskr JSON");
+    assert_eq!(json["metric"], "shared-once");
+    assert_eq!(json["shared_blocks_exact"], true);
+    assert_eq!(json["shared_blocks_baseline"], false);
+    let shared_once = json["shared_blocks_once"]
+        .as_u64()
+        .expect("published shared_blocks_once");
+    let allocated = json["tree"]["allocated"].as_u64().unwrap();
+    assert!(
+        shared_once < allocated,
+        "clone was not deduplicated: shared_once={shared_once} allocated={allocated}"
+    );
+    assert_eq!(json["tree"]["shared_once"].as_u64(), Some(shared_once));
+}

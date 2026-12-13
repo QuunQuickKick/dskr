@@ -154,8 +154,8 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         } else {
             String::new()
         };
-        let shared_note = if app.metric == Metric::SharedOnce {
-            // 合計そのものが shared-once なので、同じ値を二重に出さない。
+        let shared_note = if app.metric == Metric::SharedOnce && out.tree.shared_blocks.exact {
+            // 合計そのものが exact な shared-once なので、同じ値を二重に出さない。
             String::new()
         } else {
             out.tree
@@ -2157,6 +2157,37 @@ mod tests {
             .unwrap_or_else(|| panic!("{text}"));
         // 指標名のほかに注記を重ねて出さない。
         assert_eq!(header.matches("共有ブロック").count(), 1, "{header}");
+    }
+
+    #[test]
+    fn header_marks_non_exact_shared_once_metric() {
+        let mut outcome = sample_outcome();
+        outcome.tree.shared_once = Some(vec![700, 700, 700]);
+        outcome.tree.shared_blocks = crate::scan::shared::SharedBlockSummary {
+            applied: true,
+            published: true,
+            shared_blocks_once: Some(700),
+            exact: false,
+            baseline: true,
+            statuses: vec![crate::scan::shared::SharedBlockStatus::ResourceLimitExceeded],
+        };
+        let mut app = test_app();
+        app.metric = Metric::SharedOnce;
+        app.finish(outcome);
+
+        let text = render(&mut app, 140, 30);
+        let header = text
+            .lines()
+            .map(|line| {
+                line.chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect::<String>()
+            })
+            .find(|line| line.contains("共有ブロック(1回計上)"))
+            .unwrap_or_else(|| panic!("{text}"));
+        // exact でない場合は、値が重複しても `!` 付きの注記を残す。
+        assert!(header.matches("共有ブロック").count() >= 2, "{header}");
+        assert!(header.contains('!'), "{header}");
     }
 
     #[test]
