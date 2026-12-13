@@ -34,6 +34,9 @@
   - `cargo clippy --all-targets -- -D warnings`: PASS
   - `cargo fmt --all -- --check`: PASS
   - `scripts\test-windows.ps1 -SkipUnc`: 35 PASS / 0 FAIL / 1 SKIP (UNC)
+  - `scripts\test-windows.ps1 -Manual`: 50 PASS / 0 FAIL / 0 SKIP
+    (standard user; normal delete, recursive delete, junction target
+    preservation, read-only file, and post-delete rescan)
   - JSON comparison against 0.7.4: matching totals and node counts for
     normal / empty / 1 KiB / 5 KiB / compressed / sparse / hard-link /
     hidden / junction fixtures; matching allocated, logical, file, and
