@@ -391,6 +391,7 @@ impl App {
         root_kind: RootKind,
         profile_label: String,
         metric: Metric,
+        alloc_collected: bool,
         allow_delete: bool,
         progress: Arc<Progress>,
         control: Arc<Control>,
@@ -399,10 +400,6 @@ impl App {
         locale: Locale,
     ) -> Self {
         let root_display = root.to_string_lossy().into_owned();
-        // Windows ネットワークでは、明示的に --metric allocated を選んだ場合を
-        // 除いて割当サイズを取得しない (サーバへの余計な往復を避ける)。
-        let alloc_collected =
-            metric == Metric::Allocated || !cfg!(windows) || profile_label != "network";
         App {
             root,
             root_display,
@@ -666,8 +663,12 @@ impl App {
         if self.shared_once_available() {
             available.push(Metric::SharedOnce);
         }
-        let current = available.iter().position(|&metric| metric == self.metric)?;
-        Some(available[(current + 1) % available.len()])
+        let current = available.iter().position(|&metric| metric == self.metric);
+        Some(match current {
+            Some(index) => available[(index + 1) % available.len()],
+            // 現在の指標が使えない結果 (走査失敗など) では先頭へ戻す。
+            None => available[0],
+        })
     }
 
     pub fn current_path(&self) -> String {
@@ -1891,6 +1892,7 @@ mod tests {
             RootKind::Local,
             "local".to_string(),
             Metric::Allocated,
+            true,
             false,
             Arc::new(Progress::new()),
             Arc::new(Control::new()),
@@ -1961,6 +1963,7 @@ mod tests {
             RootKind::Local,
             "local".to_string(),
             Metric::Allocated,
+            true,
             allow_delete,
             Arc::new(Progress::new()),
             Arc::new(Control::new()),
@@ -2371,6 +2374,7 @@ mod tests {
             "network".to_string(),
             Metric::Logical,
             false,
+            false,
             Arc::new(Progress::new()),
             Arc::new(Control::new()),
             2,
@@ -2419,6 +2423,15 @@ mod tests {
         });
         assert_eq!(app.metric, Metric::Logical);
         assert!(app.message.as_deref().unwrap_or("").contains("共有"));
+    }
+
+    #[test]
+    fn a_key_recovers_when_current_metric_is_unavailable() {
+        let mut app = test_app();
+        app.metric = Metric::SharedOnce;
+        app.scanning = false;
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.metric, Metric::Allocated);
     }
 
     #[test]

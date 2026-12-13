@@ -84,10 +84,7 @@ pub(crate) fn write_markdown(
         w,
         "| {} ({}) | {} |",
         t.total,
-        match opts.locale {
-            crate::locale::Locale::Ja => "見かけのサイズ",
-            crate::locale::Locale::En => "apparent size",
-        },
+        t.apparent_total,
         human_bytes(opts, root.total_logical)
     )?;
     writeln!(w, "| {} | {} |", t.file_count, count(root.file_count))?;

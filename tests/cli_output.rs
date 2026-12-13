@@ -733,6 +733,39 @@ fn shared_once_metric_requires_shared_blocks() {
 }
 
 #[test]
+fn shared_once_metric_reports_or_fails_without_zero() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a.bin"), vec![1u8; 4096]).unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let out = run_with(
+        &[("DSKR_LANG", "en")],
+        &[
+            &root,
+            "--no-tui",
+            "--shared-blocks",
+            "--metric",
+            "shared-once",
+            "--color",
+            "never",
+        ],
+    );
+
+    if out.status.success() {
+        let text = stdout(&out);
+        assert!(text.contains("Shared blocks (counted once)"), "{text}");
+        assert!(text.contains("Shared blocks:"), "{text}");
+    } else {
+        // 値を公開できない環境では 0 を表示せず終了コード 1 で失敗する。
+        assert_eq!(out.status.code(), Some(1), "{}", dump(&out));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("Could not publish shared-block values"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
 fn json_and_csv_stay_locale_independent() {
     // JSON / CSV は `--lang` で内容を変えない (B-05 / B-02 B案は L2-B で対応)。
     let dir = tempdir().unwrap();

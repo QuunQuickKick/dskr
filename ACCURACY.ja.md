@@ -16,6 +16,7 @@ dskr は次の2種類を別々に集計します。
 |---|---|---|
 | allocated (ディスク使用量) | 実際にディスク上で占有している量 | Unix: `st_blocks × 512` / Windows: 割当サイズ |
 | logical (見かけのサイズ) | ファイル長として見えるサイズ | ファイルのメタデータ上の長さ |
+| shared-once (実験的) | 走査対象内で clone / reflink の範囲を1回だけ計上した割当サイズ | Linux の `--shared-blocks` (FIEMAP)、baseline フォールバック |
 
 レポートの「合計」は `--metric` で選んだ方を使います。JSON / CSV には両方が
 入ります。実験的な `--metric shared-once` は `--shared-blocks` が必要で、
@@ -110,7 +111,10 @@ APFS のクローンや Btrfs / XFS の reflink は、複数ファイルが同�
 しており、それ以外のファイルシステムや未検証の構成では
 `shared_blocks_exact=false` になります。判定できないファイルを含む namespace
 は `own_alloc` 合計の baseline に戻り、`shared_blocks_baseline=true` になります。
-スキャン外の clone / snapshot は対象に含めません。
+スキャン外の clone / snapshot は対象に含めません。ノード単位の `shared_once`
+は共有範囲をパス順で最初のファイルへ配賦するため、走査対象の外や後続の
+サブツリーと共有している場合、そのサブツリーの値は自身の `allocated` より
+小さくなることがあります。サブツリー内だけの dedup ではありません。
 
 ## 6. ファイルシステム境界
 

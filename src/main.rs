@@ -448,6 +448,14 @@ fn resolve_metric(opt: MetricOpt, want_allocated: bool) -> Metric {
     }
 }
 
+/// allocated (ディスク使用量) を実際に収集するか。
+///
+/// Windows のネットワークプロファイルでは、明示的に必要とされた場合を除いて
+/// 取得しない (サーバへの余計な往復を避ける)。
+fn disk_usage_collected(want_allocated: bool, network: bool) -> bool {
+    !cfg!(windows) || want_allocated || !network
+}
+
 fn to_size_format(units: UnitSystemArg, unit: UnitArg) -> SizeFormat {
     let system = match units {
         UnitSystemArg::Iec => UnitSystem::Iec,
@@ -578,7 +586,7 @@ fn headless(
 ) -> Result<u32, StartupError> {
     let cfg_root = cfg.root.clone();
     let want_allocated = cfg.want_allocated;
-    let allocated_collected = !cfg!(windows) || want_allocated || !cfg.network;
+    let allocated_collected = disk_usage_collected(want_allocated, cfg.network);
     let outcome = run(cfg, progress, control);
     if cli.metric == MetricOpt::SharedOnce && !outcome.tree.shared_blocks.published {
         return Err(StartupError::SharedBlocksUnavailable);
@@ -748,11 +756,14 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         locale,
     )?;
 
+    // 収集済みかを engine 設定から一元的に決める (UI 側で再判定しない)。
+    let alloc_collected = disk_usage_collected(cfg.want_allocated, cfg.network);
     let mut app = App::new(
         root,
         kind,
         profile_label,
         metric,
+        alloc_collected,
         allow_delete,
         progress,
         control,

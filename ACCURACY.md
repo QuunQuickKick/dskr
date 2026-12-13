@@ -16,6 +16,7 @@ dskr counts the following two sizes separately.
 |---|---|---|
 | allocated (disk usage) | The amount actually occupied on disk | Unix: `st_blocks × 512` / Windows: allocation size |
 | logical (apparent size) | The size visible as the file length | The length in the file metadata |
+| shared-once (experimental) | Allocated size with clone / reflink extents counted once inside the scan | Linux `--shared-blocks` (FIEMAP), baseline fallback |
 
 The report's "Total" uses the one selected with `--metric`. JSON / CSV contain
 both. The experimental `--metric shared-once` requires `--shared-blocks`; it
@@ -118,7 +119,10 @@ change. Currently only Linux Btrfs single-device regular written extents are
 verified; other filesystems and unverified profiles report
 `shared_blocks_exact=false`. A namespace containing an unanalysable file falls
 back to the sum of `own_alloc` and sets `shared_blocks_baseline=true`. Clones or
-snapshots outside the scan are not included.
+snapshots outside the scan are not included. Per-node `shared_once` attributes
+each shared extent to the first file in path order, so a subtree that shares
+extents with files outside it can show less than its own `allocated`. It is not
+a subtree-local dedup.
 
 ## 6. Filesystem boundaries
 

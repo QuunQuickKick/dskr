@@ -59,10 +59,7 @@ pub(crate) fn write_report(
         t.threads_unit
     )?;
     let metric = opts.metric_label();
-    let apparent = match opts.locale {
-        crate::locale::Locale::Ja => "見かけのサイズ",
-        crate::locale::Locale::En => "apparent size",
-    };
+    let apparent = t.apparent_total;
     writeln!(
         w,
         "{}{} ({metric}) / {} ({apparent})",
