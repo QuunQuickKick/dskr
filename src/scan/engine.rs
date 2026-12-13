@@ -1099,7 +1099,7 @@ fn hardlink_groups_from_candidates(
 ///
 /// Unix の走査では allocated を最初に見たノードに持たせるため、走査後の
 /// 代表（パス順の先頭）と共有レコードのノードがずれる。代表に集まる
-/// レコードが1件だけのグループに限って付け替え、複数ある場合は会計の
+/// レコードが1件だけのグループに限って付け替え、複数ある場合は集計の
 /// 衝突を避けるため変更しない。
 fn align_shared_hardlink_records(
     records: &mut [SharedRecord],
