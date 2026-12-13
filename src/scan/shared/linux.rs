@@ -641,4 +641,33 @@ mod tests {
         };
         assert_eq!(ExtentIdentity::from(&a), ExtentIdentity::from(&b));
     }
+
+    #[test]
+    fn file_range_limit_is_enforced_during_collection() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.bin");
+        std::fs::write(&path, vec![0x5au8; 4096]).unwrap();
+        let md = std::fs::metadata(&path).unwrap();
+        let own_alloc = md.blocks().saturating_mul(512);
+        if own_alloc == 0 {
+            return;
+        }
+        let fs = LinuxFsInfo {
+            namespace: PhysicalNamespace::Linux {
+                st_dev: md.dev(),
+                fsid: [0; 2],
+            },
+            capability: SharedCapability::CanShare,
+            comparability: AddressSpaceComparability::Verified,
+            sectorsize: 4096,
+        };
+        match collect_file_ranges(&path, &md, &fs, own_alloc, 0) {
+            Err(SharedBlockStatus::ResourceLimitExceeded) => {}
+            // FIEMAP が使えない環境では上限以前に失敗するため対象外。
+            Err(_) => {}
+            Ok(_) => panic!("range limit was not enforced"),
+        }
+    }
 }
