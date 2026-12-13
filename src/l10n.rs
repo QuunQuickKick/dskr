@@ -50,6 +50,14 @@ pub fn delete_error_message(locale: Locale, path: &Path, error: &DeleteError) ->
                 format!("Deletion failed (the item was not deleted): {target}: {reason}")
             }
         },
+        DeleteState::PendingDelete => match locale {
+            Locale::Ja => {
+                format!("削除は保留中です。再走査してください: {target}: {reason}")
+            }
+            Locale::En => {
+                format!("Deletion is pending. Rescan: {target}: {reason}")
+            }
+        },
         DeleteState::Partial => match locale {
             Locale::Ja => format!("一部のみ削除されました。再走査してください: {target}: {reason}"),
             Locale::En => format!("Only part was deleted. Rescan: {target}: {reason}"),
@@ -462,6 +470,9 @@ fn en_status_detail(detail: DeleteStatusDetail) -> &'static str {
         DeleteStatusDetail::KindChanged => "The target's kind has changed",
         DeleteStatusDetail::SameFileId => {
             "The same FileId is still present (another handle may be open)"
+        }
+        DeleteStatusDetail::PendingDelete => {
+            "The deletion is pending, or another handle may be open"
         }
         DeleteStatusDetail::ReplacedFileId => "It has been replaced with a different FileId",
         DeleteStatusDetail::FileIdUnavailable => "The FileId cannot be obtained",
@@ -984,6 +995,13 @@ mod tests {
         let unknown = DeleteError::Unknown(DeleteReason::ThroughLink);
         let message = delete_error_message(Locale::En, path, &unknown);
         assert!(message.contains("Rescan"), "{message}");
+
+        let pending = DeleteError::Unknown(DeleteReason::DeleteStatusUnknown {
+            detail: DeleteStatusDetail::PendingDelete,
+        });
+        let message = delete_error_message(Locale::En, path, &pending);
+        assert!(message.contains("Deletion is pending"), "{message}");
+        assert!(message.contains("another handle"), "{message}");
     }
 
     #[test]

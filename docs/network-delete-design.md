@@ -75,22 +75,35 @@ Windows のハンドルベース削除でも、サーバーが返す FileId の�
 |---|---|
 | `Refused` | 削除要求前の検証で拒否 |
 | `RequestRejected` | 削除 API が要求を拒否 |
-| `RequestAccepted` | 削除 API が要求を受理 |
+| `RequestAccepted` | 削除 API が要求を受理 (内部状態) |
+| `PendingDelete` | 要求後に同じ FileId が残る / 共有違反等で完了を確認できない |
 | `ConfirmedDeleted` | 対象の削除を十分な根拠で確認 |
 | `Unknown` | 要求後に結果を確定できない |
 
-現行コードでは `DeleteState` の `Refused` / `Failed` / `Unknown` に対応させる。
-`RequestAccepted` と `ConfirmedDeleted` は内部の判断材料として扱い、成功表示は
-確認できるまで行わない。
+現行コードでは `DeleteState` の `Refused` / `Failed` / `PendingDelete` /
+`Unknown` に対応させる。`DeleteStatusDetail::SameFileId` と
+`DeleteStatusDetail::PendingDelete` は `PendingDelete` に、
+`KindChanged` / `ReplacedFileId` / `FileIdUnavailable` は `Unknown` に
+マップする。`RequestAccepted` は公開状態には出さず、成功表示は
+`ConfirmedDeleted` のときだけ行う。
+
+Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハンドルで行う。
+`ERROR_FILE_NOT_FOUND` だけを削除完了とし、`ERROR_PATH_NOT_FOUND` は親の
+差し替え・移動を含むため成功としない。アクセス拒否・共有違反・ロック違反は
+`PendingDelete` として扱う。
 
 ## 7. Phase 0〜2 の実装判断
 
 - Windows の通常ファイル削除は、既存の同一ハンドル検証を維持する。
+- Windows のハンドルベース削除と、パスベースのディレクトリ削除は、削除後に
+  新規ハンドルで対象の不在を確認する。特殊ファイルのパスベース削除は今回の
+  対象外とする。
 - Windows の空ディレクトリ削除は、NTFS では同一ハンドルで検証して
   disposition を設定する。
 - NTFS 以外のローカル FS は、走査時の FileId とハンドルの対応をまだ
   検証していないため、従来の非再帰 rmdir を能力選択として維持する。
   ハンドル削除の失敗後にこの経路へ切り替えるフォールバックは行わない。
+  Windows では非再帰 rmdir の成功後も新規ハンドルで状態を確認する。
 - `check_target` / `remove_target` は `DeleteCapabilities` を参照し、
   ネットワーク / 未知の環境を拒否する。Unix は削除時に `classify_fs` で
   再分類し、リンクは親ディレクトリのファイルシステムで判定する。

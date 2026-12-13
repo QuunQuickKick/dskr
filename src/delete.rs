@@ -25,7 +25,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 
 /// 再解析タグ。windows-sys の追加 feature を要求しないよう局所定義する。
@@ -43,6 +43,18 @@ const ERROR_BUSY: i32 = 170;
 /// Windows の書き込み保護ボリューム。
 #[cfg(windows)]
 const ERROR_WRITE_PROTECT: i32 = 19;
+/// 削除後の状態確認で「対象が存在しない」と判定するエラー。
+#[cfg(windows)]
+const ERROR_FILE_NOT_FOUND: i32 = 2;
+#[cfg(windows)]
+const ERROR_PATH_NOT_FOUND: i32 = 3;
+/// 削除保留中・共有違反・ロック違反。成功とは扱わない。
+#[cfg(windows)]
+const ERROR_ACCESS_DENIED: i32 = 5;
+#[cfg(windows)]
+const ERROR_SHARING_VIOLATION: i32 = 32;
+#[cfg(windows)]
+const ERROR_LOCK_VIOLATION: i32 = 33;
 
 /// OS のエラー情報 (`crate::oserror::OsError`)。削除の拒否・失敗理由のパラメータ
 /// として使う。生メッセージは JSON に出力しない。
@@ -52,12 +64,15 @@ pub use crate::oserror::OsError;
 ///
 /// - `Refused`: 安全性条件を満たさず、削除処理を実行していない。
 /// - `Failed`: 削除処理を実行したが、失敗を確認できた。
+/// - `PendingDelete`: 削除要求は受理されたが、対象が残っている / 他の
+///   ハンドルが開いているため完了を確認できない。
 /// - `Partial`: 複数対象のうち一部だけ削除された。0.5.x では発生しない。
 /// - `Unknown`: 削除指示後の状態を確定できない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteState {
     Refused,
     Failed,
+    PendingDelete,
     Partial,
     Unknown,
 }
@@ -233,6 +248,8 @@ pub enum DeleteStatusDetail {
     KindChanged,
     /// 同じ FileId が残っている (他のハンドルが開いている可能性)。
     SameFileId,
+    /// 削除は保留中、または共有違反で状態を確認できない。
+    PendingDelete,
     /// 別の FileId に置き換わっている。
     ReplacedFileId,
     /// FileId を取得できない。
@@ -245,6 +262,9 @@ impl DeleteStatusDetail {
             DeleteStatusDetail::KindChanged => "対象の種類が変わっています",
             DeleteStatusDetail::SameFileId => {
                 "同じ FileId が残っています (他のハンドルが開いている可能性があります)"
+            }
+            DeleteStatusDetail::PendingDelete => {
+                "削除は保留中、または他のハンドルが開いている可能性があります"
             }
             DeleteStatusDetail::ReplacedFileId => "別の FileId に置き換わっています",
             DeleteStatusDetail::FileIdUnavailable => "FileId を取得できません",
@@ -520,7 +540,14 @@ impl DeleteError {
             DeleteError::Refused(_) => DeleteState::Refused,
             DeleteError::Failed(_) => DeleteState::Failed,
             DeleteError::Partial(_) => DeleteState::Partial,
-            DeleteError::Unknown(_) => DeleteState::Unknown,
+            DeleteError::Unknown(reason) => match reason {
+                // 削除要求後に同じ FileId が残っている / 保留中と確認できた
+                // 場合は、単なる Unknown ではなく PendingDelete として扱う。
+                DeleteReason::DeleteStatusUnknown {
+                    detail: DeleteStatusDetail::SameFileId | DeleteStatusDetail::PendingDelete,
+                } => DeleteState::PendingDelete,
+                _ => DeleteState::Unknown,
+            },
         }
     }
 
@@ -817,9 +844,17 @@ pub fn remove_target(
     }
 
     match kind {
-        NodeKind::Dir => remove_empty_dir(&fs_path),
+        NodeKind::Dir | NodeKind::Blocked => remove_empty_dir_for_target(&fs_path, expected),
         NodeKind::File => fs::remove_file(&fs_path).map_err(map_remove_file_error),
-        NodeKind::Other | NodeKind::Blocked => remove_link_or_leaf(&fs_path, &md),
+        NodeKind::Other => {
+            // リンク追従の重複などで実ディレクトリが Other として残った場合も、
+            // Windows では空ディレクトリ削除の状態確認を通す。
+            #[cfg(windows)]
+            if !platform::is_reparse_point(&md) && md.file_type().is_dir() {
+                return remove_empty_dir_for_target(&fs_path, expected);
+            }
+            remove_link_or_leaf(&fs_path, &md)
+        }
     }
 }
 
@@ -835,6 +870,22 @@ fn remove_empty_dir(path: &Path) -> Result<(), DeleteError> {
         Err(e) if is_mount_busy(&e) => Err(DeleteError::refused(DeleteReason::MountBusy)),
         Err(e) => Err(map_remove_file_error(e)),
     }
+}
+
+/// 空ディレクトリ削除の結果を確認する。
+///
+/// Windows では `RemoveDirectoryW` が成功しても、他のハンドルが開いている
+/// 場合は delete-pending になることがある。そのため、削除後に新しい
+/// ハンドルで状態を確認する。Unix は `rmdir` の成功をそのまま完了とする。
+#[cfg(windows)]
+fn remove_empty_dir_for_target(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    remove_empty_dir(path)?;
+    verify_deleted_status(path, expected, false, Some(true))
+}
+
+#[cfg(not(windows))]
+fn remove_empty_dir_for_target(path: &Path, _expected: FileId) -> Result<(), DeleteError> {
+    remove_empty_dir(path)
 }
 
 fn map_remove_file_error(e: std::io::Error) -> DeleteError {
@@ -1067,41 +1118,107 @@ fn set_delete_disposition(handle: HANDLE) -> Result<(), u32> {
     }
 }
 
-/// `CloseHandle` 後の最終状態を best-effort で確認する。
+/// 削除後の状態確認で、対象パスを開けなかったときの分類。
 ///
-/// `NotFound` だけを削除完了とし、パスが残っている場合や状態を取得できない
-/// 場合は `Unknown` にする。削除指示後の別ハンドル待ち (pending delete) を
-/// 成功として扱わないための確認であり、TOCTOU を完全には排除しない。
+/// - 最終コンポーネントが存在しない (`ERROR_FILE_NOT_FOUND`) だけを削除完了と
+///   する。
+/// - 親パスが存在しない (`ERROR_PATH_NOT_FOUND`) は、親の差し替え・移動を
+///   含むため削除完了としない。
+/// - アクセス拒否・共有違反・ロック違反は pending delete として扱う。
+#[cfg(windows)]
+fn status_open_failure(code: u32) -> Result<(), DeleteError> {
+    match code as i32 {
+        ERROR_FILE_NOT_FOUND => Ok(()),
+        ERROR_PATH_NOT_FOUND => Err(DeleteError::unknown(DeleteReason::StatusCheckFailed {
+            source: OsError::from_raw(code),
+        })),
+        ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION => {
+            Err(DeleteError::unknown(DeleteReason::DeleteStatusUnknown {
+                detail: DeleteStatusDetail::PendingDelete,
+            }))
+        }
+        _ => Err(DeleteError::unknown(DeleteReason::StatusCheckFailed {
+            source: OsError::from_raw(code),
+        })),
+    }
+}
+
+/// 削除後の最終状態を、新しいハンドルで確認する。
+///
+/// - 対象パスを開いて `NotFound` の場合だけ削除完了とする。
+/// - 削除保留中・共有違反・ロック違反は `PendingDelete` として `Unknown` に
+///   する。成功とは扱わない。
+/// - 同じ FileId が残っている場合も `PendingDelete` として扱う。
+/// - 別の FileId・別の種類に変わっている場合は `Unknown` にする。
+///
+/// `symlink_metadata` の属性キャッシュに依存せず、新規ハンドルで確認する。
+/// TOCTOU を完全には排除しない。
 #[cfg(windows)]
 fn verify_deleted_status(
     fs_path: &Path,
     expected: FileId,
     expected_link_like: bool,
+    expected_dir: Option<bool>,
 ) -> Result<(), DeleteError> {
-    let md = match fs::symlink_metadata(fs_path) {
-        Ok(md) => md,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => {
-            return Err(DeleteError::unknown(DeleteReason::StatusCheckFailed {
-                source: OsError::from_io(&e),
-            }));
-        }
+    let wide = to_wide(fs_path);
+    // 通常ファイルにも OPEN_REPARSE_POINT を付けて、置換後のリンクを
+    // リンク自身として開き、種類の変化を検出できるようにする。
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
     };
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+        return status_open_failure(last_error());
+    }
+    let mut handle = DeleteHandle::new(raw);
 
-    let current_link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
-    let detail = if current_link_like != expected_link_like {
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(handle.raw(), &mut info) } == 0 {
+        let code = last_error();
+        let _ = handle.close();
+        return Err(DeleteError::unknown(DeleteReason::StatusCheckFailed {
+            source: OsError::from_raw(code),
+        }));
+    }
+
+    let current_link_like = info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    let current_dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+    let volume = info.dwVolumeSerialNumber as u64;
+    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
+    let current = if volume != 0 && index != 0 {
+        Some(FileId { volume, index })
+    } else {
+        None
+    };
+    let kind_changed = current_link_like != expected_link_like
+        || expected_dir.is_some_and(|dir| dir != current_dir);
+    let detail = if kind_changed {
         DeleteStatusDetail::KindChanged
     } else {
-        match platform::file_id(&md, fs_path, current_link_like) {
+        match current {
             Some(id) if id == expected => DeleteStatusDetail::SameFileId,
             Some(_) => DeleteStatusDetail::ReplacedFileId,
             None => DeleteStatusDetail::FileIdUnavailable,
         }
     };
 
-    Err(DeleteError::unknown(DeleteReason::DeleteStatusUnknown {
-        detail,
-    }))
+    match handle.close() {
+        Ok(()) => Err(DeleteError::unknown(DeleteReason::DeleteStatusUnknown {
+            detail,
+        })),
+        // 状態確認用の読み取りハンドルの解放失敗。削除用ハンドルの
+        // CloseFailed と混同せず、状態確認失敗として扱う。
+        Err(code) => Err(DeleteError::unknown(DeleteReason::StatusCheckFailed {
+            source: OsError::from_raw(code),
+        })),
+    }
 }
 
 /// Windows ローカル NTFS の通常ファイルを、同一ハンドルで検証して削除する。
@@ -1154,7 +1271,7 @@ fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteErro
     }
 
     match handle.close() {
-        Ok(()) => verify_deleted_status(&fs_path, expected, false),
+        Ok(()) => verify_deleted_status(&fs_path, expected, false, Some(false)),
         Err(code) => Err(DeleteError::unknown(DeleteReason::CloseFailed {
             source: OsError::from_raw(code),
         })),
@@ -1227,7 +1344,7 @@ fn remove_empty_dir_by_handle(path: &Path, expected: FileId) -> Result<(), Delet
     }
 
     match handle.close() {
-        Ok(()) => verify_deleted_status(&fs_path, expected, false),
+        Ok(()) => verify_deleted_status(&fs_path, expected, false, Some(true)),
         Err(code) => Err(DeleteError::unknown(DeleteReason::CloseFailed {
             source: OsError::from_raw(code),
         })),
@@ -1396,8 +1513,13 @@ fn remove_link_by_handle(
         }));
     }
 
+    let expected_dir = match recorded_kind {
+        NodeKind::File => Some(false),
+        NodeKind::Dir => Some(true),
+        NodeKind::Other | NodeKind::Blocked => None,
+    };
     match handle.close() {
-        Ok(()) => verify_deleted_status(&fs_path, expected, true),
+        Ok(()) => verify_deleted_status(&fs_path, expected, true, expected_dir),
         Err(code) => Err(DeleteError::unknown(DeleteReason::LinkCloseFailed {
             source: OsError::from_raw(code),
         })),
@@ -1524,6 +1646,18 @@ mod tests {
         let (id, _) = id_of(&victim);
 
         remove_empty_dir_by_handle(&victim, id).unwrap();
+        assert!(!victim.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn path_based_empty_directory_delete_is_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        let (id, _) = id_of(&victim);
+
+        remove_empty_dir_for_target(&victim, id).unwrap();
         assert!(!victim.exists());
     }
 
@@ -1761,10 +1895,31 @@ mod tests {
         // Windows の pending delete 等で使う詳細文言。OS 固有のテストは cfg で分岐する。
         let detail = DeleteStatusDetail::SameFileId.message();
         assert!(detail.contains("FileId"), "{detail}");
+        let detail = DeleteStatusDetail::PendingDelete.message();
+        assert!(detail.contains("保留"), "{detail}");
         assert_eq!(
             DeleteStatusDetail::KindChanged.message(),
             "対象の種類が変わっています"
         );
+    }
+
+    #[test]
+    fn pending_delete_details_map_to_pending_state() {
+        for detail in [
+            DeleteStatusDetail::SameFileId,
+            DeleteStatusDetail::PendingDelete,
+        ] {
+            let err = DeleteError::Unknown(DeleteReason::DeleteStatusUnknown { detail });
+            assert_eq!(err.state(), DeleteState::PendingDelete, "{detail:?}");
+        }
+        for detail in [
+            DeleteStatusDetail::KindChanged,
+            DeleteStatusDetail::ReplacedFileId,
+            DeleteStatusDetail::FileIdUnavailable,
+        ] {
+            let err = DeleteError::Unknown(DeleteReason::DeleteStatusUnknown { detail });
+            assert_eq!(err.state(), DeleteState::Unknown, "{detail:?}");
+        }
     }
 
     #[cfg(unix)]
@@ -2008,6 +2163,26 @@ mod tests {
             CreateHardLinkW, FileBasicInfo, FILE_ATTRIBUTE_ARCHIVE, FILE_BASIC_INFO,
             FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_WRITE_ATTRIBUTES,
         };
+
+        #[test]
+        fn status_open_errors_are_classified() {
+            assert!(status_open_failure(ERROR_FILE_NOT_FOUND as u32).is_ok());
+
+            let err = status_open_failure(ERROR_PATH_NOT_FOUND as u32).unwrap_err();
+            assert_eq!(err.state(), DeleteState::Unknown);
+
+            for code in [
+                ERROR_ACCESS_DENIED,
+                ERROR_SHARING_VIOLATION,
+                ERROR_LOCK_VIOLATION,
+            ] {
+                let err = status_open_failure(code as u32).unwrap_err();
+                assert_eq!(err.state(), DeleteState::PendingDelete, "{code}");
+            }
+
+            let err = status_open_failure(1234).unwrap_err();
+            assert_eq!(err.state(), DeleteState::Unknown);
+        }
 
         fn create_file_symlink(target: &Path, link: &Path) {
             std::os::windows::fs::symlink_file(target, link)
@@ -2669,6 +2844,7 @@ mod tests {
 
             let err = remove_target(&file, NodeKind::File, id, link_like, false).unwrap_err();
             assert!(matches!(err, DeleteError::Unknown(_)), "{err:?}");
+            assert_eq!(err.state(), DeleteState::PendingDelete);
             assert!(file.exists(), "pending delete のファイルが消えています");
 
             unsafe {
@@ -2690,6 +2866,7 @@ mod tests {
 
             let err = remove_target(&link, NodeKind::Other, id, link_like, false).unwrap_err();
             assert!(matches!(err, DeleteError::Unknown(_)), "{err:?}");
+            assert_eq!(err.state(), DeleteState::PendingDelete);
             assert!(
                 fs::symlink_metadata(&link).is_ok(),
                 "pending delete のリンクが消えています"
@@ -2718,6 +2895,7 @@ mod tests {
 
             let err = remove_target(&link, NodeKind::Dir, id, link_like, false).unwrap_err();
             assert!(matches!(err, DeleteError::Unknown(_)), "{err:?}");
+            assert_eq!(err.state(), DeleteState::PendingDelete);
             assert!(
                 fs::symlink_metadata(&link).is_ok(),
                 "pending delete のリンクが消えています"
