@@ -6,7 +6,7 @@ such as `du`.
 > Japanese: [ACCURACY.ja.md](ACCURACY.ja.md) · Overview: [README.md](README.md) ·
 > Usage: [USAGE.md](USAGE.md)
 
-Target version: 0.7.5
+Target version: 0.7.6
 
 ## 1. Two kinds of size
 
@@ -202,7 +202,7 @@ JSON example:
 ```json
 {
   "schema_version": 4,
-  "dskr_version": "0.7.5",
+  "dskr_version": "0.7.6",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
   "root_kind": "unc",

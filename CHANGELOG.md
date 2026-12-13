@@ -6,26 +6,54 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
-## [Unreleased]
+## [0.7.6](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.6) (2026-12-13)
 
 ### 追加
 
-- 実験的な `--shared-blocks` を追加しました。Linux の Btrfs / XFS reflink などで
-  共有ブロックを走査対象内で1回だけ計上し、JSON / CSV に
+- 実験的な `--shared-blocks` を追加しました。Linux の Btrfs などで clone /
+  reflink の共有ブロックを走査対象内で1回だけ計上し、JSON / CSV に
   `shared_blocks_once` (`schema_version` 4) とノード単位の `shared_once` を
-  追加します。`allocated` の値は変わりません。判定できない場合は baseline と
-  状態コードを公開します。
+  追加します。`allocated` の値は変わりません。
 - `--metric shared-once` と TUI の `a` キーによる切り替えを追加しました。
-  レポート / Markdown / HTML / TUI に共有ブロックの注記を表示します。
+  テキスト / Markdown / HTML レポートと TUI に共有ブロックの値と exact /
+  baseline の注記を表示します。
 - 検証済みの Linux Btrfs single-device profile（data profile single、mixed
   block group なし、非 zoned、sectorsize 4096、通常 written extent）で
-  `shared_blocks_exact=true` を公開するようにしました。それ以外の Btrfs
-  profile や optional / unknown のファイルシステムは baseline と `false` の
-  ままです（共有機能がない FS は従来どおり exact）。SquashFS と NTFS (ntfs3)
-  は内部 dedup があり得るため optional 扱いにしました。
-- 共有範囲の保持量に上限を設け、超過時は baseline に戻すようにしました。
-  ハードリンクの共有値はパス順の代表に揃え、削除後の再スキャン判定も
-  非共有ファイルを含めて行います。
+  `shared_blocks_exact=true` を公開します。それ以外の Btrfs profile や
+  optional / unknown のファイルシステムは baseline と `false` になります
+  （共有機能がない FS は従来どおり exact）。
+
+### 変更
+
+- SquashFS と NTFS (ntfs3) は内部 dedup があり得るため optional 扱いにし、
+  baseline / `shared_blocks_exact=false` にしました。
+- 共有範囲の per-file / 全体の保持量に上限を設け、超過時は baseline に
+  戻すようにしました。断片化した大量のファイルでもメモリ使用量を抑えます。
+- ハードリンクの `shared_once` は allocated の代表パスに揃え、削除後の
+  再スキャン判定を非共有ファイルにも広げました。
+- `--format tree` / `--format flat` は従来どおり生の一覧で、exact / baseline
+  のメタデータは表示しません。JSON / CSV と通常レポートで確認できます。
+
+### 修正
+
+- TUI で `--metric shared-once` が非 exact のとき、`!` 注記が消えて正確な
+  値に見える問題を修正しました。
+- HTML の Total カードに選択中の指標名を表示し、text / Markdown と揃えました。
+- 「判定不能」と baseline の説明を整理し、ファイルシステム種別や割当サイズを
+  取得できない場合は `shared_blocks_once=null` になることを明記しました。
+
+### 検証
+
+- WSL2 / Linux の Btrfs single-device で、full clone、partial rewrite、
+  subvolume 間 reflink を検証しました。検証当時の exact ゲートは `false`
+  でした。
+- CI の `shared-blocks-btrfs` で、exact=true と 4 テスト
+  （`--metric shared-once` の CLI / JSON を含む）が PASS しました。
+- CI の Linux / macOS / Windows、lint、MSRV、各パッケージ、Windows UNC が
+  PASS しました。
+- 未検証: XFS reflink、16 KiB sectorsize、multi-device / RAID、zoned、
+  実機 Linux / macOS / Windows での共有ブロック、走査中の Btrfs balance /
+  外部 dedupe。同一 FSID の Btrfs クローンイメージ同時マウントは前提外です。
 
 ## [0.7.5](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.5) (2026-12-13)
 
