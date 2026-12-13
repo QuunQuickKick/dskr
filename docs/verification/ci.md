@@ -1,5 +1,23 @@
 # CI
 
+## 2026-12-13 - 共有ブロックのメモリ上限とハードリンク帰属
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #32)
+- Run: `49111273081`
+- Commit: `779b1cf`
+- Result: 11 / 11 jobs PASS
+  - `shared-blocks-btrfs`: Btrfs 1 GiB loop image 上で 3 tests PASS。
+    `shared_blocks_exact=true` を維持
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`、
+    `lint`、`msrv`、各パッケージ、Windows UNC も PASS
+- Notes:
+  - FIEMAP extent の per-file / total 上限を追加し、超過時は baseline
+  - ハードリンクの `shared_once` を allocated の代表パスに揃えた
+  - Linux 専用 import を cfg 化し、Windows / macOS ターゲットの
+    `cargo check` が warning なし
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-13 - 共有ブロック会計の追加レビュー
 
 - Environment: GitHub Actions

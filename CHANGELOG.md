@@ -23,6 +23,9 @@
   profile や optional / unknown のファイルシステムは baseline と `false` の
   ままです（共有機能がない FS は従来どおり exact）。SquashFS と NTFS (ntfs3)
   は内部 dedup があり得るため optional 扱いにしました。
+- 共有範囲の保持量に上限を設け、超過時は baseline に戻すようにしました。
+  ハードリンクの共有値はパス順の代表に揃え、削除後の再スキャン判定も
+  非共有ファイルを含めて行います。
 
 ## [0.7.5](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.5) (2026-12-13)
 

@@ -123,8 +123,9 @@ optional/unknown filesystems report `shared_blocks_exact=false` and use a
 baseline. SquashFS and NTFS are treated as optional because they may
 deduplicate internally. Concurrent extent-map changes such as Btrfs balance or
 out-of-band dedupe during the scan are not detected; exact refers to a stable
-snapshot. A namespace containing an unanalysable file falls
-back to the sum of `own_alloc` and sets `shared_blocks_baseline=true`. Clones or
+snapshot. A namespace containing an unanalysable file, an unsupported
+extent, or an exceeded resource limit falls back to the sum of `own_alloc`
+and sets `shared_blocks_baseline=true`. Clones or
 snapshots outside the scan are not included. Per-node `shared_once` attributes
 each shared extent to the first file in path order, so a subtree that shares
 extents with files outside it can show less than its own `allocated`. It is not

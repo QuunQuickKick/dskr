@@ -85,5 +85,17 @@ fn hardlinks_are_not_double_counted_in_shared_once() {
                 .map(|values| values[out.tree.root as usize]),
             Some(value)
         );
+        let values = out.tree.shared_once.as_ref().unwrap();
+        let child = |name: &str| {
+            out.tree
+                .children(out.tree.root)
+                .iter()
+                .copied()
+                .find(|&idx| out.tree.name(idx) == std::ffi::OsStr::new(name))
+                .unwrap()
+        };
+        // 共有値はパス順の代表 (a.bin) に付き、追加リンク側は 0。
+        assert!(values[child("a.bin") as usize] > 0);
+        assert_eq!(values[child("b.bin") as usize], 0);
     }
 }
