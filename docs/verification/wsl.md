@@ -1,5 +1,34 @@
 # WSL
 
+## 2026-12-13 - `--shared-blocks` Btrfs 2 GiB loop ベンチマーク
+
+- Environment: WSL2 / Linux / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 threads / 15.5 GiB
+- Filesystem: Btrfs 2 GiB loop image (`/dev/loop0`)、single-device、
+  data profile single、mixed block group なし、sectorsize 4096、圧縮なし。
+  mount options は `rw,relatime,ssd,discard=async,space_cache=v2`
+- Privilege: root で loop mount、テストと計測は標準ユーザー
+- dskr: 0.7.6 static musl release
+  (SHA-256 `a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`)
+- Command: `sudo bash scripts/bench-shared-blocks.sh --binary <dskr> --commit v0.7.6`
+- Result: PASS
+  - Btrfs tests 4 件 PASS (full clone / partial rewrite / subvolume / CLI metric)
+  - preflight: exact=true、baseline=false、shared_once < allocated、
+    root の per-node 合計一致、plain と shared の allocated / logical 不変
+  - small-clones (10,000 × 16 KiB、50% clone): report は plain 24 ms /
+    1.9 MiB から shared 45 ms / 2.1 MiB、CPU 0.03 s から 0.07 s。
+    JSON は plain 24 ms から shared / shared-once 47 ms
+  - large-clones (8 × 64 MiB) と partial-rewrite (4 × 64 MiB + 4 KiB) は
+    18〜19 ms。8/4 ファイルでは 10 ms 間隔の RSS サンプリング分解能以下で、
+    性能差は判定しない (正しさの確認が目的)
+  - ext4 参考 (10,000 × 16 KiB): plain / shared / shared-once は
+    23 ms / 1.9 MiB
+- Not run: 実機 Linux / macOS / Windows、XFS reflink、16 KiB sectorsize、
+  multi-device / RAID、zoned、走査中の Btrfs balance / 外部 dedupe
+- Limitations: ext4 上の loop image、WSL2 kernel、warm cache。ログと生 TSV は
+  リポジトリ外に置き、コミットしない
+- Logs: not committed
+
 ## 2026-12-13 - `--shared-blocks` Btrfs single-device 実機検証
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

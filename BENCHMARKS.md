@@ -18,7 +18,7 @@ environment-dependent.
 | 2026-12-13 | 7 filesystems × 6 fixture patterns (1,000–10,000 files) | dskr 0.7.4: 23–47 ms at 10k on vfat/exFAT/XFS/Btrfs (1 KiB); ntfs-3g 752 ms; on ntfs-3g dua 577 ms, gdu 921 ms, du 1,266 ms |
 | 2026-12-13 | 1,000,000 files, 0 B (warm cache, Windows 11 NTFS) | dskr 0.7.4: 14.3 s / 96 MiB; gdu 6.0.0: 249 ms / 35 MiB; dua 3.1.1: 126 ms / 69 MiB |
 | 2026-12-13 | 1,000,000 files, 0 B and 1 KiB (Windows 11 NTFS, dskr 0.7.5 native directory enumeration) | dskr 0.7.5: 409 ms / 99 MiB (0 B), 442 ms / 122 MiB (1 KiB); gdu 6.0.0: 248–250 ms / 34–35 MiB; dua 3.1.1: 125 ms / 70 MiB |
-| 2026-12-13 | 10,000 × 16 KiB (warm cache, Linux ext4) | dskr 0.7.6: plain 23 ms / 2.8 MiB; `--shared-blocks` 23 ms / 2.8 MiB; `--metric shared-once` 23 ms / 2.9 MiB |
+| 2026-12-13 | 10,000 × 16 KiB (warm cache, Linux ext4) | dskr 0.7.6: plain 23 ms / 1.9 MiB; `--shared-blocks` 23 ms / 1.9 MiB; `--metric shared-once` 23 ms / 1.9 MiB |
 
 ## Comparison run on 2026-12-12 (v0.7.4)
 
@@ -349,16 +349,17 @@ dskr 0.7.6 static musl release (`dskr-0.7.6-linux-x86_64`, SHA-256
 
 | Format | Variant | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
-| report | plain | 23 | 2.8 | 0.03 |
-| report | `--shared-blocks` | 23 | 2.8 | 0.03 |
-| json | plain | 23 | 2.8 | 0.03 |
-| json | `--shared-blocks` | 23 | 2.8 | 0.03 |
-| json | `--metric shared-once` | 23 | 2.9 | 0.02 |
+| report | plain | 23 | 1.9 | 0.02 |
+| report | `--shared-blocks` | 23 | 1.9 | 0.02 |
+| json | plain | 23 | 1.9 | 0.03 |
+| json | `--shared-blocks` | 23 | 1.9 | 0.03 |
+| json | `--metric shared-once` | 23 | 1.9 | 0.03 |
 
 The non-sharing ext4 path does not call FIEMAP; the difference is within the
 run-to-run noise. This confirms that the feature does not change
 `allocated` / `logical`, and that the record / JSON fields add no measurable
-cost at this size.
+cost at this size. RSS is sampled every 10 ms and varied between about 1.9 and
+2.8 MiB across runs.
 
 ### Btrfs reference
 
@@ -389,8 +390,36 @@ Fixtures:
 schema/output path (plain / shared / shared-once). Variants rotate within each
 repetition to reduce order effects.
 
-> The WSL2 loop reference table is recorded after the sudo run. Do not compare
-> CI smoke numbers with this table.
+Reference run on 2026-12-13: WSL2 / kernel `6.18.58.1-microsoft-standard-WSL2`
+/ 12 threads / 15.5 GiB / Btrfs 2 GiB loop image (`fs=/dev/loop0`, single
+device, data profile single, no mixed groups, 4096-byte sectorsize, no
+compression) / warm cache / 5-run medians / 1 warmup / dskr 0.7.6 static musl
+release (SHA-256
+`a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`).
+
+| Scenario | Format | Variant | wall (ms) | max RSS (MiB) | CPU (s) |
+|---|---|---|---:|---:|---:|
+| small-clones | report | plain | 24 | 1.9 | 0.03 |
+| small-clones | report | `--shared-blocks` | 45 | 2.1 | 0.07 |
+| small-clones | json | plain | 24 | 1.8 | 0.03 |
+| small-clones | json | `--shared-blocks` | 47 | 2.1 | 0.16 |
+| small-clones | json | `--metric shared-once` | 47 | 2.1 | 0.16 |
+| large-clones | report/json | plain / shared / shared-once | 18–19 | 0.0* | 0.00 |
+| partial-rewrite | report/json | plain / shared / shared-once | 18 | 0.0* | 0.00 |
+
+\* RSS is sampled every 10 ms. The 8-file / 4-file scans are shorter than the
+sampling interval; `0.0` means below resolution, not zero memory. Their purpose
+is correctness and large-extent / partial-rewrite coverage, not a resolved
+performance comparison.
+
+The meaningful overhead is the many-file case: `--shared-blocks` roughly
+doubles wall time (24 → 45–47 ms) and increases CPU (0.03 → 0.07–0.16 s) and
+RSS (1.8–1.9 → 2.1 MiB) because it calls FIEMAP per file and keeps extent
+ranges. The JSON path is slightly higher than report due to the `shared_once`
+fields.
+
+> CI smoke numbers are not reference values. The WSL2 run above is the
+> reference; preliminary CI output only verifies the harness and exactness.
 
 Limitations: loop image on ext4, WSL2 kernel, warm cache, no concurrent Btrfs
 balance / dedupe, no XFS comparison, and no real Linux / macOS / Windows
