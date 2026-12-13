@@ -599,6 +599,10 @@ fn en_startup_warning(warning: &StartupWarning) -> String {
         StartupWarning::MaxNodesClamped { max } => {
             format!("--max-nodes is limited to {max}")
         }
+        StartupWarning::PauseOnStartIgnored => {
+            "--pause-on-start is TUI-only and was ignored (headless output cannot be resumed)"
+                .into()
+        }
     }
 }
 

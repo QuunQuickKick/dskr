@@ -102,7 +102,7 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 
 | Option | Content | Windows | macOS | Linux / Unix | Notes |
 |---|---|:---:|:---:|:---:|---|
-| `--pause-on-start` | Start paused | ○ | ○ | ○ | TUI only |
+| `--pause-on-start` | Start paused | ○ | ○ | ○ | TUI only (ignored with a warning in headless output) |
 | `--allow-delete` | Allow deletion in the TUI | ○ | ○ | ○ | Confirmed, permanent deletion. Files / empty folders. TUI only |
 | `--allow-recursive-delete` | Allow recursive deletion of non-empty folders | ○ | ○ | ○ | Requires `--allow-delete`. TUI only. OS-standard recursive delete; dangerous |
 | `--lang` | Display language | ○ | ○ | ○ | `en` / `ja` |
@@ -463,7 +463,8 @@ dskr /data --max-entries-per-sec 500 --threads 1
 dskr /data --load low --max-entries-per-sec 500
 ```
 
-`--pause-on-start` lets you confirm in the TUI before resuming the scan.
+`--pause-on-start` lets you confirm in the TUI before resuming the scan. In
+headless output it is ignored with a warning.
 
 ## 8. Deletion (`--allow-delete`)
 

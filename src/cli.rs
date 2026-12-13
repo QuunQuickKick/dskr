@@ -374,7 +374,7 @@ pub struct Cli {
     #[arg(short = 'n', long)]
     pub no_tui: bool,
 
-    /// 走査を一時停止状態で開始 (TUI で Space により再開)
+    /// 走査を一時停止状態で開始 (TUI 専用。画面なし出力では警告付きで無視)
     #[arg(long)]
     pub pause_on_start: bool,
 
@@ -524,7 +524,7 @@ fn en_arg_help(id: &str) -> Option<&'static str> {
         "csv" => Some("Output destination for the CSV report (alias for --format csv)"),
         "top" => Some("Top N entries (0 = unlimited). Used by the entry counts of report/tree/flat"),
         "no_tui" => Some("Print results to stdout without the TUI (default: report)"),
-        "pause_on_start" => Some("Start the scan paused (resume with Space in the TUI)"),
+        "pause_on_start" => Some("Start the scan paused (TUI only; ignored with a warning in headless output)"),
         // 安全情報は翻訳で弱めない。「TUI 専用」「空ディレクトリのみ」を必ず含める。
         "allow_delete" => Some(
             "Allow deleting selected items in the TUI only (confirmed, permanent deletion; empty directories only; disabled by default)",

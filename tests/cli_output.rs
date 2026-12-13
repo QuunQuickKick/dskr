@@ -88,6 +88,35 @@ fn default_headless_is_report_and_largest_first() {
 }
 
 #[test]
+fn pause_on_start_is_ignored_with_headless_output() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("file"), b"x").unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let out = run_with(
+        &[("DSKR_LANG", "en")],
+        &[
+            &root,
+            "--lang",
+            "en",
+            "--color",
+            "never",
+            "--no-tui",
+            "--pause-on-start",
+            "--format",
+            "report",
+        ],
+    );
+    assert!(out.status.success(), "{}", dump(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("--pause-on-start is TUI-only"),
+        "warning missing: {}",
+        dump(&out)
+    );
+    assert!(!stdout(&out).trim().is_empty(), "{}", dump(&out));
+}
+
+#[test]
 fn json_flag_alone_is_headless_and_writes_file() {
     let dir = tempdir().unwrap();
     make_tree(dir.path());

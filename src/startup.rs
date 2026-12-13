@@ -145,6 +145,8 @@ pub enum StartupWarning {
     ThreadsClamped { max: u32 },
     /// `--max-nodes` を上限に制限した。
     MaxNodesClamped { max: u32 },
+    /// `--pause-on-start` は画面なし出力では使用できないため無視した。
+    PauseOnStartIgnored,
 }
 
 impl StartupWarning {
@@ -161,6 +163,7 @@ impl StartupWarning {
             }
             StartupWarning::ThreadsClamped { .. } => "threads_clamped",
             StartupWarning::MaxNodesClamped { .. } => "max_nodes_clamped",
+            StartupWarning::PauseOnStartIgnored => "pause_on_start_ignored",
         }
     }
 
@@ -184,6 +187,10 @@ impl StartupWarning {
             }
             StartupWarning::MaxNodesClamped { max } => {
                 format!("--max-nodes は {max} に制限します")
+            }
+            StartupWarning::PauseOnStartIgnored => {
+                "--pause-on-start は TUI 専用のため無視します (画面なし出力では一時停止できません)"
+                    .into()
             }
         }
     }
@@ -267,5 +274,12 @@ mod tests {
             source: OsError::new(None, "x"),
         });
         assert_eq!(error.code(), "output_stdout_failed");
+    }
+
+    #[test]
+    fn pause_on_start_warning_describes_tui_only() {
+        let warning = StartupWarning::PauseOnStartIgnored;
+        assert_eq!(warning.code(), "pause_on_start_ignored");
+        assert!(warning.message().contains("TUI 専用"));
     }
 }
