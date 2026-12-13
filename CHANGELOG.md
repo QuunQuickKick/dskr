@@ -17,6 +17,10 @@
   状態コードを公開します。
 - `--metric shared-once` と TUI の `a` キーによる切り替えを追加しました。
   レポート / Markdown / HTML / TUI に共有ブロックの注記を表示します。
+- 検証済みの Linux Btrfs single-device profile（data profile single、mixed
+  block group なし、sectorsize 4096、通常 written extent）で
+  `shared_blocks_exact=true` を公開するようにしました。それ以外の
+  profile は `false` と baseline のままです。
 
 ## [0.7.5](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.5) (2026-12-13)
 

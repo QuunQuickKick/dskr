@@ -32,6 +32,9 @@ const OVERLAYFS_SUPER_MAGIC: u64 = 0x794C_7630;
 
 const BTRFS_IOCTL_MAGIC: u32 = 0x94;
 const BTRFS_FSID_SIZE: usize = 16;
+/// 検証済みの Btrfs sectorsize。mkfs.btrfs の既定値で、WSL2 / CI の
+/// loop image と実機検証で使った値。16 KiB などは未検証として扱う。
+const BTRFS_VERIFIED_SECTORSIZE: u32 = 4096;
 const BTRFS_FEATURE_INCOMPAT_MIXED_GROUPS: u64 = 1 << 2;
 const BTRFS_BLOCK_GROUP_DATA: u64 = 1 << 0;
 const BTRFS_BLOCK_GROUP_PROFILE_MASK: u64 =
@@ -182,7 +185,11 @@ pub fn classify_fs(path: &Path, md: &Metadata) -> Option<LinuxFsInfo> {
                 info.namespace = PhysicalNamespace::LinuxBtrfs {
                     btrfs_fsid: profile.fsid,
                 };
-                if profile.num_devices == 1 && profile.data_single && !profile.mixed {
+                if profile.num_devices == 1
+                    && profile.data_single
+                    && !profile.mixed
+                    && profile.sectorsize == BTRFS_VERIFIED_SECTORSIZE
+                {
                     info.comparability = AddressSpaceComparability::Verified;
                 }
             }
