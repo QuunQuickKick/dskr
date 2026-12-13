@@ -1124,6 +1124,7 @@ fn finalize_shared(
         return;
     }
     values.resize(tree.nodes.len(), 0);
+    let mut shared_nodes = Vec::new();
 
     let mut total = Some(0u64);
     let mut exact = true;
@@ -1170,6 +1171,7 @@ fn finalize_shared(
         if needs_baseline {
             baseline = true;
             exact = false;
+            shared_nodes.extend(group.iter().map(|record| record.node));
             let status = failure.unwrap_or(SharedBlockStatus::UnverifiedAddressSpace);
             statuses.push(status);
             let mut sum = 0u64;
@@ -1215,6 +1217,7 @@ fn finalize_shared(
         if let Some(status) = input_failure {
             baseline = true;
             exact = false;
+            shared_nodes.extend(group.iter().map(|record| record.node));
             statuses.push(status);
             let mut sum = 0u64;
             let mut ok = true;
@@ -1257,6 +1260,7 @@ fn finalize_shared(
         exact &= computed.result.exact;
         baseline |= computed.result.baseline;
         statuses.extend(computed.result.statuses.iter().copied());
+        shared_nodes.extend(computed.shared_nodes.iter().copied());
         for (node, value) in computed.per_node {
             values[node as usize] = value;
         }
@@ -1280,6 +1284,15 @@ fn finalize_shared(
     statuses.sort_unstable();
     statuses.dedup();
     let published = total.is_some();
+    if !published {
+        shared_nodes.clear();
+        for group in groups.values() {
+            shared_nodes.extend(group.iter().map(|record| record.node));
+        }
+    }
+    shared_nodes.sort_unstable();
+    shared_nodes.dedup();
+    tree.shared_nodes = shared_nodes;
     tree.shared_blocks = SharedBlockSummary {
         applied: true,
         published,

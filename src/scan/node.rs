@@ -234,6 +234,8 @@ pub struct Tree {
     pub shared_blocks: crate::scan::shared::SharedBlockSummary,
     /// ノード単位の `shared_once`。`--shared-blocks` 適用時だけ設定する。
     pub shared_once: Option<Vec<u64>>,
+    /// 共有範囲を持つノード。削除後の再スキャン判定に使う。
+    pub shared_nodes: Vec<u32>,
 }
 
 impl Tree {
@@ -251,6 +253,7 @@ impl Tree {
             id_links: Vec::new(),
             shared_blocks: crate::scan::shared::SharedBlockSummary::disabled(),
             shared_once: None,
+            shared_nodes: Vec::new(),
         }
     }
 

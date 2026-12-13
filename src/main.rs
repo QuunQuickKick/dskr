@@ -767,6 +767,11 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
                 app.fail_recursive_delete_start(e);
             }
         }
+        if app.take_rescan_request() {
+            if let Err(e) = begin_rescan(&mut app, cfg.clone(), tx.clone(), locale) {
+                app.fail(e);
+            }
+        }
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 WorkerMsg::ScanDone(out) => app.finish(*out),
