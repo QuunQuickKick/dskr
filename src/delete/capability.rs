@@ -5,6 +5,10 @@
 //! ない限り許可しない。このモジュールは判定の材料だけを持ち、実際の
 //! プラットフォーム別削除は `crate::delete` 側で行う。
 
+use std::path::Path;
+
+use crate::scan::platform;
+
 /// スキャン時と削除時で共有する FileId の取得源。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdentitySource {
@@ -118,6 +122,50 @@ impl DeleteCapabilities {
         }
     }
 
+    /// 識別方式も信頼根拠も特定できない環境。削除は拒否する。
+    pub const fn unknown_unverified() -> Self {
+        Self {
+            identity_source: IdentitySource::Unknown,
+            identity_trust: IdentityTrust::Unverified,
+            file_delete: OperationPolicy::Denied,
+            empty_dir_delete: OperationPolicy::Denied,
+            scope: CapabilityScope::Unknown,
+        }
+    }
+
+    /// 対象パスの現在の能力。
+    ///
+    /// Windows は UNC / ネットワークドライブを拒否する。Unix は削除時に
+    /// ファイルシステムを再分類し、ローカルと確認できた場合だけ許可する。
+    /// リンクはリンク自身が属する親ディレクトリのファイルシステムで判定する。
+    #[cfg(windows)]
+    pub fn for_target(path: &Path, _link_like: bool) -> Self {
+        if platform::is_network_path(path) {
+            Self::network_unverified()
+        } else {
+            Self::local()
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn for_target(path: &Path, link_like: bool) -> Self {
+        let check = if link_like {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        match platform::classify_fs(check).class {
+            platform::FsClass::Local => Self::local(),
+            platform::FsClass::Network => Self::network_unverified(),
+            platform::FsClass::Unknown => Self::unknown_unverified(),
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn for_target(_path: &Path, _link_like: bool) -> Self {
+        Self::unknown_unverified()
+    }
+
     /// 指定した操作の許可状態。
     pub const fn policy(&self, operation: DeleteOperation) -> OperationPolicy {
         match operation {
@@ -194,5 +242,41 @@ mod tests {
         assert!(IdentityTrust::VerifiedProfile.allows_delete());
         assert!(!IdentityTrust::SessionConsistentOnly.allows_delete());
         assert!(!IdentityTrust::Unverified.allows_delete());
+    }
+
+    #[test]
+    fn unknown_capabilities_deny_delete() {
+        let caps = DeleteCapabilities::unknown_unverified();
+        assert_eq!(caps.scope, CapabilityScope::Unknown);
+        assert_eq!(caps.identity_source, IdentitySource::Unknown);
+        assert!(!caps.allows(DeleteOperation::File));
+        assert!(!caps.allows(DeleteOperation::EmptyDir));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_target_capability_is_approved() {
+        let dir = tempfile::tempdir().unwrap();
+        let caps = DeleteCapabilities::for_target(dir.path(), false);
+        assert!(caps.allows(DeleteOperation::File));
+        assert!(caps.allows(DeleteOperation::EmptyDir));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_target_capability_is_unverified() {
+        let caps = DeleteCapabilities::for_target(Path::new(r"\\server\share"), false);
+        assert_eq!(caps.scope, CapabilityScope::NetworkShare);
+        assert!(!caps.allows(DeleteOperation::File));
+        assert!(!caps.allows(DeleteOperation::EmptyDir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_target_capability_matches_platform_classification() {
+        let dir = tempfile::tempdir().unwrap();
+        let caps = DeleteCapabilities::for_target(dir.path(), false);
+        let local = platform::classify_fs(dir.path()).class == platform::FsClass::Local;
+        assert_eq!(caps.allows(DeleteOperation::File), local);
     }
 }

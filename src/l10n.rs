@@ -286,6 +286,10 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
         DeleteReason::NetworkDeleteDisabled => {
             "Network deletion is disabled in this version".into()
         }
+        DeleteReason::CapabilityUnavailable => {
+            "Deletion capability cannot be verified in this environment; deletion was aborted"
+                .into()
+        }
         DeleteReason::FileIdUnavailable => {
             "The file identity of the target cannot be obtained; deletion was aborted".into()
         }
@@ -919,6 +923,7 @@ mod tests {
             (DeleteReason::ThroughLink, "through a link"),
             (DeleteReason::ScanFileIdMissing, "file identity"),
             (DeleteReason::NetworkDeleteDisabled, "Network deletion"),
+            (DeleteReason::CapabilityUnavailable, "capability"),
             (DeleteReason::Replaced, "replaced"),
             (DeleteReason::NotEmpty, "not empty"),
             (

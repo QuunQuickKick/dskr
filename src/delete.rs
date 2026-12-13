@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::protected;
 use crate::scan::node::{FileId, NodeKind};
 use crate::scan::platform;
+use capability::{CapabilityScope, DeleteCapabilities, DeleteOperation};
 
 #[cfg(windows)]
 use std::ffi::c_void;
@@ -79,6 +80,8 @@ pub enum DeleteReason {
     ScanFileIdMissing,
     /// ネットワーク上の削除はこのバージョンでは有効化されていない。
     NetworkDeleteDisabled,
+    /// この環境では削除能力を確認できない。
+    CapabilityUnavailable,
     /// 現在のファイル識別情報を取得できない。
     FileIdUnavailable,
     /// 走査時から対象が置き換わっている。
@@ -262,6 +265,7 @@ impl DeleteReason {
             DeleteReason::StatFailed { .. } => "stat_failed",
             DeleteReason::ScanFileIdMissing => "scan_file_id_missing",
             DeleteReason::NetworkDeleteDisabled => "network_delete_disabled",
+            DeleteReason::CapabilityUnavailable => "capability_unavailable",
             DeleteReason::FileIdUnavailable => "file_id_unavailable",
             DeleteReason::Replaced => "replaced",
             DeleteReason::BecameLink => "became_link",
@@ -330,6 +334,9 @@ impl DeleteReason {
             }
             DeleteReason::NetworkDeleteDisabled => {
                 "ネットワーク上の削除はこのバージョンでは無効化されています".into()
+            }
+            DeleteReason::CapabilityUnavailable => {
+                "この環境では削除能力を確認できないため、削除を中止しました".into()
             }
             DeleteReason::FileIdUnavailable => {
                 "削除対象のファイル識別情報を取得できないため、削除を中止しました".into()
@@ -600,6 +607,31 @@ pub(crate) fn is_hidden_target(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 種別に対応する削除操作。リンク / 特殊ファイルは通常ファイルと同じ
+/// 葉ノード削除として扱う。
+fn operation_for_kind(kind: NodeKind) -> DeleteOperation {
+    match kind {
+        NodeKind::File | NodeKind::Other => DeleteOperation::File,
+        NodeKind::Dir | NodeKind::Blocked => DeleteOperation::EmptyDir,
+    }
+}
+
+/// 現在の能力で指定操作を許可してよいか確認する。
+///
+/// ネットワーク / 未知の環境は、対象が存在し ID が一致していても拒否する。
+fn ensure_capability(path: &Path, kind: NodeKind, link_like: bool) -> Result<(), DeleteError> {
+    let capabilities = DeleteCapabilities::for_target(path, link_like);
+    if capabilities.allows(operation_for_kind(kind)) {
+        return Ok(());
+    }
+    let reason = if capabilities.scope == CapabilityScope::NetworkShare {
+        DeleteReason::NetworkDeleteDisabled
+    } else {
+        DeleteReason::CapabilityUnavailable
+    };
+    Err(DeleteError::refused(reason))
+}
+
 /// 削除前の検証だけを行い、実際に削除する種別を返す。
 ///
 /// 走査時の ID と現在の ID が一致しない場合、どちらかが取得できない場合は
@@ -619,7 +651,9 @@ pub fn check_target(
     if platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
-    verify_target(path, kind, expected, expected_link_like).map(|(kind, _)| kind)
+    let (effective, _) = verify_target(path, kind, expected, expected_link_like)?;
+    ensure_capability(path, effective, expected_link_like)?;
+    Ok(effective)
 }
 
 /// 対象を検証し、削除に使う種別とメタデータを返す。
@@ -734,6 +768,7 @@ pub fn remove_target(
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
     let (kind, md) = verify_target(path, kind, expected, expected_link_like)?;
+    ensure_capability(path, kind, expected_link_like)?;
 
     // Phase 2-C: Windows のリンク / ジャンクションは、リンク自身の
     // ハンドルを開いて検証・削除する。リンク先は開かない。
@@ -755,13 +790,10 @@ pub fn remove_target(
     // 能力選択として使う。ハンドル削除の失敗後にこの経路へ切り替えるのでは
     // ない (フォールバック禁止)。
     #[cfg(windows)]
-    if matches!(kind, NodeKind::Dir | NodeKind::Blocked) {
-        if platform::is_network_path(path) {
-            return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
-        }
-        if platform::filesystem_name(path).is_some_and(|name| name.eq_ignore_ascii_case("NTFS")) {
-            return remove_empty_dir_by_handle(path, expected);
-        }
+    if matches!(kind, NodeKind::Dir | NodeKind::Blocked)
+        && platform::filesystem_name(path).is_some_and(|name| name.eq_ignore_ascii_case("NTFS"))
+    {
+        return remove_empty_dir_by_handle(path, expected);
     }
 
     // 再解析ポイントが通常のディレクトリ経路に流れ込んだ場合は削除しない。
@@ -1695,6 +1727,10 @@ mod tests {
         assert_eq!(
             DeleteReason::NetworkDeleteDisabled.code(),
             "network_delete_disabled"
+        );
+        assert_eq!(
+            DeleteReason::CapabilityUnavailable.code(),
+            "capability_unavailable"
         );
 
         let missing = dir.path().join("missing.txt");
