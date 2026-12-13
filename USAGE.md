@@ -90,8 +90,8 @@ Meaning of the symbols:
 | `-U`, `--unit` | Display unit | ○ | ○ | ○ | Default `auto` |
 | `-a`, `--ascii` | ASCII tree borders | ○ | ○ | ○ | |
 | `-C`, `--color` | Coloring | ○ | ○ | ○ | Windows `auto` only on color-capable terminals such as Windows Terminal |
-| `-J`, `--json` | Additional JSON output | ○ | ○ | ○ | Alias of `--format json` |
-| `-c`, `--csv` | Additional CSV output | ○ | ○ | ○ | Alias of `--format csv` |
+| `-J`, `--json` | Additional JSON output | ○ | ○ | ○ | Additional file in the same format as `--format json` |
+| `-c`, `--csv` | Additional CSV output | ○ | ○ | ○ | Additional file in the same format as `--format csv` |
 | `-t`, `--top` | Top N items | ○ | ○ | ○ | `0` is unlimited |
 | `-n`, `--no-tui` | Headless output | ○ | ○ | ○ | Default is the summary report |
 
@@ -335,9 +335,11 @@ dskr /var --no-tui --json out.json --csv out.csv
 - `--output -` or omitting it writes to standard output.
 - When `--output` specifies a file, an existing file is overwritten. Use the TUI
   export (`e`) if you do not want to overwrite.
-- Specifying `--format` / `--json` / `--csv` enables headless output.
-- `--json` / `--csv` write files and are aliases of `--format json` /
-  `--format csv`.
+- Specifying `--format` / `--output` / `--json` / `--csv` / `--top` enables
+  headless output.
+- `--json` / `--csv` write additional files in the same formats as
+  `--format json` / `--format csv`. They are separate outputs and can be
+  combined with another primary format.
 - `--top 0` is unlimited. Be careful with huge output.
 - `--depth` is measured from the root as 0.
 - `--format json` and `--json`, and `--format csv` and `--csv`, cannot be
@@ -384,8 +386,9 @@ dskr \\fileserver\share --load low --max-entries-per-sec 500
 
 - `--profile auto` (default) detects UNC / network drives.
 - In the network profile, file identities are not collected even with
-  `--allow-delete`, so deletion is unavailable. The same applies to UNC /
-  network drives even when `--profile local` is specified.
+  `--allow-delete`, so normal deletion is unavailable. The same applies to UNC /
+  network drives even when `--profile local` is specified. Recursive deletion
+  remains available with warnings (see §8).
 - Over the network, apparent size is the default. Switch with
   `--metric allocated` (in the Windows network profile, the `a` key cannot
   switch unless `--metric allocated` is specified).
@@ -409,21 +412,21 @@ dskr /mnt/nas --profile network --local-only
 - `--profile auto` normally treats paths as local. For NFS / SMB and similar
   mounts, specify `--profile network` explicitly.
 - `--local-only` avoids access to network filesystems detected by the OS.
-- In the network profile, file identities are not collected, so TUI deletion is
-  unavailable.
+- In the network profile, file identities are not collected, so normal TUI
+  deletion is unavailable. Recursive deletion remains available with warnings.
 - Even without `--profile network`, network mounts under a local filesystem are
   detected and identities are not collected below them.
 - Network FUSE (sshfs, rclone, etc.), 9p, and autofs whose type alone cannot
   prove they are local are treated as `Unknown` and deletion is refused. FUSE
   backed by a local block device (for example ntfs-3g) is treated as local.
-- Deleting items on network shares outside the network profile follows the
-  server's permissions.
+- If a network share cannot be detected as a network filesystem, deletion
+  follows the server's permissions. Detected network mounts are refused for
+  normal deletion because identities are not collected.
 
 ### Links and `--local-only`
 
 - `--follow-links` follows symbolic links. Loop detection is provided.
-- With `-x` / `--local-only`, links to other filesystems or networks are not
-  followed.
+- With `-x` / `--local-only`, links are not followed.
 - If the root volume ID cannot be obtained, boundary checks conservatively
   restrict the scan and record an error.
 - On Windows, even with `--follow-links`, only link targets within the same
@@ -602,8 +605,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 - If deletion fails, dskr shows "not deleted". If the final state cannot be
   confirmed, it shows "rescan" and does not retry automatically. The tree is not
   rescanned automatically; restart dskr if needed.
-- Deletion results are reported separately as success / refused / failed / partially
-  deleted / unknown final state. An unknown final state is not shown as success.
+- Deletion results are reported separately as success / refused / failed
+  (partial deletion is possible) / unknown final state. An unknown final state
+  is not shown as success.
 - On Windows, if another process holds the file / link open with
   `FILE_SHARE_DELETE`, the delete request may become a pending delete and the
   final state may not be confirmable. In that case dskr does not treat it as
@@ -770,6 +774,7 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 | `--no-tui` | disabled |
 | `--pause-on-start` | disabled |
 | `--allow-delete` | disabled |
+| `--allow-recursive-delete` | disabled (requires `--allow-delete`) |
 | `--lang` | resolved from the environment / OS (English if unresolved) |
 
 ## 12. Installing Linux packages

@@ -85,7 +85,8 @@ dskr's totals focus on file and link sizes.
 - By default, link targets are not followed.
 - The link itself is treated as `other`; allocated is 0, and logical is the
   link's metadata length (the meaning differs by OS).
-- With `--follow-links`, link targets within the same volume are followed.
+- With `--follow-links`, link targets are followed. On Windows and in the
+  network profile, only targets within the same volume are followed.
 - Loops and duplicates of the same directory are detected and counted once.
 - With `-x` / `--local-only`, links are not followed.
 - On Windows 11 / local NTFS, link nodes whose contents were followed with
@@ -205,8 +206,8 @@ errors or enumeration errors. `errors_truncated` means the error list exceeded
 the limit (1,000) and was truncated. When `allocated_collected` is false,
 `allocated` is not the actual allocated size (for example, in the Windows
 network profile). `mtime` is `null` when it cannot be obtained.
-`truncated` means the node's children were omitted by limits such as `--top` or
-`--max-depth`; `cancelled` means the scan was cancelled.
+`truncated` means the node's children were omitted by scan limits such as
+`--max-depth` or `--max-nodes`; `cancelled` means the scan was cancelled.
 `schema_version` is the public JSON / CSV schema version, and
 `blocked_folders` is the number of folders excluded by `-x` / `--local-only`.
 `options` is informational; its keys are not part of the stable schema. Hidden

@@ -97,8 +97,9 @@ dskr /var --format html --output report.html
 dskr /var --no-tui --json out.json --csv out.csv
 ```
 
-`--format` / `--json` / `--csv` automatically enable headless output. Formats
-are `report` (default), `tree`, `flat`, `markdown`, `html`, `json`, and `csv`.
+Specifying `--format` / `--output` / `--json` / `--csv` / `--top` automatically
+enables headless output. Formats are `report` (default), `tree`, `flat`,
+`markdown`, `html`, `json`, and `csv`.
 See [USAGE.md](USAGE.md) §5 and [ACCURACY.md](ACCURACY.md) §11.
 
 ### Deletion safety (`--allow-delete` / `--allow-recursive-delete`)
@@ -132,8 +133,8 @@ verification are not deleted (fail-closed).
   warnings.
 - Recursive deletion does not verify child file IDs and always rescans. Partial
   deletion is possible.
-- Results distinguish success / refused / failed / partially deleted / unknown
-  final state. An unknown final state is not shown as success.
+- Results distinguish success / refused / failed (partial deletion is possible) /
+  unknown final state. An unknown final state is not shown as success.
 - Deletion cannot be undone. Back up important data first.
 
 See [USAGE.md](USAGE.md) §8 for the full rules.
