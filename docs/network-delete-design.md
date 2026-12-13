@@ -2,7 +2,7 @@
 
 - 文書種別: 設計メモ（Phase 0 成果物）
 - 対象: 通常ファイル削除 / 空ディレクトリ削除
-- ステータス: Phase 0〜2 先行。ネットワーク削除は無効のまま
+- ステータス: Phase 0〜2 完了（ネットワーク削除は無効のまま）
 - 更新日: 2026-12-14
 
 ## 1. 目的と範囲
@@ -139,3 +139,14 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
 - `src/scan/engine.rs`: ID 収集と能力の適用。
 - `src/scan/platform.rs`: ネットワークパス判定、ファイルシステム名取得。
 - `src/recursive_delete.rs`: 再帰削除。今回変更しない。
+
+## 10. Phase 0〜2 の完了状態
+
+- 完了: 能力・信頼モデル、削除入口の能力ゲート、`PendingDelete` 状態、
+  Windows の新規ハンドルによる削除確認、親ディレクトリ FileId の照合、
+  exFAT / FAT32 の VHDX 検証、検証記録。
+- ネットワーク削除は無効のまま。`--allow-network-delete` も未追加。
+- 未完了: ReFS、非 NTFS の TUI 削除、SMB / NFS、親ディレクトリの相対
+  オープンによる束縛、`VerifiedProfile` の運用。
+- 次: Phase 3 以降は別レビュー。読み取り専用プローブ、能力スコープ、
+  SMB 通常ファイル削除の順で進める。

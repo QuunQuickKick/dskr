@@ -624,19 +624,26 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 - If deletion fails, dskr shows "not deleted". If the final state cannot be
   confirmed, it shows "rescan" and does not retry automatically. The tree is not
   rescanned automatically; restart dskr if needed.
+- The file ID and link kind captured during the scan are re-checked immediately
+  before deletion. The parent directory identity captured during the scan is
+  also re-checked. On Windows, the parent is opened through a handle; a
+  non-directory or reparse-point parent is refused. A missing parent identity is
+  also refused.
 - Deletion results are reported separately as success / refused / failed
-  (partial deletion is possible) / unknown final state. An unknown final state
-  is not shown as success.
+  (partial deletion is possible) / pending delete / unknown final state. A
+  pending or unknown final state is not shown as success.
 - On Windows, if another process holds the file / link open with
-  `FILE_SHARE_DELETE`, the delete request may become a pending delete and the
-  final state may not be confirmable. In that case dskr does not treat it as
-  success and shows "rescan".
+  `FILE_SHARE_DELETE`, the delete request may become a pending delete. dskr
+  reports it as pending, does not treat it as success, and asks for a rescan.
 - Normal deletion does not delete files / links with the Windows read-only
   attribute, and does not change the attribute. Recursive deletion delegates to
   the OS: NTFS can delete read-only files, while exFAT / FAT32 can fail and
   leave them behind (known limitation).
 - Windows link deletion is verified on Windows 11 / local NTFS. Windows 10,
   ReFS / FAT / exFAT, and UNC / network drives are out of scope.
+- On Windows local exFAT / FAT32, the VHDX tests confirmed that FileId is
+  available, parent-aware empty-directory deletion succeeds, and normal file
+  deletion is refused. ReFS is not verified.
 - `IO_REPARSE_TAG_MOUNT_POINT` is treated as a junction with the DIRECTORY
   attribute. Volume mount points are not individually verified. Only the
   reparse point itself is deleted; the target volume and contents are not

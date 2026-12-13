@@ -673,3 +673,33 @@ deep hierarchies does not occur.
 - macOS real-hardware verification has not been performed.
 - CI: Run `46108609825` succeeded (Linux / macOS / Windows, MSRV, packages,
   Linux mount tests). The Windows pending-delete test also succeeded.
+
+## 20. Deletion safety in 0.7.6 (Phase 0-2)
+
+- Separates identity availability (the API returned a value) from trust (the
+  value is safe to use for identity matching). An observable value alone is not
+  sufficient to enable deletion.
+- Adds a capability model and keeps network / unknown deletion disabled. The
+  normal deletion path re-checks the capability at delete time; Unix also
+  reclassifies the filesystem at delete time.
+- Windows deletion confirmation opens a fresh `FILE_READ_ATTRIBUTES` handle.
+  Only `ERROR_FILE_NOT_FOUND` is treated as confirmed. `ERROR_PATH_NOT_FOUND`
+  is unknown; access / sharing / lock failures and a remaining same FileId are
+  reported as pending delete, not success.
+- Verifies the parent directory FileId captured during the scan. Windows opens
+  the parent with a handle and rejects a non-directory or reparse-point parent.
+  Unix uses `symlink_metadata` as a best-effort check. Missing parent identity
+  is refused.
+- The parent check is detection, not path binding. The race between parent
+  verification and the later target reopen remains; relative-open binding is a
+  future item.
+- Normal empty-directory deletion on Windows local exFAT / FAT32 was verified
+  with VHDX: FileId was available, parent-aware deletion succeeded, and normal
+  file deletion was refused. ReFS, TUI-level non-NTFS deletion, SMB / NFS, and
+  network deletion remain out of scope or unverified.
+- Windows local NTFS normal-file / link deletion remains handle-based;
+  path-based fallback is not used.
+- Verification: `cargo test` (349 unit tests plus integration tests), fmt, and
+  clippy lib/bins. The non-NTFS VHDX rerun reported `PASS: 6 FAIL: 0 SKIP: 1`;
+  each filesystem passed 9 / 9 volume tests and 33 / 33 non-skipped Windows
+  harness checks.
