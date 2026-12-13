@@ -78,7 +78,8 @@ dskr の合計は、ファイルとリンクのサイズを中心に集計しま
 - 既定ではリンク先を辿りません。
 - リンク自体は `other` として扱い、allocated は 0、logical はリンクの
   メタデータ長です (OS により意味が異なります)。
-- `--follow-links` を指定すると、同一ボリューム内のリンク先を辿ります。
+- `--follow-links` を指定するとリンク先を辿ります。Windows とネットワーク
+  プロファイルでは、同一ボリューム内のリンク先だけを辿ります。
 - ループや同一ディレクトリの重複は検出し、1回だけ集計します。
 - `-x` / `--local-only` 指定時はリンクを辿りません。
 - Windows 11 のローカル NTFS では、`--follow-links` で中身を辿ったリンク
@@ -195,8 +196,8 @@ JSON の例:
 を示します。`errors_truncated` は、エラー一覧が上限 (1000件) を超えて省略
 されていることを示します。`allocated_collected` が false のとき、`allocated`
 は実際の割当サイズではありません (Windows のネットワークプロファイルなど)。
-`mtime` は取得できない場合 `null` になります。`truncated` は `--top` や
-`--max-depth` などの上限でノードの子が省略されたこと、`cancelled` は走査が
+`mtime` は取得できない場合 `null` になります。`truncated` は `--max-depth` や
+`--max-nodes` などの走査上限でノードの子が省略されたこと、`cancelled` は走査が
 中止されたことを示します。`schema_version` は JSON / CSV
 の公開スキーマのバージョン、`blocked_folders` は `-x` / `--local-only` で
 対象外にしたフォルダ数です。`options` は情報提供用で、キーは安定した

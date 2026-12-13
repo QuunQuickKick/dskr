@@ -66,6 +66,12 @@ src/
 ├── format.rs        # サイズ単位 (IEC/SI・自動/固定)・件数の表記
 ├── sort.rs          # ソート種類/方向の共通ロジック
 ├── timefmt.rs       # 更新日時のローカル時刻表示
+├── l10n.rs          # 英語 / 日本語のメッセージカタログ
+├── locale.rs        # 表示言語の解決
+├── protected.rs     # 削除時の保護パス判定
+├── recursive_delete.rs # 再帰削除の事前判定と remove_dir_all
+├── startup.rs       # 起動時のエラー・警告
+├── oserror.rs       # OS エラーの reason code
 ├── scan/
 │   ├── engine.rs    # 並列走査、負荷制御 (一時停止/レート制限/優先度)
 │   ├── node.rs      # アリーナ型ツリーと集計

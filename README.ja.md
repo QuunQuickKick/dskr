@@ -100,9 +100,9 @@ dskr /var --format html --output report.html
 dskr /var --no-tui --json out.json --csv out.csv
 ```
 
-`--format` / `--json` / `--csv` を指定すると自動的に画面なしで出力します。
-形式は `report` (既定) / `tree` / `flat` / `markdown` / `html` / `json` /
-`csv` です。詳細は [USAGE.ja.md](USAGE.ja.md) §5 と
+`--format` / `--output` / `--json` / `--csv` / `--top` を指定すると自動的に
+画面なしで出力します。形式は `report` (既定) / `tree` / `flat` / `markdown` /
+`html` / `json` / `csv` です。詳細は [USAGE.ja.md](USAGE.ja.md) §5 と
 [ACCURACY.ja.md](ACCURACY.ja.md) §11 を参照してください。
 
 ### 削除の安全性 (`--allow-delete` / `--allow-recursive-delete`)
@@ -133,8 +133,8 @@ dskr /var --no-tui --json out.json --csv out.csv
   [USAGE.ja.md](USAGE.ja.md) §8 を参照してください
 - 通常削除は保護パス、ネットワーク、`Unknown` を拒否し、再帰削除は警告付きで許可します
 - 再帰削除は FileId を照合せず、再スキャンし、一部削除の可能性があります
-- 削除結果は成功 / 拒否 / 失敗 / 一部削除 / 状態不明を区別します。状態不明を
-  成功として表示しません
+- 削除結果は成功 / 拒否 / 失敗（一部削除の可能性を含む） / 状態不明を区別します。
+  状態不明を成功として表示しません
 - 削除は元に戻せません。重要なデータは事前にバックアップしてください
 
 詳細な条件は [USAGE.ja.md](USAGE.ja.md) §8 を参照してください。
@@ -144,6 +144,8 @@ dskr /var --no-tui --json out.json --csv out.csv
 | オプション | 説明 |
 |---|---|
 | `-l, --load low\|normal\|max` | 負荷の目安 (既定 `normal`) |
+| `-j, --threads N` | 並列に走査するワーカースレッド数 |
+| `--max-entries-per-sec N` | 1秒あたりの処理数上限 (全ワーカー合計、最小 50) |
 | `--exclude-hidden` | 隠しファイル・システムファイルを除外 |
 | `-e, --exclude GLOB` | 除外パターン (ファイル名に対する `*` / `?`) |
 | `--local-only` | ネットワーク上の場所を一切走査しない |

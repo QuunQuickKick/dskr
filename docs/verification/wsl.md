@@ -50,7 +50,7 @@
   (100k 105 vs 47 ms、1M 0.76 vs 0.32 s)。残差は musl libc と allocator、
   Tree の確保・ロックによる。JSON 出力は改善したが、まだ glibc より
   出力コストが高い。
-- Logs: not committed (`local/logs/phase1-*`、`phase1b-*`、`phase2a-*`、
+- Logs: not committed (`<tmp>/dskr-harness/phase1-*`、`phase1b-*`、`phase2a-*`、
   `phase3-*`、`phase3b-*`、`phase3c-*`、`phase3d-*`、`phase4-*`、
   `phase4b-*`、`phase4c-*`、`phase5-json-*`、`phase5-scale-*`)
 
@@ -280,8 +280,8 @@
   - `cargo check --target x86_64-pc-windows-gnu --all-targets` - PASS
   - `cargo check --target aarch64-apple-darwin --all-targets` - PASS
   - `cargo +1.85.0 check --all-targets` - PASS
-  - ローカル専用ハーネス: `sudo <root>/local/linux-fs/setup.sh`、`<root>/local/linux-fs/run.sh` - PASS
-  - `<root>/local/linux-fs/namespace-ro.sh` - PASS (8)
+  - ローカル専用ハーネス (リポジトリ外): setup / run - PASS
+  - ローカル専用ハーネス (リポジトリ外): namespace-ro - PASS (8)
   - `DSKR_FUSE_BLOCK=<block> DSKR_FUSE_IMAGE=<image> cargo test --test linux_fuse` - PASS (2)
 - Result:
   - loop ハーネス: 341 PASS / 0 FAIL / 1 SKIP
