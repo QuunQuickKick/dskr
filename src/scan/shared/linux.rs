@@ -36,6 +36,7 @@ const BTRFS_FSID_SIZE: usize = 16;
 /// loop image と実機検証で使った値。16 KiB などは未検証として扱う。
 const BTRFS_VERIFIED_SECTORSIZE: u32 = 4096;
 const BTRFS_FEATURE_INCOMPAT_MIXED_GROUPS: u64 = 1 << 2;
+const BTRFS_FEATURE_INCOMPAT_ZONED: u64 = 1 << 12;
 const BTRFS_BLOCK_GROUP_DATA: u64 = 1 << 0;
 const BTRFS_BLOCK_GROUP_PROFILE_MASK: u64 =
     (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10);
@@ -185,11 +186,7 @@ pub fn classify_fs(path: &Path, md: &Metadata) -> Option<LinuxFsInfo> {
                 info.namespace = PhysicalNamespace::LinuxBtrfs {
                     btrfs_fsid: profile.fsid,
                 };
-                if profile.num_devices == 1
-                    && profile.data_single
-                    && !profile.mixed
-                    && profile.sectorsize == BTRFS_VERIFIED_SECTORSIZE
-                {
+                if profile.is_verified() {
                     info.comparability = AddressSpaceComparability::Verified;
                 }
             }
@@ -223,6 +220,21 @@ struct BtrfsProfile {
     fsid: [u8; BTRFS_FSID_SIZE],
     data_single: bool,
     mixed: bool,
+    zoned: bool,
+}
+
+impl BtrfsProfile {
+    /// 検証済みの profile か。
+    ///
+    /// WSL2 / CI の 1 GiB loop image と実機検証で確認した条件だけを対象にする。
+    /// 未検証の構成は FIEMAP を収集せず baseline にする。
+    fn is_verified(&self) -> bool {
+        self.num_devices == 1
+            && self.data_single
+            && !self.mixed
+            && !self.zoned
+            && self.sectorsize == BTRFS_VERIFIED_SECTORSIZE
+    }
 }
 
 fn btrfs_profile(path: &Path) -> Option<BtrfsProfile> {
@@ -247,6 +259,7 @@ fn btrfs_profile(path: &Path) -> Option<BtrfsProfile> {
         fsid: info.fsid,
         data_single,
         mixed: features.incompat_flags & BTRFS_FEATURE_INCOMPAT_MIXED_GROUPS != 0,
+        zoned: features.incompat_flags & BTRFS_FEATURE_INCOMPAT_ZONED != 0,
     })
 }
 
@@ -518,6 +531,45 @@ fn round_physical_range(physical: u64, length: u64, block: u64) -> Option<Shared
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn verified_profile() -> BtrfsProfile {
+        BtrfsProfile {
+            num_devices: 1,
+            sectorsize: BTRFS_VERIFIED_SECTORSIZE,
+            fsid: [0; BTRFS_FSID_SIZE],
+            data_single: true,
+            mixed: false,
+            zoned: false,
+        }
+    }
+
+    #[test]
+    fn btrfs_verified_profile_requires_every_condition() {
+        assert!(verified_profile().is_verified());
+
+        let mut profile = verified_profile();
+        profile.num_devices = 2;
+        assert!(!profile.is_verified(), "multi-device must be unverified");
+
+        let mut profile = verified_profile();
+        profile.data_single = false;
+        assert!(!profile.is_verified(), "non-single data must be unverified");
+
+        let mut profile = verified_profile();
+        profile.mixed = true;
+        assert!(!profile.is_verified(), "mixed groups must be unverified");
+
+        let mut profile = verified_profile();
+        profile.zoned = true;
+        assert!(!profile.is_verified(), "zoned must be unverified");
+
+        let mut profile = verified_profile();
+        profile.sectorsize = 16 * 1024;
+        assert!(
+            !profile.is_verified(),
+            "16 KiB sectorsize must be unverified"
+        );
+    }
 
     #[test]
     fn physical_ranges_are_rounded_to_blocks() {

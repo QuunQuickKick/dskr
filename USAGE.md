@@ -100,10 +100,11 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 `dskr /data -l low -p network`.
 
 `--shared-blocks` is experimental. It counts clone / reflink shared blocks once
-inside the scanned tree. `shared_blocks_exact=true` is reported only for the
-verified profile: Linux Btrfs single-device, data profile single, no mixed
-block groups, 4096-byte sectorsize, and regular written extents. Other
-filesystems and profiles cannot determine sharing, so they use a baseline and
+inside the scanned tree. `shared_blocks_exact=true` means every namespace could
+be accounted exactly: filesystems that cannot share blocks, or the verified
+Linux Btrfs single-device profile (data profile single, no mixed block groups,
+non-zoned, 4096-byte sectorsize, regular written extents). Other Btrfs profiles
+and optional/unknown filesystems use the sum of `own_alloc` as a baseline and
 report `shared_blocks_exact=false` (they may also set
 `shared_blocks_baseline=true`). `allocated` keeps its previous meaning, and
 JSON / CSV add `shared_blocks_once` plus per-node `shared_once`. Clones or
