@@ -867,10 +867,10 @@ function Test-Functional {
             Write-Fail ('JSON を解析できません: ' + $_.Exception.Message)
         }
         if ($null -ne $doc) {
-            if ($doc.schema_version -eq 2) {
-                Write-Pass 'JSON schema_version=2'
+            if ($doc.schema_version -eq 4) {
+                Write-Pass 'JSON schema_version=4'
             } else {
-                Write-Fail 'JSON schema_version が 2 ではありません'
+                Write-Fail 'JSON schema_version が 4 ではありません'
             }
             if ($null -ne $doc.PSObject.Properties['errors']) {
                 Write-Pass 'JSON errors[]'
@@ -942,7 +942,7 @@ function Test-Functional {
     if ($result.ExitCode -eq 0 -and (Test-Path $csv)) {
         $header = [string](Get-Content -Path $csv -TotalCount 1 -Encoding UTF8)
         $header = $header.TrimStart([char]0xFEFF)
-        $expectedHeader = 'path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version'
+        $expectedHeader = 'path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline'
         if ($header -eq $expectedHeader) {
             Write-Pass 'CSV ヘッダ'
         } else {

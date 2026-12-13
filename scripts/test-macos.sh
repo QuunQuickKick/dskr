@@ -314,7 +314,7 @@ else
 fi
 
 "$BIN" "$FIX" --json "$TMP_DIR/default.json" --threads 1 >/dev/null 2>&1 || fail "既定の JSON 出力が失敗しました"
-check_contains "$TMP_DIR/default.json" '"schema_version":2' "JSON schema_version=2"
+check_contains "$TMP_DIR/default.json" '"schema_version":4' "JSON schema_version=4"
 check_contains "$TMP_DIR/default.json" '".hidden.txt"' "既定で dotfile を含む"
 if [ "$UF_HIDDEN_SET" -eq 1 ]; then
     check_contains "$TMP_DIR/default.json" '"flagged.txt"' "既定で UF_HIDDEN を含む"
@@ -330,7 +330,7 @@ check_contains "$TMP_DIR/excluded.json" '"visible.txt"' "--exclude-hidden でも
 check_contains "$TMP_DIR/excluded.json" '"exclude_hidden":true' "options.exclude_hidden=true"
 
 "$BIN" "$FIX" --format csv --output "$TMP_DIR/out.csv" --threads 1 >/dev/null 2>&1 || fail "CSV 出力が失敗しました"
-EXPECTED_HEADER='path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version'
+EXPECTED_HEADER='path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline'
 ACTUAL_HEADER=""
 if [ -f "$TMP_DIR/out.csv" ]; then
     ACTUAL_HEADER=$(head -n 1 "$TMP_DIR/out.csv" | tr -d '\r')
