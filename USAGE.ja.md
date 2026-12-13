@@ -95,7 +95,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 
 | オプション | 内容 | Windows | macOS | Linux / Unix | 備考 |
 |---|---|:---:|:---:|:---:|---|
-| `--pause-on-start` | 一時停止状態で開始 | ○ | ○ | ○ | TUI 専用 |
+| `--pause-on-start` | 一時停止状態で開始 | ○ | ○ | ○ | TUI 専用（画面なし出力では警告付きで無視） |
 | `--allow-delete` | TUI で削除を許可 | ○ | ○ | ○ | 確認付きの完全削除。ファイル / 空フォルダ。TUI 専用 |
 | `--allow-recursive-delete` | 非空フォルダの再帰削除を許可 | ○ | ○ | ○ | `--allow-delete` が必要。TUI 専用。危険な OS 標準再帰削除 |
 | `--lang` | 表示言語を指定 | ○ | ○ | ○ | `en` / `ja` |
@@ -378,7 +378,8 @@ dskr /data --max-entries-per-sec 500 --threads 1
 dskr /data --load low --max-entries-per-sec 500
 ```
 
-`--pause-on-start` を使うと、TUI で確認してから走査を再開できます。
+`--pause-on-start` を使うと、TUI で確認してから走査を再開できます。画面なし
+出力では警告付きで無視します。
 
 ## 8. 削除機能（`--allow-delete`）
 

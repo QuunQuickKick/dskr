@@ -292,9 +292,6 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
 
     let progress = Arc::new(Progress::new());
     let control = Arc::new(Control::new());
-    if cli.pause_on_start {
-        control.pause();
-    }
 
     let profile_label = if network_profile { "network" } else { "local" }.to_string();
     let options_json = options_json(&cli, threads, rate, profile_label.as_str());
@@ -306,6 +303,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
         },
     };
     let size_format = to_size_format(cli.units, cli.unit);
+    let headless_mode = headless_requested(&cli);
 
     if matches!(cli.format, Some(OutputFormatArg::Json)) && cli.json.is_some() {
         return Err(StartupError::FormatAliasConflict { alias: "json" });
@@ -313,8 +311,15 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
     if matches!(cli.format, Some(OutputFormatArg::Csv)) && cli.csv.is_some() {
         return Err(StartupError::FormatAliasConflict { alias: "csv" });
     }
-    if cli.allow_delete && headless_requested(&cli) {
+    if cli.allow_delete && headless_mode {
         return Err(StartupError::AllowDeleteHeadless);
+    }
+    if cli.pause_on_start {
+        if headless_mode {
+            startup_warn(locale, &StartupWarning::PauseOnStartIgnored);
+        } else {
+            control.pause();
+        }
     }
 
     let delete_blocked_reason = if cli.allow_delete {
@@ -332,7 +337,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
         );
     }
 
-    if headless_requested(&cli) {
+    if headless_mode {
         headless(
             &cli,
             cfg,
@@ -787,6 +792,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
 
     #[test]
     fn recursive_delete_worker_removes_directory() {
@@ -829,6 +835,13 @@ mod tests {
     fn normal_root_does_not_block_delete() {
         let dir = tempfile::tempdir().unwrap();
         assert!(root_link_delete_reason(dir.path()).is_none());
+    }
+
+    #[test]
+    fn headless_requested_includes_no_tui() {
+        let cli =
+            Cli::try_parse_from(["dskr", ".", "--no-tui", "--pause-on-start"]).expect("parse");
+        assert!(headless_requested(&cli));
     }
 
     #[cfg(unix)]
