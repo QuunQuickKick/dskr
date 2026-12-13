@@ -34,6 +34,7 @@ truncate -s 1G "$image"
 mkfs.btrfs -q -f "$image"
 mount -o loop "$image" "$mnt"
 chown "$user" "$mnt"
+chmod 755 "$mnt"
 
 echo "Btrfs verification root: $mnt"
 if [ "$user" = root ]; then
