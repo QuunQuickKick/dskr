@@ -455,7 +455,9 @@ mod windows {
             logical_size: info.EndOfFile as u64,
             allocation_size: info.AllocationSize as u64,
             mtime: filetime_to_unix_secs(info.LastWriteTime),
-            file_id: info.FileId.max(0) as u64,
+            // FileId は符号付き数値ではなく 64 bit の識別値。上位ビットが
+            // 立つ値もそのまま保持する。
+            file_id: info.FileId as u64,
         }))
     }
 
@@ -904,6 +906,29 @@ mod windows {
             assert!(parse_record(words_bytes(&boundary), boundary_len)
                 .unwrap()
                 .is_none());
+        }
+
+        #[test]
+        fn parse_record_preserves_high_bit_file_id() {
+            let mut words = record_words(&[b'a' as u16], 0);
+            unsafe {
+                (words.as_mut_ptr() as *mut FILE_ID_BOTH_DIR_INFO)
+                    .as_mut()
+                    .unwrap()
+                    .FileId = i64::MIN;
+            }
+            let record = parse_record(words_bytes(&words), 0).unwrap().unwrap();
+            assert_eq!(record.file_id, 1u64 << 63);
+
+            let mut words = record_words(&[b'a' as u16], 0);
+            unsafe {
+                (words.as_mut_ptr() as *mut FILE_ID_BOTH_DIR_INFO)
+                    .as_mut()
+                    .unwrap()
+                    .FileId = -1;
+            }
+            let record = parse_record(words_bytes(&words), 0).unwrap().unwrap();
+            assert_eq!(record.file_id, u64::MAX);
         }
 
         #[test]

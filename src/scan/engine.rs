@@ -778,6 +778,25 @@ fn same_volume(root: Option<u64>, volume: Option<u64>) -> bool {
     }
 }
 
+/// リンク追従時に、別ボリュームへ越境しない設定か。
+fn link_cross_blocked_for(
+    cfg: &EngineConfig,
+    root_volume: Option<u64>,
+    volume: Option<u64>,
+) -> bool {
+    let restrict = cfg.one_file_system || cfg.local_only || cfg.network || cfg!(windows);
+    restrict && !same_volume(root_volume, volume)
+}
+
+/// Windows のネイティブ列挙を使ってよいか。
+///
+/// ネットワークプロファイルとネットワーク上のルートは、追加の往復を
+/// 避けるため従来の `std::fs::read_dir` を使う。
+#[cfg(windows)]
+fn use_native_directory(cfg: &EngineConfig) -> bool {
+    !cfg.network && !cfg.root_is_network
+}
+
 /// ルートパスのドライブレター (Windows のみ)。
 fn root_drive_of(p: &Path) -> Option<u8> {
     #[cfg(windows)]
@@ -1159,7 +1178,7 @@ fn process_dir(
 
     #[cfg(windows)]
     let mut rd = {
-        let use_native = !sh.cfg.network && !sh.cfg.root_is_network;
+        let use_native = use_native_directory(&sh.cfg);
         let native = if use_native {
             DirReader::open_native(&path, win_dir)
         } else {
@@ -1780,9 +1799,7 @@ impl Shared {
 
     /// リンク先がルートのボリュームを越えるため辿らない設定か。
     fn link_cross_blocked(&self, volume: Option<u64>) -> bool {
-        let restrict =
-            self.cfg.one_file_system || self.cfg.local_only || self.cfg.network || cfg!(windows);
-        restrict && !same_volume(self.root_volume, volume)
+        link_cross_blocked_for(&self.cfg, self.root_volume, volume)
     }
 
     /// リンク追従時の重複・循環検出。初出なら true。
@@ -2100,6 +2117,38 @@ mod tests {
         assert!(!same_volume(None, Some(1)));
         assert!(!same_volume(Some(1), None));
         assert!(!same_volume(None, None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_directory_is_disabled_for_network_profiles() {
+        let dir = tempdir().unwrap();
+        let mut c = cfg(dir.path());
+        c.network = false;
+        c.root_is_network = false;
+        assert!(use_native_directory(&c));
+
+        c.network = true;
+        assert!(!use_native_directory(&c));
+
+        c.network = false;
+        c.root_is_network = true;
+        assert!(!use_native_directory(&c));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_link_cross_blocks_other_volumes() {
+        let dir = tempdir().unwrap();
+        let mut c = cfg(dir.path());
+        c.one_file_system = false;
+        c.local_only = false;
+        c.network = false;
+
+        assert!(!link_cross_blocked_for(&c, Some(1), Some(1)));
+        assert!(link_cross_blocked_for(&c, Some(1), Some(2)));
+        assert!(link_cross_blocked_for(&c, None, Some(1)));
+        assert!(link_cross_blocked_for(&c, Some(1), None));
     }
 
     #[cfg(unix)]
