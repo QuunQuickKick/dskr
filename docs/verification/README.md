@@ -11,8 +11,8 @@ The same policy applies to Windows, WSL, Linux, and macOS.
 
 ## Files
 
-- One file per environment: `windows.md`, `wsl.md`, `linux.md`, `macos.md`,
-  `ci.md`.
+- One file per environment when records exist (for example, `windows.md`,
+  `wsl.md`, `linux.md`, `macos.md`, `ci.md`).
 - Add new records at the top of the environment file.
 - Use [TEMPLATE.md](TEMPLATE.md) for the record format. Entries may be written
   in Japanese or English.

@@ -285,7 +285,7 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 
 サマリにはケースごとの wall time・最大 RSS・CPU 時間の中央値を出します。ウォームアップ行は除外し、status != 0 のケースには失敗件数を付けます。生の TSV だけが必要なときは `BENCH_SUMMARY=0` にします。`BENCH_STRICT=1` にすると、ツールの欠落や測定失敗をエラーにできます。結果を記録する前の確認に向いています。Release 成果物を測るときは `BENCH_COMMIT` を指定し、現在のチェックアウトのコミットとして記録されないようにしてください。
 
-特定のマウントで測る場合は、`BENCH_LABEL`、`BENCH_FSTYPE`、`BENCH_CLUSTER_BYTES`、`BENCH_IMAGE_BYTES`、`BENCH_MOUNT_OPTIONS`、`BENCH_SOURCE`、`BENCH_REDACT_ROOT` でメタデータを補足できます。`BENCH_BIN_SHA256` は自動計算した SHA-256 を上書きします。出力では `uid=` / `gid=` の値と loop デバイス名をプレースホルダに置き換えます。ローカルの loop ファイルシステム用ハーネス (`local/linux-fs/`) がこれらを使います。このハーネスはパッケージには含まれません。
+特定のマウントで測る場合は、`BENCH_LABEL`、`BENCH_FSTYPE`、`BENCH_CLUSTER_BYTES`、`BENCH_IMAGE_BYTES`、`BENCH_MOUNT_OPTIONS`、`BENCH_SOURCE`、`BENCH_REDACT_ROOT` でメタデータを補足できます。`BENCH_BIN_SHA256` は自動計算した SHA-256 を上書きします。出力では `uid=` / `gid=` の値と loop デバイス名をプレースホルダに置き換えます。ローカルの loop ファイルシステム用ハーネスはこれらのフィールドを使えますが、パッケージには含まれません。
 
 gdu / dua / ncdu は同梱せず、自動インストールもしません。既定では利用者が導入した実行ファイルを呼び出し、未導入ならスキップします (`BENCH_STRICT=1` ではエラー)。比較を無効にする場合は `BENCH_TOOLS=` を指定します。1,000,000 以上のサイズを `BENCH_TOOLS` 空で測る場合はヒントを表示し、大規模データの結果だけ他ツール比較が欠けるのを防ぎます。
 

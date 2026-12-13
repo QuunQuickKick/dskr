@@ -301,8 +301,9 @@ For benchmarks on a specific mount, the metadata can be extended with
 `BENCH_LABEL`, `BENCH_FSTYPE`, `BENCH_CLUSTER_BYTES`, `BENCH_IMAGE_BYTES`,
 `BENCH_MOUNT_OPTIONS`, `BENCH_SOURCE`, and `BENCH_REDACT_ROOT`. `BENCH_BIN_SHA256`
 overrides the auto-computed SHA-256. `uid=` / `gid=` values and loop device
-names are replaced with placeholders in the output. The local loop-filesystem harness in
-`local/linux-fs/` uses these fields; it is not part of the package.
+names are replaced with placeholders in the output. A local
+loop-filesystem harness can consume these fields; such harnesses are not part
+of the package.
 
 gdu / dua / ncdu are not bundled and are never installed automatically. The
 script tries the user-installed executables by default; missing tools are

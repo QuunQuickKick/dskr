@@ -66,6 +66,12 @@ src/
 ├── format.rs        # size units (IEC/SI, auto/fixed) and count formatting
 ├── sort.rs          # shared sort field/direction logic
 ├── timefmt.rs       # local-time display of mtime
+├── l10n.rs          # English / Japanese message catalog
+├── locale.rs        # display-language resolution
+├── protected.rs     # protected-path rules for deletion
+├── recursive_delete.rs # recursive-delete preflight and remove_dir_all
+├── startup.rs       # startup errors and warnings
+├── oserror.rs       # OS error reason codes
 ├── scan/
 │   ├── engine.rs    # parallel scan, load control (pause/rate limit/priority)
 │   ├── node.rs      # arena tree and aggregation

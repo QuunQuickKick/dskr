@@ -11,7 +11,8 @@
 
 ## ファイル
 
-- 1 環境 1 ファイル: `windows.md`、`wsl.md`、`linux.md`、`macos.md`、`ci.md`。
+- 記録がある環境ごとに 1 ファイル (例: `windows.md`、`wsl.md`、`linux.md`、
+  `macos.md`、`ci.md`)。
 - 新しい記録は環境ファイルの先頭に追記する。
 - 書式は [TEMPLATE.md](TEMPLATE.md) を使う。本文は日本語または英語でよい。
 
