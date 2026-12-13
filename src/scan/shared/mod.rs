@@ -4,6 +4,9 @@
 //! 和集合・交差・差の計算と、公開用の状態だけを扱う。範囲はすべて
 //! 半開区間 `[start, end)` とする。
 
+#[cfg(target_os = "linux")]
+pub mod linux;
+
 /// 物理範囲を比較してよいアドレス空間。
 ///
 /// 異なる namespace の値は、数値が同じでも比較しない。Linux の
@@ -14,6 +17,7 @@ pub enum PhysicalNamespace {
     Linux {
         st_dev: u64,
         fsid: [u32; 2],
+        btrfs_fsid: Option<[u8; 16]>,
     },
     MacOs {
         st_dev: u64,
@@ -31,6 +35,19 @@ pub enum PhysicalNamespace {
 pub enum AddressSpaceComparability {
     Verified,
     Unverified,
+}
+
+/// ファイルシステムの共有ブロック capability。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharedCapability {
+    /// 共有機能が存在しないと確認できている。
+    CannotShare,
+    /// 共有し得る。
+    CanShare,
+    /// 設定や実装依存で共有し得る。
+    Optional,
+    /// 判定できない。
+    Unknown,
 }
 
 /// FIEMAP / FSCTL が返す extent の分類。
