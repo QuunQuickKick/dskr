@@ -466,13 +466,25 @@ pub struct EngineConfig {
 }
 
 impl EngineConfig {
+    /// 現在の削除能力。
+    ///
+    /// ネットワーク上は検証済みプロファイルがないため、このバージョンでは
+    /// 常に削除を拒否する。ローカルは既存の検証条件を維持する。
+    pub fn delete_capabilities(&self) -> crate::delete::capability::DeleteCapabilities {
+        if self.network || self.root_is_network {
+            crate::delete::capability::DeleteCapabilities::network_unverified()
+        } else {
+            crate::delete::capability::DeleteCapabilities::local()
+        }
+    }
+
     /// 削除時の同一性検証用 ID を収集するか。
     ///
     /// ネットワークプロファイルでは、追加のネットワーク往復とサーバ依存の
     /// 不安定な ID を避けるため収集しない。Windows の UNC / ネットワーク
     /// ドライブは `--profile local` 指定時も同様に収集しない。
     pub fn collect_identity(&self) -> bool {
-        self.want_identity && self.identity_blocked_reason().is_none()
+        self.want_identity && self.delete_capabilities().identity_trust.allows_delete()
     }
 
     /// ネットワークのために ID 収集を停止している理由。
@@ -2542,6 +2554,41 @@ mod tests {
         c.network = false;
         c.root_is_network = true;
         assert!(!use_native_directory(&c));
+    }
+
+    #[test]
+    fn delete_capabilities_keep_network_denied() {
+        use crate::delete::capability::{DeleteOperation, OperationPolicy};
+
+        let dir = tempdir().unwrap();
+        let mut c = cfg(dir.path());
+        c.want_identity = true;
+
+        let local = c.delete_capabilities();
+        assert_eq!(
+            local.scope,
+            crate::delete::capability::CapabilityScope::LocalVolume
+        );
+        assert!(local.allows(DeleteOperation::File));
+        assert!(local.allows(DeleteOperation::EmptyDir));
+        assert!(c.collect_identity());
+
+        c.network = true;
+        let network = c.delete_capabilities();
+        assert_eq!(
+            network.scope,
+            crate::delete::capability::CapabilityScope::NetworkShare
+        );
+        assert_eq!(network.file_delete, OperationPolicy::Denied);
+        assert_eq!(network.empty_dir_delete, OperationPolicy::Denied);
+        assert!(!network.allows(DeleteOperation::File));
+        assert!(!network.allows(DeleteOperation::EmptyDir));
+        assert!(!c.collect_identity());
+
+        c.network = false;
+        c.root_is_network = true;
+        assert!(!c.collect_identity());
+        assert!(!c.delete_capabilities().allows(DeleteOperation::File));
     }
 
     #[cfg(windows)]

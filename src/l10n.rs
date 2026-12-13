@@ -283,6 +283,9 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
             "The file identity was not captured during the scan (including network filesystems); deletion was aborted"
                 .into()
         }
+        DeleteReason::NetworkDeleteDisabled => {
+            "Network deletion is disabled in this version".into()
+        }
         DeleteReason::FileIdUnavailable => {
             "The file identity of the target cannot be obtained; deletion was aborted".into()
         }
@@ -915,6 +918,7 @@ mod tests {
         let cases = vec![
             (DeleteReason::ThroughLink, "through a link"),
             (DeleteReason::ScanFileIdMissing, "file identity"),
+            (DeleteReason::NetworkDeleteDisabled, "Network deletion"),
             (DeleteReason::Replaced, "replaced"),
             (DeleteReason::NotEmpty, "not empty"),
             (

@@ -1,6 +1,8 @@
 //! TUI からの削除処理。シンボリックリンク / ジャンクションはリンク先を
 //! 辿らず、リンク自体だけを削除する。
 
+pub mod capability;
+
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,8 +23,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandleEx, GetVolumeInformationByHandleW, SetFileInformationByHandle,
     BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 
 /// 再解析タグ。windows-sys の追加 feature を要求しないよう局所定義する。
@@ -75,6 +77,8 @@ pub enum DeleteReason {
     StatFailed { source: OsError },
     /// 走査時にファイル識別情報を取得できていない (ネットワーク FS 上を含む)。
     ScanFileIdMissing,
+    /// ネットワーク上の削除はこのバージョンでは有効化されていない。
+    NetworkDeleteDisabled,
     /// 現在のファイル識別情報を取得できない。
     FileIdUnavailable,
     /// 走査時から対象が置き換わっている。
@@ -257,6 +261,7 @@ impl DeleteReason {
             DeleteReason::NotFound { .. } => "not_found",
             DeleteReason::StatFailed { .. } => "stat_failed",
             DeleteReason::ScanFileIdMissing => "scan_file_id_missing",
+            DeleteReason::NetworkDeleteDisabled => "network_delete_disabled",
             DeleteReason::FileIdUnavailable => "file_id_unavailable",
             DeleteReason::Replaced => "replaced",
             DeleteReason::BecameLink => "became_link",
@@ -322,6 +327,9 @@ impl DeleteReason {
             DeleteReason::ScanFileIdMissing => {
                 "走査時にファイル識別情報を取得できなかったため (ネットワークファイルシステム上を含む)、削除を中止しました"
                     .into()
+            }
+            DeleteReason::NetworkDeleteDisabled => {
+                "ネットワーク上の削除はこのバージョンでは無効化されています".into()
             }
             DeleteReason::FileIdUnavailable => {
                 "削除対象のファイル識別情報を取得できないため、削除を中止しました".into()
@@ -730,6 +738,21 @@ pub fn remove_target(
         return remove_file_by_handle(path, expected);
     }
 
+    // Phase 2: Windows のローカル NTFS 空ディレクトリは、同一ハンドルで
+    // 検証して disposition を設定する。NTFS 以外は、走査時の FileId と
+    // ハンドルの対応をまだ検証していないため、従来の非再帰 rmdir を
+    // 能力選択として使う。ハンドル削除の失敗後にこの経路へ切り替えるのでは
+    // ない (フォールバック禁止)。
+    #[cfg(windows)]
+    if matches!(kind, NodeKind::Dir | NodeKind::Blocked) {
+        if platform::is_network_path(path) {
+            return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
+        }
+        if platform::filesystem_name(path).is_some_and(|name| name.eq_ignore_ascii_case("NTFS")) {
+            return remove_empty_dir_by_handle(path, expected);
+        }
+    }
+
     // 再解析ポイントが通常のディレクトリ経路に流れ込んだ場合は削除しない。
     if platform::is_reparse_point(&md) {
         return Err(DeleteError::refused(DeleteReason::ReparseInDirPath));
@@ -847,6 +870,43 @@ fn validate_handle_info(
         return Err(DeleteReason::HardLinked {
             links: info.nNumberOfLinks,
         });
+    }
+    if !fs_name.eq_ignore_ascii_case("NTFS") {
+        return Err(DeleteReason::UnsupportedFs {
+            fs: fs_name.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// 空ディレクトリのハンドル検証。
+///
+/// ファイル用の検証とは異なり、DIRECTORY 属性を要求し、ハードリンク数の
+/// 確認は行わない (NTFS のディレクトリに通常のハードリンクは作れない)。
+#[cfg(windows)]
+fn validate_dir_handle_info(
+    info: &BY_HANDLE_FILE_INFORMATION,
+    expected: FileId,
+    fs_name: &str,
+) -> Result<(), DeleteReason> {
+    if !expected.is_known() {
+        return Err(DeleteReason::ScanFileIdMissing);
+    }
+
+    let volume = info.dwVolumeSerialNumber as u64;
+    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
+    if volume != expected.volume || index != expected.index {
+        return Err(DeleteReason::Replaced);
+    }
+
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err(DeleteReason::KindNotDir);
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(DeleteReason::ReparsePoint);
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+        return Err(DeleteReason::ReadOnly);
     }
     if !fs_name.eq_ignore_ascii_case("NTFS") {
         return Err(DeleteReason::UnsupportedFs {
@@ -1009,13 +1069,16 @@ fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteErro
     if !expected.is_known() {
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
+    if platform::is_network_path(path) {
+        return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
+    }
 
     let fs_path = deletable_path(path);
     let wide = to_wide(&fs_path);
     let raw = unsafe {
         CreateFileW(
             wide.as_ptr(),
-            DELETE,
+            DELETE | FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             std::ptr::null(),
             OPEN_EXISTING,
@@ -1040,6 +1103,79 @@ fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteErro
     validate_handle_info(&info, expected, &fs_name).map_err(DeleteError::Refused)?;
 
     if let Err(code) = set_delete_disposition(handle.raw()) {
+        let close = handle.close();
+        return Err(DeleteError::failed(DeleteReason::DispositionFailed {
+            source: OsError::from_raw(code),
+            close: close.err().map(OsError::from_raw),
+        }));
+    }
+
+    match handle.close() {
+        Ok(()) => verify_deleted_status(&fs_path, expected, false),
+        Err(code) => Err(DeleteError::unknown(DeleteReason::CloseFailed {
+            source: OsError::from_raw(code),
+        })),
+    }
+}
+
+/// Windows ローカル NTFS の空ディレクトリを、同一ハンドルで検証して削除する。
+///
+/// `FILE_FLAG_BACKUP_SEMANTICS` でディレクトリを開き、
+/// `FILE_FLAG_OPEN_REPARSE_POINT` でリンク先を辿らない。非空ディレクトリは
+/// OS が `ERROR_DIR_NOT_EMPTY` で拒否する。ハンドル取得失敗時も検証失敗時も、
+/// `RemoveDirectoryW` / `fs::remove_dir` のパスベース削除へはフォールバック
+/// しない。
+#[cfg(windows)]
+fn remove_empty_dir_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    if !expected.is_known() {
+        return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
+    }
+    if platform::is_network_path(path) {
+        return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
+    }
+
+    let fs_path = deletable_path(path);
+    let wide = to_wide(&fs_path);
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            DELETE | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+        return Err(DeleteError::refused(DeleteReason::HandleUnavailable {
+            source: OsError::from_raw(last_error()),
+        }));
+    }
+    let mut handle = DeleteHandle::new(raw);
+
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(handle.raw(), &mut info) } == 0 {
+        return Err(DeleteError::refused(DeleteReason::HandleInfoUnavailable {
+            source: OsError::from_raw(last_error()),
+        }));
+    }
+    let fs_name = volume_fs_name(handle.raw()).map_err(DeleteError::Refused)?;
+    validate_dir_handle_info(&info, expected, &fs_name).map_err(DeleteError::Refused)?;
+
+    if let Err(code) = set_delete_disposition(handle.raw()) {
+        if code as i32 == ERROR_DIR_NOT_EMPTY {
+            let _ = handle.close();
+            return Err(DeleteError::refused(DeleteReason::NotEmpty));
+        }
+        if code as i32 == ERROR_BUSY {
+            let _ = handle.close();
+            return Err(DeleteError::refused(DeleteReason::MountBusy));
+        }
+        if code as i32 == ERROR_WRITE_PROTECT {
+            let _ = handle.close();
+            return Err(DeleteError::refused(DeleteReason::ReadOnlyFilesystem));
+        }
         let close = handle.close();
         return Err(DeleteError::failed(DeleteReason::DispositionFailed {
             source: OsError::from_raw(code),
@@ -1159,13 +1295,16 @@ fn remove_link_by_handle(
     if !expected.is_known() {
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
+    if platform::is_network_path(path) {
+        return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
+    }
 
     let fs_path = deletable_path(path);
     let wide = to_wide(&fs_path);
     let raw = unsafe {
         CreateFileW(
             wide.as_ptr(),
-            DELETE,
+            DELETE | FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             std::ptr::null(),
             OPEN_EXISTING,
@@ -1325,6 +1464,36 @@ mod tests {
 
         remove_target(&victim, NodeKind::Dir, id, link_like, false).unwrap();
         assert!(!victim.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn removes_empty_directory_by_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        let (id, _) = id_of(&victim);
+
+        remove_empty_dir_by_handle(&victim, id).unwrap();
+        assert!(!victim.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_empty_directory_with_wrong_file_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        let (id, link_like) = id_of(&victim);
+        let wrong = FileId {
+            volume: id.volume,
+            index: id.index.wrapping_add(1).max(1),
+        };
+
+        let err = remove_target(&victim, NodeKind::Dir, wrong, link_like, false).unwrap_err();
+        assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
+        assert!(err.contains("置き換わ"), "{err}");
+        assert!(victim.exists());
     }
 
     #[test]
@@ -1496,6 +1665,10 @@ mod tests {
         assert!(DeleteReason::ReadOnlyFilesystem
             .message()
             .contains("読み取り専用"));
+        assert_eq!(
+            DeleteReason::NetworkDeleteDisabled.code(),
+            "network_delete_disabled"
+        );
 
         let missing = dir.path().join("missing.txt");
         let err =
