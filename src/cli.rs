@@ -322,6 +322,10 @@ pub struct Cli {
     #[arg(long, value_enum, default_value_t = MetricOpt::Auto)]
     pub metric: MetricOpt,
 
+    /// クローン / reflink の共有ブロックを1回だけ計上する (実験的)
+    #[arg(long)]
+    pub shared_blocks: bool,
+
     /// 出力形式 (指定時はヘッドレス)
     #[arg(short = 'f', long, value_enum)]
     pub format: Option<OutputFormatArg>,
@@ -512,6 +516,9 @@ fn en_arg_help(id: &str) -> Option<&'static str> {
             Some("Exclude cloud placeholders (OneDrive etc.) from aggregation")
         }
         "metric" => Some("Which size type to total (auto = automatic)"),
+        "shared_blocks" => Some(
+            "Count clone/reflink shared blocks once (experimental; Linux Btrfs single-device only for now)",
+        ),
         "format" => Some("Output format (headless when specified)"),
         "output" => Some("Output destination (defaults to stdout; `-` is also stdout)"),
         "depth" => Some("Depth for tree/Markdown/HTML (root = 0)"),

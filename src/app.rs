@@ -150,6 +150,8 @@ pub struct App {
     pub pending_delete_message: Option<String>,
     /// メインループが取り出して削除ワーカーを起動する要求。
     pub recursive_delete_request: Option<PathBuf>,
+    /// 共有ブロックの owner 削除後に再スキャンを要求する。
+    pub rescan_request: bool,
     pub cancel_requested: bool,
     pub paused: bool,
     pub quit: bool,
@@ -443,6 +445,7 @@ impl App {
             deleting_path: None,
             pending_delete_message: None,
             recursive_delete_request: None,
+            rescan_request: false,
             cancel_requested: false,
             paused: false,
             quit: false,
@@ -533,6 +536,11 @@ impl App {
     /// 再帰削除ワーカーを取り出して起動するための要求。
     pub fn take_recursive_delete_request(&mut self) -> Option<PathBuf> {
         self.recursive_delete_request.take()
+    }
+
+    /// 共有ブロック削除後の再スキャン要求を取り出す。
+    pub fn take_rescan_request(&mut self) -> bool {
+        std::mem::take(&mut self.rescan_request)
     }
 
     /// 再帰削除ワーカーの完了を反映する。再スキャン完了まで結果は保留する。
@@ -1187,6 +1195,24 @@ impl App {
             through_link,
         ) {
             Ok(()) => {
+                let needs_shared_rescan = self
+                    .outcome
+                    .as_ref()
+                    .is_some_and(|out| out.tree.shared_nodes.binary_search(&target.node).is_ok());
+                if needs_shared_rescan {
+                    // 共有範囲の owner が変わるため、メモリ上の差分更新では
+                    // shared_once を正しく維持できない。再スキャンを要求する。
+                    self.rescan_request = true;
+                    self.mode = Mode::Normal;
+                    self.message = Some(app_message(
+                        self.locale,
+                        &AppMsg::DeleteDone {
+                            path: target.path.display().to_string(),
+                            bytes: self.size_format.format(target.bytes),
+                        },
+                    ));
+                    return;
+                }
                 if let Some(out) = self.outcome.as_mut() {
                     // 再帰削除するのは記録上 Dir のときだけ。リンクや Blocked は
                     // 実体だけを消すため、子ノードを削除済みとして扱わない。
@@ -3061,6 +3087,26 @@ mod tests {
             .contains("削除しました"));
         assert_eq!(app.tree().unwrap().node(0).file_count, 0);
         assert_eq!(app.tree().unwrap().node(0).total_alloc, 0);
+    }
+
+    #[test]
+    fn deleting_shared_node_requests_rescan() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("victim.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let mut app = test_app_at(dir.path(), true);
+        finish_real_scan(&mut app, dir.path());
+        select_name(&mut app, "victim.txt");
+        let node = app.listing[app.sel];
+        app.outcome.as_mut().unwrap().tree.shared_nodes.push(node);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+
+        assert!(!file.exists());
+        assert!(app.take_rescan_request());
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.delete_target.is_none());
     }
 
     #[test]

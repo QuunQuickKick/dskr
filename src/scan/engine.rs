@@ -19,6 +19,13 @@ use super::dir_reader::NativeEntry;
 use super::dir_reader::{DirReader, EntryKind};
 use super::node::{FileId, Node, Tree};
 use super::platform;
+#[cfg(target_os = "linux")]
+use super::shared::linux;
+use super::shared::{
+    build_owner_key, compute_namespace, AddressSpaceComparability, PhysicalNamespace,
+    SharedBlockLimits, SharedBlockStatus, SharedBlockSummary, SharedCapability, SharedFileInput,
+    SharedRange,
+};
 use crate::oserror::OsError;
 use crate::path;
 
@@ -435,6 +442,8 @@ pub struct EngineConfig {
     pub rate_limit: u64,
     pub skip_cloud_placeholders: bool,
     pub want_allocated: bool,
+    /// 共有ブロック (clone / reflink) をスキャン内で1回だけ計上する。
+    pub shared_blocks: bool,
     /// 削除時の同一性検証用のファイル ID を収集する (`--allow-delete` 時のみ)。
     pub want_identity: bool,
     pub skip_pseudo: bool,
@@ -636,7 +645,31 @@ impl BatchNames {
 /// 1 ディレクトリ分の名前バッファの上限。
 const NAME_FLUSH_BYTES: usize = 1 << 20;
 
-type PendingNode = (NameSpan, Node, Option<(u64, u64)>, Option<NodeIdentity>);
+type PendingNode = (
+    NameSpan,
+    Node,
+    Option<(u64, u64)>,
+    Option<NodeIdentity>,
+    Option<PendingShared>,
+);
+
+/// バッチ登録前の共有ブロック情報。
+struct PendingShared {
+    namespace: PhysicalNamespace,
+    capability: SharedCapability,
+    ranges: Vec<SharedRange>,
+    status: Option<SharedBlockStatus>,
+}
+
+/// ノード index が確定した後の共有ブロック情報。
+struct SharedRecord {
+    node: u32,
+    own_alloc: u64,
+    namespace: PhysicalNamespace,
+    capability: SharedCapability,
+    ranges: Vec<SharedRange>,
+    status: Option<SharedBlockStatus>,
+}
 
 /// ワーカーごとに再利用する走査用バッファ。
 #[derive(Default)]
@@ -718,6 +751,13 @@ struct Shared {
     /// `--local-only` と削除用 ID 収集で共有する。
     #[cfg_attr(windows, allow(dead_code))]
     fs_class_cache: Mutex<HashMap<u64, platform::FsInfo>>,
+    /// st_dev → 共有ブロック capability (Linux のみ)。
+    #[cfg(target_os = "linux")]
+    shared_fs_cache: Mutex<HashMap<u64, Option<linux::LinuxFsInfo>>>,
+    /// 共有ブロック対象ファイルの記録。
+    shared_records: Mutex<Vec<SharedRecord>>,
+    /// ファイル単位で判定できなかった共有状態。
+    shared_statuses: Mutex<Vec<SharedBlockStatus>>,
 }
 
 /// 200ms 窓のトークンバケット。rate=0 は無制限。
@@ -869,6 +909,10 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         root_drive: root_drive_of(&fs_root),
         truncated: AtomicBool::new(false),
         fs_class_cache: Mutex::new(HashMap::new()),
+        #[cfg(target_os = "linux")]
+        shared_fs_cache: Mutex::new(HashMap::new()),
+        shared_records: Mutex::new(Vec::new()),
+        shared_statuses: Mutex::new(Vec::new()),
         cfg,
     });
 
@@ -966,6 +1010,9 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
             .unwrap_or_else(PoisonError::into_inner),
     );
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
+    let shared_records = std::mem::take(&mut *lock(&shared.shared_records));
+    let shared_statuses = std::mem::take(&mut *lock(&shared.shared_statuses));
+    finalize_shared(&mut tree, &shared.cfg, shared_records, shared_statuses);
     #[cfg(feature = "probe")]
     let aggregate_start = Instant::now();
     tree.aggregate();
@@ -1041,6 +1088,227 @@ fn hardlink_groups_from_candidates(
 
 /// ハードリンクグループの allocated を、ルートからのパス順で最小のノードへ
 /// 集約する。並列走査の順序に依存せず、フォルダ別集計を再現可能にする。
+/// Phase 2B の実機検証が完了するまで true にしない。
+/// false の間は Btrfs の dedup 結果を exact として公開しない。
+const BTRFS_SHARED_BLOCKS_VERIFIED: bool = false;
+
+/// 共有ブロックの記録を namespace ごとに集計し、Tree へ反映する。
+fn finalize_shared(
+    tree: &mut Tree,
+    cfg: &EngineConfig,
+    records: Vec<SharedRecord>,
+    mut statuses: Vec<SharedBlockStatus>,
+) {
+    if !cfg.shared_blocks {
+        tree.shared_blocks = SharedBlockSummary::disabled();
+        tree.shared_once = None;
+        return;
+    }
+    if !cfg!(target_os = "linux") {
+        tree.shared_blocks =
+            SharedBlockSummary::unavailable(SharedBlockStatus::UnsupportedPlatform);
+        tree.shared_once = None;
+        return;
+    }
+
+    let mut groups: HashMap<PhysicalNamespace, Vec<SharedRecord>> = HashMap::new();
+    for record in records {
+        groups.entry(record.namespace).or_default().push(record);
+    }
+
+    let mut values = Vec::new();
+    if values.try_reserve_exact(tree.nodes.len()).is_err() {
+        tree.shared_blocks =
+            SharedBlockSummary::unavailable(SharedBlockStatus::ResourceLimitExceeded);
+        tree.shared_once = None;
+        return;
+    }
+    values.resize(tree.nodes.len(), 0);
+    let mut shared_nodes = Vec::new();
+
+    let mut total = Some(0u64);
+    let mut exact = true;
+    let mut baseline = false;
+
+    for group in groups.values() {
+        let Some(first) = group.first() else {
+            continue;
+        };
+        let capability = first.capability;
+        let failure = group.iter().find_map(|record| record.status);
+
+        if capability == SharedCapability::CannotShare && failure.is_none() {
+            let mut sum = 0u64;
+            let mut ok = true;
+            for record in group {
+                values[record.node as usize] = record.own_alloc;
+                match sum.checked_add(record.own_alloc) {
+                    Some(next) => sum = next,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                total = None;
+                statuses.push(SharedBlockStatus::SharedOnceOverflow);
+            } else {
+                total = total.and_then(|value| value.checked_add(sum));
+                if total.is_none() {
+                    statuses.push(SharedBlockStatus::SharedOnceOverflow);
+                }
+            }
+            statuses.push(SharedBlockStatus::Exact);
+            continue;
+        }
+
+        let needs_baseline = failure.is_some()
+            || !matches!(
+                capability,
+                SharedCapability::CanShare | SharedCapability::Optional
+            );
+        if needs_baseline {
+            baseline = true;
+            exact = false;
+            shared_nodes.extend(group.iter().map(|record| record.node));
+            let status = failure.unwrap_or(SharedBlockStatus::UnverifiedAddressSpace);
+            statuses.push(status);
+            let mut sum = 0u64;
+            let mut ok = true;
+            for record in group {
+                values[record.node as usize] = record.own_alloc;
+                match sum.checked_add(record.own_alloc) {
+                    Some(next) => sum = next,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                total = None;
+                statuses.push(SharedBlockStatus::SharedOnceOverflow);
+            } else {
+                total = total.and_then(|value| value.checked_add(sum));
+                if total.is_none() {
+                    statuses.push(SharedBlockStatus::SharedOnceOverflow);
+                }
+            }
+            continue;
+        }
+
+        let mut inputs = Vec::with_capacity(group.len());
+        let mut input_failure = None;
+        for record in group {
+            match build_owner_key(tree, record.node) {
+                Ok(owner_key) => inputs.push(SharedFileInput {
+                    node: record.node,
+                    owner_key,
+                    own_alloc: Some(record.own_alloc),
+                    ranges: record.ranges.clone(),
+                }),
+                Err(status) => {
+                    input_failure = Some(status);
+                    break;
+                }
+            }
+        }
+        if let Some(status) = input_failure {
+            baseline = true;
+            exact = false;
+            shared_nodes.extend(group.iter().map(|record| record.node));
+            statuses.push(status);
+            let mut sum = 0u64;
+            let mut ok = true;
+            for record in group {
+                values[record.node as usize] = record.own_alloc;
+                match sum.checked_add(record.own_alloc) {
+                    Some(next) => sum = next,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                total = None;
+                statuses.push(SharedBlockStatus::SharedOnceOverflow);
+            } else {
+                total = total.and_then(|value| value.checked_add(sum));
+                if total.is_none() {
+                    statuses.push(SharedBlockStatus::SharedOnceOverflow);
+                }
+            }
+            continue;
+        }
+
+        let mut computed = compute_namespace(inputs, SharedBlockLimits::default());
+        if !BTRFS_SHARED_BLOCKS_VERIFIED && capability == SharedCapability::CanShare {
+            computed.result.exact = false;
+            if !computed
+                .result
+                .statuses
+                .contains(&SharedBlockStatus::UnverifiedApi)
+            {
+                computed
+                    .result
+                    .statuses
+                    .push(SharedBlockStatus::UnverifiedApi);
+            }
+        }
+        exact &= computed.result.exact;
+        baseline |= computed.result.baseline;
+        statuses.extend(computed.result.statuses.iter().copied());
+        shared_nodes.extend(computed.shared_nodes.iter().copied());
+        for (node, value) in computed.per_node {
+            values[node as usize] = value;
+        }
+        match (total, computed.result.shared_once) {
+            (Some(current), Some(value)) => total = current.checked_add(value),
+            _ => total = None,
+        }
+        if total.is_none() {
+            statuses.push(SharedBlockStatus::SharedOnceOverflow);
+        }
+    }
+
+    // ファイルシステム分類自体に失敗したファイルや allocated を取得できない
+    // ファイルは記録がないため、全体値を公開できない。
+    if statuses.contains(&SharedBlockStatus::UnsupportedFilesystem)
+        || statuses.contains(&SharedBlockStatus::AllocatedUnavailable)
+    {
+        total = None;
+    }
+
+    statuses.sort_unstable();
+    statuses.dedup();
+    let published = total.is_some();
+    if !published {
+        shared_nodes.clear();
+        for group in groups.values() {
+            shared_nodes.extend(group.iter().map(|record| record.node));
+        }
+    }
+    shared_nodes.sort_unstable();
+    shared_nodes.dedup();
+    tree.shared_nodes = shared_nodes;
+    tree.shared_blocks = SharedBlockSummary {
+        applied: true,
+        published,
+        shared_blocks_once: total,
+        exact: exact && published,
+        baseline,
+        statuses,
+    };
+    if published {
+        tree.shared_once = Some(values);
+        tree.aggregate_shared_once();
+    } else {
+        tree.shared_once = None;
+    }
+}
+
 fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u64), Vec<u32>>) {
     for nodes in groups.values_mut() {
         let mut keyed: Vec<(PathBuf, u32)> = nodes
@@ -1389,6 +1657,7 @@ fn process_dir(
                     Node::blocked(node, depth + 1, platform::mtime_secs(&md)),
                     None,
                     id,
+                    None,
                 ));
                 continue;
             }
@@ -1399,6 +1668,7 @@ fn process_dir(
                     Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
                     None,
                     id,
+                    None,
                 ));
                 continue;
             }
@@ -1448,6 +1718,7 @@ fn process_dir(
                 Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
                 None,
                 leaf_id,
+                None,
             )
         };
         if (kind.is_symlink() || is_reparse) && sh.cfg.follow_links {
@@ -1583,7 +1854,7 @@ impl Shared {
             let mut t = lock_tree(self);
             t.reserve_nodes(batch.len());
             t.reserve_children(parent, batch.len());
-            for (span, n, hardlink, identity) in batch.drain(..) {
+            for (span, n, hardlink, identity, shared) in batch.drain(..) {
                 let name = names.get(span);
                 match self.push_locked(&mut t, parent, name, n) {
                     Some(idx) => {
@@ -1596,6 +1867,16 @@ impl Shared {
                         }
                         if let Some(key) = hardlink {
                             links.push((idx, key));
+                        }
+                        if let Some(shared) = shared {
+                            lock(&self.shared_records).push(SharedRecord {
+                                node: idx,
+                                own_alloc: t.nodes[idx as usize].own_alloc,
+                                namespace: shared.namespace,
+                                capability: shared.capability,
+                                ranges: shared.ranges,
+                                status: shared.status,
+                            });
                         }
                     }
                     None => {
@@ -1704,6 +1985,63 @@ impl Shared {
             return (mock.info)(path);
         }
         platform::classify_fs(path)
+    }
+
+    /// 共有ブロックの状態を重複なく記録する。
+    fn record_shared_status(&self, status: SharedBlockStatus) {
+        let mut statuses = lock(&self.shared_statuses);
+        if !statuses.contains(&status) {
+            statuses.push(status);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn collect_shared(&self, path: &Path, md: &Metadata, own_alloc: u64) -> Option<PendingShared> {
+        let volume = platform::metadata_volume(md)?;
+        let info = {
+            let mut cache = lock(&self.shared_fs_cache);
+            if let Some(info) = cache.get(&volume) {
+                *info
+            } else {
+                let info = linux::classify_fs(path, md);
+                cache.insert(volume, info);
+                info
+            }
+        };
+        let Some(fs) = info else {
+            self.record_shared_status(SharedBlockStatus::UnsupportedFilesystem);
+            return None;
+        };
+
+        let (ranges, status) = match fs.capability {
+            SharedCapability::CannotShare => (Vec::new(), None),
+            SharedCapability::CanShare | SharedCapability::Optional
+                if fs.comparability == AddressSpaceComparability::Verified =>
+            {
+                match linux::collect_file_ranges(path, md, &fs, own_alloc) {
+                    Ok(collected) => (collected.ranges, None),
+                    Err(status) => (Vec::new(), Some(status)),
+                }
+            }
+            _ => (Vec::new(), Some(SharedBlockStatus::UnverifiedAddressSpace)),
+        };
+        Some(PendingShared {
+            namespace: fs.namespace,
+            capability: fs.capability,
+            ranges,
+            status,
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn collect_shared(
+        &self,
+        _path: &Path,
+        _md: &Metadata,
+        _own_alloc: u64,
+    ) -> Option<PendingShared> {
+        self.record_shared_status(SharedBlockStatus::UnsupportedPlatform);
+        None
     }
 
     /// 子ノードの ID 収集スコープを決める。
@@ -1889,6 +2227,7 @@ impl Shared {
             Node::file(parent, depth, logical, logical, entry.mtime),
             hardlink,
             identity,
+            None,
         ));
         self.progress
             .bytes_alloc
@@ -1979,11 +2318,20 @@ impl Shared {
         } else {
             None
         };
+        let shared = if self.cfg.shared_blocks && own_alloc > 0 && info.alloc_exact {
+            self.collect_shared(path, md, own_alloc)
+        } else if self.cfg.shared_blocks && !info.alloc_exact {
+            self.record_shared_status(SharedBlockStatus::AllocatedUnavailable);
+            None
+        } else {
+            None
+        };
         batch.push((
             names.push(name),
             Node::file(parent, depth, own_alloc, logical, platform::mtime_secs(md)),
             info.hardlink,
             identity,
+            shared,
         ));
         self.progress
             .bytes_alloc
@@ -2101,6 +2449,7 @@ mod tests {
             rate_limit: 0,
             skip_cloud_placeholders: false,
             want_allocated: true,
+            shared_blocks: false,
             want_identity: false,
             skip_pseudo: false,
             network: false,

@@ -2,6 +2,7 @@ mod dir_reader;
 pub mod engine;
 pub mod node;
 pub mod platform;
+pub mod shared;
 
 pub use engine::{
     run, Control, ControlState, EngineConfig, Progress, ScanOutcome, MAX_NODES_DEFAULT,

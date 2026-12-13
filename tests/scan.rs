@@ -23,6 +23,7 @@ fn cfg(root: &Path) -> EngineConfig {
         rate_limit: 0,
         skip_cloud_placeholders: false,
         want_allocated: true,
+        shared_blocks: false,
         want_identity: false,
         skip_pseudo: false,
         network: false,
@@ -666,7 +667,10 @@ fn json_and_csv_reports() {
     #[cfg(not(unix))]
     assert!(s.contains("\"allocated\":12345"));
     assert!(s.contains("\"name\":\"a.bin\""));
-    assert!(s.contains("\"schema_version\":2"));
+    assert!(s.contains(&format!(
+        "\"schema_version\":{}",
+        dskr::report::SCHEMA_VERSION
+    )));
     assert!(s.contains("\"incomplete\":false"));
     assert!(s.contains("\"errors_truncated\":false"));
     assert!(s.contains("\"blocked_folders\":0"));
@@ -678,7 +682,7 @@ fn json_and_csv_reports() {
     let s = String::from_utf8(csv).unwrap();
     assert!(
         s.starts_with(
-            "path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version\n"
+            "path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline\n"
         )
     );
     assert!(s.contains("a.bin,false,"));

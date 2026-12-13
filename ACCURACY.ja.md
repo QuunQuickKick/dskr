@@ -101,6 +101,14 @@ APFS のクローンや Btrfs / XFS の reflink は、複数ファイルが同�
 共有できます。dskr はこれらの共有関係を判定しないため、allocated の合計が
 実際の物理使用量より大きくなる場合があります。
 
+実験的な `--shared-blocks` を指定すると、走査対象内で共有ブロックを1回だけ
+計上した `shared_blocks_once` を追加できます。`allocated` の意味は変わりません。
+現在は Linux の Btrfs single-device（通常 written extent）だけを検証対象に
+しており、それ以外のファイルシステムや未検証の構成では
+`shared_blocks_exact=false` になります。判定できないファイルを含む namespace
+は `own_alloc` 合計の baseline に戻り、`shared_blocks_baseline=true` になります。
+スキャン外の clone / snapshot は対象に含めません。
+
 ## 6. ファイルシステム境界
 
 - `-x` / `--one-file-system` は、ルートと同じボリュームだけを走査します。
@@ -168,7 +176,7 @@ JSON の例:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "dskr_version": "0.7.5",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
@@ -181,6 +189,11 @@ JSON の例:
   "incomplete": true,
   "errors_truncated": false,
   "blocked_folders": 0,
+  "shared_blocks": false,
+  "shared_blocks_once": null,
+  "shared_blocks_exact": false,
+  "shared_blocks_baseline": false,
+  "shared_blocks_status": ["disabled"],
   "stats": { "entries": 4, "dirs": 3, "errors": 1, "elapsed_ms": 51, "threads": 12 },
   "options": { "load": "normal", "...": "..." },
   "errors": [ { "path": "...", "code": "read_dir_failed" } ],
@@ -207,7 +220,7 @@ JSON の例:
 
 `errors[]` の各要素は `path` と `code` を持ちます。`code` は dskr が割り当てた
 固定の reason code (英語のスネークケース) で、OS のエラーコードやエラーメッセージ
-とは別物です。スキーマ 2 の `code` の値域は次のとおりです。
+とは別物です。スキーマ 4 の `code` の値域は次のとおりです。
 
 | code | 意味 |
 |---|---|
@@ -222,11 +235,12 @@ JSON の例:
 | `worker_panicked` | 走査ワーカーが異常終了した |
 
 スキーマ履歴: 1 (0.5.x まで) は `errors[]` が `path` + `message`、2 からは
-`path` + `code` です。消費者は `schema_version` を読んで未知の値を未知の
-schema として扱ってください。
+`path` + `code`、4 で共有ブロックのフィールドと CSV 列を追加しました
+(3 は設計ドラフト用に予約)。消費者は `schema_version` を読んで未知の値を
+未知の schema として扱ってください。
 
 CSV ヘッダ:
-`path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version`
+`path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline`
 
 - `scan_blocked` はスキャン全体の対象外フォルダ数、`schema_version` は公開
   スキーマのバージョンです。JSON と CSV で同じ番号を共有します

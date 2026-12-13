@@ -73,6 +73,7 @@ Meaning of the symbols:
 | `-L`, `--follow-links` | Follow links | ○ | ○ | ○ | Windows: same volume only. Unix: loop detection |
 | `--local-only` | Do not scan networks | ○ | ○ | △ | Windows: UNC / network drives / other volumes. Linux supports major network filesystems |
 | `-x`, `--one-file-system` | Do not cross filesystem boundaries | ○ | ○ | ○ | |
+| `--shared-blocks` | Count shared blocks once | — | — | △ | Experimental. Currently Linux Btrfs single-device only |
 | `-e`, `--exclude` | Exclude pattern | ○ | ○ | ○ | `*` / `?` against file names |
 | `--exclude-hidden` | Exclude hidden and system files | ○ | ○ | ○ | Included by default. Windows: HIDDEN/SYSTEM attributes, macOS: UF_HIDDEN, Unix: dotfiles |
 | `--skip-cloud-placeholders` | Exclude cloud placeholders | ○ | — | — | Windows only (hidden from help and warns on other OSes) |
@@ -97,6 +98,15 @@ Meaning of the symbols:
 
 Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 `dskr /data -l low -p network`.
+
+`--shared-blocks` is experimental. It counts clone / reflink shared blocks once
+inside the scanned tree. Currently only Linux Btrfs single-device regular
+written extents are verified; other filesystems cannot determine sharing and
+report `shared_blocks_exact=false`. `allocated` keeps its previous meaning, and
+JSON / CSV add `shared_blocks_once` plus per-node `shared_once`. If any file in
+a namespace cannot be analysed, that namespace falls back to the sum of
+`own_alloc` and sets `shared_blocks_baseline=true`. Clones or snapshots outside
+the scan are not included.
 
 ### 2.3 TUI and other options
 

@@ -15,7 +15,7 @@ use crate::timefmt::civil_from_days;
 ///   (B-07-share)。旧 JSON をパースできることと、旧 schema として識別できる
 ///   ことは別問題であり、消費者は `schema_version` を読むこと。
 /// - 1: 0.5.x まで。`errors[]` は `path` + `message`。
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 4;
 
 #[derive(Clone)]
 pub struct ReportMeta {
@@ -153,9 +153,20 @@ pub fn build_meta(
 pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -> io::Result<()> {
     let errors_truncated = meta.errors > outcome.errors.len() as u64;
     let blocked = outcome.tree.blocked_count();
+    let shared = &outcome.tree.shared_blocks;
+    let shared_once = shared
+        .shared_blocks_once
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "null".to_string());
+    let shared_status = shared
+        .statuses
+        .iter()
+        .map(|status| format!("\"{}\"", status.code()))
+        .collect::<Vec<_>>()
+        .join(",");
     write!(
         w,
-        "{{\"schema_version\":{},\"dskr_version\":{},\"generated_at\":{},\"root\":{},\"root_kind\":{},\"profile\":{},\"metric\":{},\"allocated_collected\":{},\"cancelled\":{},\"truncated\":{},\"incomplete\":{},\"errors_truncated\":{},\"blocked_folders\":{},\"stats\":{{\"entries\":{},\"dirs\":{},\"errors\":{},\"elapsed_ms\":{},\"threads\":{}}},\"options\":{},\"errors\":[",
+        "{{\"schema_version\":{},\"dskr_version\":{},\"generated_at\":{},\"root\":{},\"root_kind\":{},\"profile\":{},\"metric\":{},\"allocated_collected\":{},\"cancelled\":{},\"truncated\":{},\"incomplete\":{},\"errors_truncated\":{},\"blocked_folders\":{},\"shared_blocks\":{},\"shared_blocks_once\":{},\"shared_blocks_exact\":{},\"shared_blocks_baseline\":{},\"shared_blocks_status\":[{}],\"stats\":{{\"entries\":{},\"dirs\":{},\"errors\":{},\"elapsed_ms\":{},\"threads\":{}}},\"options\":{},\"errors\":[",
         SCHEMA_VERSION,
         jstr(meta.version),
         jstr(&meta.generated_at),
@@ -169,6 +180,11 @@ pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -
         meta.errors > 0,
         errors_truncated,
         blocked,
+        shared.applied,
+        shared_once,
+        shared.exact,
+        shared.baseline,
+        shared_status,
         meta.entries,
         meta.dirs,
         meta.errors,
@@ -201,6 +217,7 @@ fn append_json_node(
     n: &crate::scan::node::Node,
     name: &std::ffi::OsStr,
     has_children: bool,
+    shared_once: Option<u64>,
 ) -> bool {
     let ty = match n.kind {
         NodeKind::Dir => "dir",
@@ -216,6 +233,10 @@ fn append_json_node(
     push_u64(buf, n.total_alloc);
     buf.extend_from_slice(b",\"logical\":");
     push_u64(buf, n.total_logical);
+    if let Some(value) = shared_once {
+        buf.extend_from_slice(b",\"shared_once\":");
+        push_u64(buf, value);
+    }
     buf.extend_from_slice(b",\"files\":");
     push_u64(buf, n.file_count);
     buf.extend_from_slice(b",\"dirs\":");
@@ -252,6 +273,9 @@ fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
         t.node(t.root),
         t.name(t.root),
         !t.children(t.root).is_empty(),
+        t.shared_once
+            .as_ref()
+            .and_then(|values| values.get(t.root as usize).copied()),
     ) {
         stack.push((t.root, 0));
     }
@@ -270,6 +294,9 @@ fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
                 t.node(child),
                 t.name(child),
                 !t.children(child).is_empty(),
+                t.shared_once
+                    .as_ref()
+                    .and_then(|values| values.get(child as usize).copied()),
             ) {
                 stack.push((child, 0));
             }
@@ -336,7 +363,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
     let blocked = outcome.tree.blocked_count();
     writeln!(
         w,
-        "path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version"
+        "path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline"
     )?;
     let tree = &outcome.tree;
     // パスは 1 本のバッファを使い回す。行ごとの join / 再確保を避ける。
@@ -404,9 +431,16 @@ fn write_csv_row(
     scan_blocked: u64,
 ) -> io::Result<()> {
     let n = &t.nodes[i as usize];
+    let shared_once = t
+        .shared_once
+        .as_ref()
+        .and_then(|values| values.get(i as usize))
+        .map(|value| value.to_string())
+        .unwrap_or_default();
+    let shared = &t.shared_blocks;
     writeln!(
         w,
-        "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
         csv_field(path),
         n.kind == NodeKind::Dir,
         n.total_alloc,
@@ -421,6 +455,9 @@ fn write_csv_row(
         allocated_collected,
         scan_blocked,
         SCHEMA_VERSION,
+        shared_once,
+        shared.exact,
+        shared.baseline,
     )
 }
 

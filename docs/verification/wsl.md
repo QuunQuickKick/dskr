@@ -1,5 +1,29 @@
 # WSL
 
+## 2026-12-13 - `--shared-blocks` Btrfs single-device 実機検証
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64
+- Filesystem: Btrfs 1 GiB loop image、single-device、data profile single、
+  mixed block group なし。sectorsize はログ未記録 (既定値)
+- Privilege: root で loop mount、テスト本体は標準ユーザー
+- dskr: `feat/shared-blocks` (`f50668f`)
+- Command: `sudo bash scripts/test-shared-blocks.sh`
+- Result: PASS (3 tests)
+  - full clone 1 MiB: `shared_once < allocated`、両ファイルが
+    `shared_nodes` に記録され、per-node `shared_once` の合計が全体値と一致
+  - partial rewrite 4 KiB: 共有部分だけが1回計上され、書き換え部分は
+    個別に残る
+  - subvolume 間 reflink: Btrfs FSID で同一 namespace に束ねられ、
+    1回だけ計上される
+  - `shared_blocks_exact=false` の検証ゲートは維持
+- Not run: snapshot、16 KiB sectorsize、multi-device / RAID、他の kernel、
+  CI、macOS / Windows 実機
+- Limitations: この WSL2 ホスト / kernel / single-device profile 固有。
+  `BTRFS_SHARED_BLOCKS_VERIFIED` は未検証 profile を exact にしないため
+  false のまま
+- Logs: not committed (`/tmp/dskr-btrfs-test.log`)
+
 ## 2026-12-12 - Linux musl 走査の pure Rust 高速化
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

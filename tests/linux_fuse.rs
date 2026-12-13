@@ -37,6 +37,7 @@ fn scan(root: &std::path::Path) -> ScanOutcome {
         rate_limit: 0,
         skip_cloud_placeholders: false,
         want_allocated: true,
+        shared_blocks: false,
         want_identity: true,
         skip_pseudo: false,
         network: false,
