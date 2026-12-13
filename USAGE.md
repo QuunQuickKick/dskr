@@ -106,7 +106,9 @@ Linux Btrfs single-device profile (data profile single, no mixed block groups,
 non-zoned, 4096-byte sectorsize, regular written extents). Other Btrfs profiles
 and optional/unknown filesystems use the sum of `own_alloc` as a baseline and
 report `shared_blocks_exact=false` (they may also set
-`shared_blocks_baseline=true`). `allocated` keeps its previous meaning, and
+`shared_blocks_baseline=true`). If the filesystem type or allocated size
+cannot be obtained, the value is reported as unavailable instead.
+`allocated` keeps its previous meaning, and
 JSON / CSV add `shared_blocks_once` plus per-node `shared_once`. Clones or
 snapshots outside the scan are not included.
 

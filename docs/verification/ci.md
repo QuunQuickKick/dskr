@@ -1,5 +1,24 @@
 # CI
 
+## 2026-12-13 - shared-once の exact 表示と Btrfs CLI 検証
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #33)
+- Run: `49113070087`
+- Commit: `97d6d80`
+- Result: 11 / 11 jobs PASS
+  - `shared-blocks-btrfs`: 4 tests PASS。追加した
+    `btrfs_cli_shared_once_metric_is_exact` が実 Btrfs 上で
+    `--metric shared-once` の JSON を検証（`shared_once < allocated`、
+    `exact=true`、root の値一致）
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`、
+    `lint`、`msrv`、各パッケージ、Windows UNC も PASS
+- Notes:
+  - TUI は非 exact の shared-once でも `!` 注記を表示
+  - HTML の Total カードに選択中の指標名を表示
+  - ファイルシステム種別 / 割当サイズ不明時は baseline ではなく判定不能
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-13 - 共有ブロックのメモリ上限とハードリンク帰属
 
 - Environment: GitHub Actions

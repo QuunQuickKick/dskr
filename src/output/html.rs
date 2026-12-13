@@ -125,7 +125,11 @@ pub(crate) fn write_html(
     }
 
     writeln!(w, "<div class=\"cards\">")?;
-    card(w, t.total, &human_bytes(opts, total))?;
+    card(
+        w,
+        &format!("{} ({})", t.total, opts.metric_label()),
+        &human_bytes(opts, total),
+    )?;
     card(w, t.apparent_total, &human_bytes(opts, root.total_logical))?;
     card(w, t.file_count, &count(root.file_count))?;
     card(w, t.folder_count, &count(root.dir_count))?;
