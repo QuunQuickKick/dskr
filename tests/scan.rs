@@ -355,6 +355,43 @@ fn windows_long_path_is_scanned() {
 
 #[cfg(windows)]
 #[test]
+fn windows_native_file_ids_pass_delete_revalidation() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("empty"), b"").unwrap();
+    fs::write(dir.path().join("file"), b"x").unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+
+    let mut config = cfg(dir.path());
+    config.want_identity = true;
+    let out = scan(dir.path(), config);
+    assert_eq!(out.error_count, 0);
+
+    for name in ["empty", "file"] {
+        let idx = child(&out, name).unwrap();
+        let id = out.tree.id(idx);
+        assert!(id.is_known(), "FileId must be collected: {name}");
+        dskr::delete::remove_target(
+            &dir.path().join(name),
+            dskr::scan::NodeKind::File,
+            id,
+            false,
+            false,
+        )
+        .unwrap_or_else(|e| panic!("delete {name}: {e:?}"));
+        assert!(!dir.path().join(name).exists(), "{name} must be removed");
+    }
+
+    let sub = dir.path().join("sub");
+    let idx = child(&out, "sub").unwrap();
+    let id = out.tree.id(idx);
+    assert!(id.is_known(), "directory FileId must be collected");
+    dskr::delete::remove_target(&sub, dskr::scan::NodeKind::Dir, id, false, false)
+        .unwrap_or_else(|e| panic!("delete sub: {e:?}"));
+    assert!(!sub.exists(), "directory must be removed");
+}
+
+#[cfg(windows)]
+#[test]
 fn windows_junction_is_not_followed_by_default() {
     let dir = tempdir().unwrap();
     let target = dir.path().join("target");
