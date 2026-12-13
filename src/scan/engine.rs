@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Sender};
 
+#[cfg(windows)]
+use super::dir_reader::NativeEntry;
 use super::dir_reader::{DirReader, EntryKind};
 use super::node::{FileId, Node, Tree};
 use super::platform;
@@ -641,6 +643,9 @@ type PendingNode = (NameSpan, Node, Option<(u64, u64)>, Option<NodeIdentity>);
 struct WorkerBuffers {
     /// Linux musl の getdents64 用バッファ。
     dir: Vec<u8>,
+    /// Windows のネイティブ列挙用バッファ (8 byte 整列)。
+    #[cfg(windows)]
+    win_dir: Vec<u64>,
     /// 子パスの組み立て用バッファ。
     child_path: PathBuf,
     /// flush 前のファイル名を保持する arena。
@@ -653,6 +658,7 @@ struct WorkerBuffers {
 ///
 /// ノード ID は走査の途中では確定しないため、`add_file` の時点でエントリを
 /// 作り `counted` で初回を判定する。ノードはバッチ登録時に追記する。
+#[cfg(not(windows))]
 struct HardlinkGroup {
     counted: bool,
     nodes: Vec<u32>,
@@ -693,7 +699,11 @@ struct Shared {
     tree: Arc<Mutex<Tree>>,
     /// ハードリンク実体ごとの計上状態とノード一覧。
     /// 初回発見の判定とノード追記を同じマップで行う。
+    #[cfg(not(windows))]
     hardlinks: Mutex<HashMap<(u64, u64), HardlinkGroup>>,
+    /// Windows は列挙時の FileId を使い、走査後に重複をまとめる。
+    #[cfg(windows)]
+    hardlink_candidates: Mutex<Vec<((u64, u64), u32)>>,
     visited: Mutex<HashSet<(u64, u64)>>,
     progress: Arc<Progress>,
     control: Arc<Control>,
@@ -827,7 +837,10 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         done_mu: Mutex::new(()),
         done_cv: Condvar::new(),
         tree: tree_arc,
+        #[cfg(not(windows))]
         hardlinks: Mutex::new(HashMap::new()),
+        #[cfg(windows)]
+        hardlink_candidates: Mutex::new(Vec::new()),
         visited: Mutex::new(visited),
         progress: progress.clone(),
         control: control.clone(),
@@ -918,6 +931,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
         .expect("scan: tree");
     // 走査範囲内で実際に 2 本以上見つかったものだけを残す。
+    #[cfg(not(windows))]
     let mut hardlink_groups: HashMap<(u64, u64), Vec<u32>> = shared
         .hardlinks
         .into_inner()
@@ -925,12 +939,25 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .into_iter()
         .filter_map(|(key, group)| (group.nodes.len() > 1).then_some((key, group.nodes)))
         .collect();
+    #[cfg(windows)]
+    let mut hardlink_groups = hardlink_groups_from_candidates(
+        shared
+            .hardlink_candidates
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
     #[cfg(feature = "probe")]
     let aggregate_start = Instant::now();
     tree.aggregate();
     #[cfg(feature = "probe")]
     probe::aggregate(aggregate_start.elapsed());
+    // Windows は重複排除を走査後に行うため、走査中の進捗値を確定値へ直す。
+    #[cfg(windows)]
+    shared.progress.bytes_alloc.store(
+        tree.nodes[tree.root as usize].total_alloc,
+        Ordering::Relaxed,
+    );
     // max_depth だけでなく、max_nodes による打ち切りもノード単位で立つ。
     // 全体レポートの truncated に反映する。
     let tree_truncated = tree.nodes.iter().any(|n| n.truncated);
@@ -963,6 +990,36 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     }
 }
 
+/// Windows の走査後ハードリンク候補を (volume, index) ごとにまとめる。
+///
+/// 0 B ファイルは候補に含めないため、空ファイルだけの木ではソートも行わない。
+#[cfg(windows)]
+fn hardlink_groups_from_candidates(
+    mut candidates: Vec<((u64, u64), u32)>,
+) -> HashMap<(u64, u64), Vec<u32>> {
+    candidates.sort_unstable_by_key(|&(key, _)| key);
+    let mut groups: HashMap<(u64, u64), Vec<u32>> = HashMap::new();
+    let mut start = 0;
+    while start < candidates.len() {
+        let key = candidates[start].0;
+        let mut end = start + 1;
+        while end < candidates.len() && candidates[end].0 == key {
+            end += 1;
+        }
+        if end - start > 1 {
+            groups.insert(
+                key,
+                candidates[start..end]
+                    .iter()
+                    .map(|&(_, node)| node)
+                    .collect(),
+            );
+        }
+        start = end;
+    }
+    groups
+}
+
 /// ハードリンクグループの allocated を、ルートからのパス順で最小のノードへ
 /// 集約する。並列走査の順序に依存せず、フォルダ別集計を再現可能にする。
 fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u64), Vec<u32>>) {
@@ -975,15 +1032,25 @@ fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u
         nodes.clear();
         nodes.extend(keyed.iter().map(|&(_, idx)| idx));
 
+        // Unix は走査中に代表以外を 0 にしている。Windows の走査後グループは
+        // 全ノードが同じ own_alloc を持つため、合計ではなく最大値を使う
+        // (同じ実体なので本来は同値)。
         let alloc = nodes
             .iter()
             .map(|&idx| tree.nodes[idx as usize].own_alloc)
-            .sum::<u64>();
+            .max()
+            .unwrap_or(0);
         for &idx in nodes.iter() {
-            tree.nodes[idx as usize].own_alloc = 0;
+            let node = &mut tree.nodes[idx as usize];
+            node.own_alloc = 0;
+            // aggregate() はファイルの total_alloc を再計算しないため、
+            // own_alloc と同時に更新する。
+            node.total_alloc = 0;
         }
         if let Some(&rep) = nodes.first() {
-            tree.nodes[rep as usize].own_alloc = alloc;
+            let node = &mut tree.nodes[rep as usize];
+            node.own_alloc = alloc;
+            node.total_alloc = alloc;
         }
     }
 }
@@ -1079,14 +1146,58 @@ fn process_dir(
         return;
     }
 
-    let WorkerBuffers {
-        dir,
-        child_path: child_path_buf,
-        names,
-        batch,
-    } = buffers;
+    let dir = &mut buffers.dir;
+    let child_path_buf = &mut buffers.child_path;
+    let names = &mut buffers.names;
+    let batch = &mut buffers.batch;
+    #[cfg(windows)]
+    let win_dir = &mut buffers.win_dir;
+    #[cfg(windows)]
+    let _ = dir;
     names.clear();
     batch.clear();
+
+    #[cfg(windows)]
+    let mut rd = {
+        let use_native = !sh.cfg.network && !sh.cfg.root_is_network;
+        let native = if use_native {
+            DirReader::open_native(&path, win_dir)
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "network profile",
+            ))
+        };
+        match native {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                match DirReader::open_std(&path) {
+                    Ok(rd) => rd,
+                    Err(e) => {
+                        sh.record_error(
+                            &path,
+                            ScanErrorKind::ReadDirFailed {
+                                source: OsError::from_io(&e),
+                            },
+                            Some(node),
+                        );
+                        return;
+                    }
+                }
+            }
+            Err(e) => {
+                sh.record_error(
+                    &path,
+                    ScanErrorKind::ReadDirFailed {
+                        source: OsError::from_io(&e),
+                    },
+                    Some(node),
+                );
+                return;
+            }
+        }
+    };
+    #[cfg(not(windows))]
     let mut rd = match DirReader::open(&path, dir) {
         Ok(rd) => rd,
         Err(e) => {
@@ -1152,12 +1263,47 @@ fn process_dir(
         if is_excluded(&sh.cfg.excludes, name) {
             continue;
         }
+        let mut kind = entry.kind();
+
+        // Windows のローカル NTFS 通常ファイルは、列挙時の情報だけで登録する。
+        // 圧縮 / スパース / 再解析ポイントは従来経路でメタデータを確認する。
+        #[cfg(windows)]
+        if let Some(native) = entry.native() {
+            if kind.is_file()
+                && !native.is_reparse()
+                && !platform::attributes_are_compressed_or_sparse(native.attributes)
+            {
+                if sh.cfg.max_depth.is_some_and(|m| depth + 1 > m) {
+                    sh.mark_truncated(node);
+                    continue;
+                }
+                if sh.cfg.skip_hidden
+                    && platform::attributes_have_hidden_or_system(native.attributes)
+                {
+                    continue;
+                }
+                sh.add_file_native(
+                    batch,
+                    names,
+                    name,
+                    node,
+                    depth + 1,
+                    native,
+                    parent_identity.allowed,
+                );
+                continue;
+            }
+        }
+
         child_path_buf.clear();
         child_path_buf.push(&path);
         child_path_buf.push(name);
-        let mut kind = entry.kind();
+        #[cfg(windows)]
+        let native_reparse = entry.native().is_some_and(|n| n.is_reparse());
+        #[cfg(not(windows))]
+        let native_reparse = false;
         let mut pre_md = None;
-        if kind == EntryKind::Unknown {
+        if kind == EntryKind::Unknown || native_reparse {
             match entry.metadata(child_path_buf.as_path()) {
                 Ok(md) => {
                     kind = EntryKind::from_metadata(&md);
@@ -1441,11 +1587,19 @@ impl Shared {
             }
         }
         if !links.is_empty() {
-            let mut groups = lock(&self.hardlinks);
-            for (idx, key) in links {
-                if let Some(group) = groups.get_mut(&key) {
-                    group.nodes.push(idx);
+            #[cfg(not(windows))]
+            {
+                let mut groups = lock(&self.hardlinks);
+                for (idx, key) in links {
+                    if let Some(group) = groups.get_mut(&key) {
+                        group.nodes.push(idx);
+                    }
                 }
+            }
+            #[cfg(windows)]
+            {
+                let mut candidates = lock(&self.hardlink_candidates);
+                candidates.extend(links.into_iter().map(|(idx, key)| (key, idx)));
             }
         }
         names.clear();
@@ -1659,6 +1813,75 @@ impl Shared {
         platform::file_id(md, path, link_like).map(|id| NodeIdentity { id, link_like })
     }
 
+    /// Windows のネイティブ列挙で得た通常ファイルをバッチへ追加する。
+    ///
+    /// 割当サイズは現行 NTFS の `GetCompressedFileSizeW` 相当に合わせて
+    /// 論理サイズを使う。圧縮 / スパースは呼び出し側で従来経路へ回す。
+    #[cfg(windows)]
+    #[allow(clippy::too_many_arguments)]
+    fn add_file_native(
+        &self,
+        batch: &mut Vec<PendingNode>,
+        names: &mut BatchNames,
+        name: &OsStr,
+        parent: u32,
+        depth: u16,
+        entry: &NativeEntry,
+        identity_allowed: bool,
+    ) -> bool {
+        let logical = entry.logical_size;
+        if logical < self.cfg.min_size {
+            return false;
+        }
+        if self.cfg.skip_cloud_placeholders
+            && platform::attributes_are_cloud_placeholder(entry.attributes)
+        {
+            return false;
+        }
+        let collect_alloc = self.cfg.want_allocated || (cfg!(windows) && !self.cfg.network);
+        // ハードリンクの実体キーは全ファイルで候補に残し、走査後に重複だけを
+        // まとめる。0 B は割当 0 なので候補にしない。
+        let hardlink = if self.want_hardlink()
+            && collect_alloc
+            && logical > 0
+            && entry.file_id != 0
+            && entry.volume != 0
+        {
+            Some((entry.volume, entry.file_id))
+        } else {
+            None
+        };
+        // 削除用 ID は割当 0 でも収集する。ハードリンク候補とは条件が異なる。
+        let identity = if self.cfg.collect_identity()
+            && identity_allowed
+            && entry.file_id != 0
+            && entry.volume != 0
+        {
+            Some(NodeIdentity {
+                id: FileId {
+                    volume: entry.volume,
+                    index: entry.file_id,
+                },
+                link_like: false,
+            })
+        } else {
+            None
+        };
+        batch.push((
+            names.push(name),
+            Node::file(parent, depth, logical, logical, entry.mtime),
+            hardlink,
+            identity,
+        ));
+        self.progress
+            .bytes_alloc
+            .fetch_add(logical, Ordering::Relaxed);
+        self.progress
+            .bytes_logical
+            .fetch_add(logical, Ordering::Relaxed);
+        true
+    }
+
     /// ファイルノードをバッチへ追加する。min_size とクラウドプレースホルダ
     /// 除外を適用し、ハードリンクの重複計上もここで処理する。
     /// 追加した場合は true を返す。
@@ -1702,15 +1925,24 @@ impl Shared {
         }
         let own_alloc = match info.hardlink {
             Some(key) => {
-                let mut m = lock(&self.hardlinks);
-                let group = m.entry(key).or_insert_with(|| HardlinkGroup {
-                    counted: false,
-                    nodes: Vec::new(),
-                });
-                if group.counted {
-                    0 // 既に計上済みの実体
-                } else {
-                    group.counted = true;
+                #[cfg(not(windows))]
+                {
+                    let mut m = lock(&self.hardlinks);
+                    let group = m.entry(key).or_insert_with(|| HardlinkGroup {
+                        counted: false,
+                        nodes: Vec::new(),
+                    });
+                    if group.counted {
+                        0 // 既に計上済みの実体
+                    } else {
+                        group.counted = true;
+                        info.alloc
+                    }
+                }
+                #[cfg(windows)]
+                {
+                    // 重複排除は走査後に FileId の重複で行う。
+                    let _ = key;
                     info.alloc
                 }
             }
@@ -2031,7 +2263,6 @@ mod tests {
         })
     }
 
-    #[cfg(unix)]
     fn find_node(out: &ScanOutcome, names: &[&str]) -> Option<u32> {
         let mut cur = out.tree.root;
         for name in names {
@@ -2215,6 +2446,35 @@ mod tests {
         let out = run(c, Arc::new(Progress::new()), Arc::new(Control::new()));
         assert!(out.truncated);
         assert!(out.tree.nodes.len() <= 120);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_scan_collects_delete_ids_including_empty_files() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("empty"), b"").unwrap();
+        fs::write(dir.path().join("file"), b"x").unwrap();
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub/inner"), b"y").unwrap();
+
+        let mut c = cfg(dir.path());
+        c.want_identity = true;
+        let out = run(c, Arc::new(Progress::new()), Arc::new(Control::new()));
+
+        for names in [
+            &["empty"][..],
+            &["file"][..],
+            &["sub"][..],
+            &["sub", "inner"][..],
+        ] {
+            let idx = find_node(&out, names).expect("node");
+            let path = names
+                .iter()
+                .fold(dir.path().to_path_buf(), |p, n| p.join(n));
+            let md = fs::symlink_metadata(&path).unwrap();
+            let expected = platform::file_id(&md, &path, false).expect("file id");
+            assert_eq!(out.tree.id(idx), expected, "delete id: {names:?}");
+        }
     }
 
     #[test]
