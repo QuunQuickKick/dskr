@@ -115,11 +115,12 @@ allocated total may be larger than the actual physical usage.
 
 The experimental `--shared-blocks` adds `shared_blocks_once`, which counts
 shared blocks once inside the scanned tree. The meaning of `allocated` does not
-change. Only the verified Linux Btrfs single-device profile reports
-`shared_blocks_exact=true`: data profile single, no mixed block groups,
-4096-byte sectorsize, and regular written extents. Other filesystems and
-unverified profiles report `shared_blocks_exact=false`. A namespace containing
-an unanalysable file falls
+change. `shared_blocks_exact=true` means every namespace is exact: a
+filesystem classified as non-sharing, or the verified Linux Btrfs single-device
+profile (data profile single, no mixed block groups, non-zoned, 4096-byte
+sectorsize, and regular written extents). Other Btrfs profiles and
+optional/unknown filesystems report `shared_blocks_exact=false` and use a
+baseline. A namespace containing an unanalysable file falls
 back to the sum of `own_alloc` and sets `shared_blocks_baseline=true`. Clones or
 snapshots outside the scan are not included. Per-node `shared_once` attributes
 each shared extent to the first file in path order, so a subtree that shares

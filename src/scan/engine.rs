@@ -3277,6 +3277,55 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn finalize_shared_keeps_non_sharing_filesystem_exact() {
+        let dir = tempdir().unwrap();
+        let mut c = cfg(dir.path());
+        c.shared_blocks = true;
+        let (mut tree, a, b) = shared_tree_fixture();
+        let other = tree
+            .push_child_capped(
+                0,
+                std::ffi::OsStr::new("other"),
+                Node::file(0, 3, 4096, 4096, 0),
+                MAX_NODES_DEFAULT,
+            )
+            .unwrap();
+
+        let mut no_share = shared_record(
+            other,
+            PhysicalNamespace::Linux {
+                st_dev: 9,
+                fsid: [0; 2],
+            },
+            SharedCapability::CannotShare,
+            None,
+        );
+        no_share.ranges.clear();
+
+        finalize_shared(
+            &mut tree,
+            &c,
+            vec![
+                shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None),
+                shared_record(b, btrfs_namespace(7), SharedCapability::CanShare, None),
+                no_share,
+            ],
+            Vec::new(),
+        );
+
+        let summary = &tree.shared_blocks;
+        assert!(summary.published);
+        assert!(summary.exact);
+        assert!(!summary.baseline);
+        // 検証済み namespace の 4096 + 共有しない namespace の 4096。
+        assert_eq!(summary.shared_blocks_once, Some(8192));
+        let values = tree.shared_once.as_ref().unwrap();
+        assert_eq!(values[other as usize], 4096);
+        assert_eq!(values[tree.root as usize], 8192);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn finalize_shared_requires_every_namespace_exact() {
         let dir = tempdir().unwrap();
         let mut c = cfg(dir.path());

@@ -107,10 +107,13 @@ APFS のクローンや Btrfs / XFS の reflink は、複数ファイルが同�
 
 実験的な `--shared-blocks` を指定すると、走査対象内で共有ブロックを1回だけ
 計上した `shared_blocks_once` を追加できます。`allocated` の意味は変わりません。
-`shared_blocks_exact=true` を公開するのは検証済みの Linux Btrfs single-device
-profile（data profile single、mixed block group なし、sectorsize 4096、通常
-written extent）だけです。それ以外のファイルシステムや未検証の構成では
-`shared_blocks_exact=false` になります。判定できないファイルを含む namespace
+`shared_blocks_exact=true` は、すべての namespace を正確に集計できた場合に
+だけ公開します。共有機能がないと判定できたファイルシステムか、検証済みの
+Linux Btrfs single-device profile（data profile single、mixed block group
+なし、非 zoned、sectorsize 4096、通常 written extent）が対象です。それ以外の
+Btrfs profile や optional / unknown のファイルシステムでは
+`shared_blocks_exact=false` となり baseline を使います。判定できないファイルを
+含む namespace
 は `own_alloc` 合計の baseline に戻り、`shared_blocks_baseline=true` になります。
 スキャン外の clone / snapshot は対象に含めません。ノード単位の `shared_once`
 は共有範囲をパス順で最初のファイルへ配賦するため、走査対象の外や後続の

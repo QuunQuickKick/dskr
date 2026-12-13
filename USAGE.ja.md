@@ -92,7 +92,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 
 主要なオプションには短縮形があります。例: `dskr /var -n -f tree -d 2`、`dskr /data -l low -p network`。
 
-`--shared-blocks` は実験的なオプションです。APFS クローン / Btrfs・XFS reflink などの共有ブロックを、走査対象内で1回だけ計上します。`shared_blocks_exact=true` を公開するのは検証済みの profile だけです: Linux の Btrfs single-device、data profile single、mixed block group なし、sectorsize 4096、通常 written extent。それ以外のファイルシステムや未検証 profile は `own_alloc` 合計の baseline を使い、`shared_blocks_exact=false`（必要に応じて `shared_blocks_baseline=true`）になります。`allocated` は従来の値のまま変更せず、JSON / CSV に `shared_blocks_once` とノード単位の `shared_once` を追加します。スキャン外の clone / snapshot は対象に含めません。
+`--shared-blocks` は実験的なオプションです。APFS クローン / Btrfs・XFS reflink などの共有ブロックを、走査対象内で1回だけ計上します。`shared_blocks_exact=true` は、すべての namespace を正確に集計できた場合にだけ公開します: 共有機能がないと判定できたファイルシステム、または検証済みの Linux Btrfs single-device profile（data profile single、mixed block group なし、非 zoned、sectorsize 4096、通常 written extent）。それ以外の Btrfs profile や optional / unknown のファイルシステムは `own_alloc` 合計の baseline を使い、`shared_blocks_exact=false`（必要に応じて `shared_blocks_baseline=true`）になります。`allocated` は従来の値のまま変更せず、JSON / CSV に `shared_blocks_once` とノード単位の `shared_once` を追加します。スキャン外の clone / snapshot は対象に含めません。
 
 ### 2.3 TUI・その他
 

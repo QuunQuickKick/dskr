@@ -93,6 +93,8 @@ pub enum SharedBlockStatus {
     UnsupportedPlatform,
     UnsupportedFile,
     UnverifiedAddressSpace,
+    /// API の意味論が未検証。現在は profile 判定で baseline にするため
+    /// 通常は出力しないが、安定した status code として残す。
     UnverifiedApi,
     QueryFailed,
     UnsupportedExtent,

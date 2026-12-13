@@ -1,5 +1,22 @@
 # CI
 
+## 2026-12-13 - `--shared-blocks` exact ゲートのレビュー反映
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #30)
+- Run: `49104094197`
+- Commit: `0590131`
+- Result: 11 / 11 jobs PASS
+  - `shared-blocks-btrfs`: Btrfs 1 GiB loop image (single-device、data profile
+    single、非 zoned、sectorsize 4096) 上で 3 tests PASS。`exact=true` を維持
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`、
+    `lint`、`msrv`、各パッケージ、Windows UNC も PASS
+- Notes: profile 条件と未検証側の挙動は単体テストで確認
+  - single-device / data single / mixed なし / 非 zoned / sectorsize 4096
+  - 非共有 FS は exact=true、共有し得る未検証 profile は baseline かつ
+    exact=false
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-13 - `--shared-blocks` profile 別 exact ゲート
 
 - Environment: GitHub Actions
