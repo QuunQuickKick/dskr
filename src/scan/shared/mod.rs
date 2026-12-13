@@ -74,7 +74,7 @@ pub enum ExtentClass {
     Unknown,
 }
 
-/// extent の物理範囲を `own_alloc` の会計に使えるか。
+/// extent の物理範囲を `own_alloc` の集計に使えるか。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllocatedCorrespondence {
     Verified,

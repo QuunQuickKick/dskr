@@ -296,7 +296,7 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 
 gdu / dua / ncdu は同梱せず、自動インストールもしません。既定では利用者が導入した実行ファイルを呼び出し、未導入ならスキップします (`BENCH_STRICT=1` ではエラー)。比較を無効にする場合は `BENCH_TOOLS=` を指定します。1,000,000 以上のサイズを `BENCH_TOOLS` 空で測る場合はヒントを表示し、大規模データの結果だけ他ツール比較が欠けるのを防ぎます。
 
-## 共有ブロック会計 (Btrfs / ext4、2026-12-13)
+## 共有ブロックの集計 (Btrfs / ext4、2026-12-13)
 
 `--shared-blocks` のテストと計測は `scripts/bench-shared-blocks.sh` で行います。
 Btrfs single-device の loop image を mount (または `DSKR_BENCH_DIR` /

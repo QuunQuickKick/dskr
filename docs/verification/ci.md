@@ -75,7 +75,7 @@
     `cargo check` が warning なし
 - Logs: not committed (GitHub Actions)
 
-## 2026-12-13 - 共有ブロック会計の追加レビュー
+## 2026-12-13 - 共有ブロック集計の追加レビュー
 
 - Environment: GitHub Actions
 - Workflow: CI (PR #31)
