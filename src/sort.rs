@@ -189,6 +189,8 @@ fn name_raw_cmp(tree: &Tree, a: u32, b: u32) -> Ordering {
     tree.name(a).cmp(tree.name(b))
 }
 
+use crate::metric::{node_size, Metric};
+
 /// ノード a と b を指定条件で比較する。
 /// サイズ・件数・更新日時が同値の場合は名前昇順で安定させる
 /// (方向を反転してもタイブレークは常に昇順)。
@@ -198,18 +200,10 @@ pub fn compare_nodes(
     b: u32,
     field: SortField,
     dir: SortDir,
-    show_allocated: bool,
+    metric: Metric,
 ) -> Ordering {
     let primary = match field {
-        SortField::Size => {
-            let na = tree.node(a);
-            let nb = tree.node(b);
-            if show_allocated {
-                na.total_alloc.cmp(&nb.total_alloc)
-            } else {
-                na.total_logical.cmp(&nb.total_logical)
-            }
-        }
+        SortField::Size => node_size(tree, a, metric).cmp(&node_size(tree, b, metric)),
         SortField::Name => name_case_cmp(tree, a, b).then_with(|| name_raw_cmp(tree, a, b)),
         SortField::Count => tree.node(a).file_count.cmp(&tree.node(b).file_count),
         SortField::Mtime => tree.node(a).mtime.cmp(&tree.node(b).mtime),
@@ -234,10 +228,10 @@ pub fn sorted_children(
     parent: u32,
     field: SortField,
     dir: SortDir,
-    show_allocated: bool,
+    metric: Metric,
 ) -> Vec<u32> {
     let mut kids = tree.children(parent).to_vec();
-    kids.sort_by(|&a, &b| compare_nodes(tree, a, b, field, dir, show_allocated));
+    kids.sort_by(|&a, &b| compare_nodes(tree, a, b, field, dir, metric));
     kids
 }
 
@@ -273,7 +267,7 @@ mod tests {
     #[test]
     fn size_desc_is_largest_first() {
         let (t, _, _, _, root) = fixture();
-        let ids = sorted_children(&t, root, SortField::Size, SortDir::Desc, true);
+        let ids = sorted_children(&t, root, SortField::Size, SortDir::Desc, Metric::Allocated);
         assert_eq!(names(&t, &ids), vec!["a.txt", "b.txt", "c"]);
         assert!(t.node(ids[0]).total_alloc >= t.node(ids[1]).total_alloc);
     }
@@ -281,27 +275,29 @@ mod tests {
     #[test]
     fn size_asc_is_smallest_first() {
         let (t, _, _, _, root) = fixture();
-        let ids = sorted_children(&t, root, SortField::Size, SortDir::Asc, true);
+        let ids = sorted_children(&t, root, SortField::Size, SortDir::Asc, Metric::Allocated);
         assert_eq!(names(&t, &ids), vec!["c", "b.txt", "a.txt"]);
     }
 
     #[test]
     fn name_direction_applies() {
         let (t, _, _, _, root) = fixture();
-        let asc = sorted_children(&t, root, SortField::Name, SortDir::Asc, true);
+        let asc = sorted_children(&t, root, SortField::Name, SortDir::Asc, Metric::Allocated);
         assert_eq!(names(&t, &asc), vec!["a.txt", "b.txt", "c"]);
-        let desc = sorted_children(&t, root, SortField::Name, SortDir::Desc, true);
+        let desc = sorted_children(&t, root, SortField::Name, SortDir::Desc, Metric::Allocated);
         assert_eq!(names(&t, &desc), vec!["c", "b.txt", "a.txt"]);
     }
 
     #[test]
     fn count_and_mtime_directions() {
         let (t, _, _, _, root) = fixture();
-        let count_desc = sorted_children(&t, root, SortField::Count, SortDir::Desc, true);
+        let count_desc =
+            sorted_children(&t, root, SortField::Count, SortDir::Desc, Metric::Allocated);
         // a.txt/b.txt=1, c=1 (own file), tie -> name asc
         assert_eq!(names(&t, &count_desc), vec!["a.txt", "b.txt", "c"]);
 
-        let mtime_desc = sorted_children(&t, root, SortField::Mtime, SortDir::Desc, true);
+        let mtime_desc =
+            sorted_children(&t, root, SortField::Mtime, SortDir::Desc, Metric::Allocated);
         assert_eq!(names(&t, &mtime_desc), vec!["a.txt", "c", "b.txt"]);
     }
 
@@ -401,7 +397,7 @@ mod tests {
         };
 
         for dir in [SortDir::Asc, SortDir::Desc] {
-            let got: Vec<String> = sorted_children(&t, 0, SortField::Name, dir, true)
+            let got: Vec<String> = sorted_children(&t, 0, SortField::Name, dir, Metric::Allocated)
                 .iter()
                 .map(|&i| t.name(i).to_string_lossy().into_owned())
                 .collect();

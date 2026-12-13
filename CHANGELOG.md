@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+### 追加
+
+- 実験的な `--shared-blocks` を追加しました。Linux の Btrfs / XFS reflink などで
+  共有ブロックを走査対象内で1回だけ計上し、JSON / CSV に
+  `shared_blocks_once` (`schema_version` 4) とノード単位の `shared_once` を
+  追加します。`allocated` の値は変わりません。判定できない場合は baseline と
+  状態コードを公開します。
+- `--metric shared-once` と TUI の `a` キーによる切り替えを追加しました。
+  レポート / Markdown / HTML / TUI に共有ブロックの注記を表示します。
+
 ## [0.7.5](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.5) (2026-12-13)
 
 ### 性能

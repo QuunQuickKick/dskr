@@ -76,7 +76,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 
 | オプション | 内容 | Windows | macOS | Linux / Unix | 備考 |
 |---|---|:---:|:---:|:---:|---|
-| `--metric` | 合計に使うサイズ | ○ | ○ | ○ | `auto` はローカル=allocated、ネットワーク=logical |
+| `--metric` | 合計に使うサイズ | ○ | ○ | ○ | `auto` はローカル=allocated、ネットワーク=logical。`shared-once` は `--shared-blocks` が必要 |
 | `-f`, `--format` | 出力形式 | ○ | ○ | ○ | 指定時は画面なし |
 | `-o`, `--output` | 出力先 | ○ | ○ | ○ | `-` は標準出力 |
 | `-d`, `--depth` | ツリーの深さ | ○ | ○ | ○ | ルート = 0 |
@@ -322,6 +322,7 @@ dskr \\fileserver\share --load low --max-entries-per-sec 500
 - `--profile auto`（既定）は UNC / ネットワークドライブを検出します
 - ネットワークプロファイルでは、`--allow-delete` を指定してもファイル ID を収集しないため通常削除は使用できません。UNC / ネットワークドライブは `--profile local` を明示しても同様です。再帰削除は警告付きで使用できます（§8 参照）
 - ネットワーク越しは「見かけのサイズ」を既定にします。`--metric allocated` で切り替えられます（Windows のネットワークプロファイルでは、`--metric allocated` を指定しない限り `a` キーでの切り替えはできません）
+- `--metric shared-once` は `--shared-blocks` と併用し、走査対象内で共有ブロックを1回だけ計上したサイズを表示します。`shared_blocks_once` を公開できない場合は 0 ではなく「判定不能」として扱われます
 - ジャンクション / シンボリックリンクは既定では辿りません。`--follow-links` 指定時も同じボリューム内のみです
 - 認証は OS の既存セッションのみ使用します。パスワードの入力・保存は行いません
 - OneDrive などのプレースホルダはダウンロードされません。`--skip-cloud-placeholders` で集計から除外できます

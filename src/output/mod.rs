@@ -11,6 +11,7 @@ use std::path::MAIN_SEPARATOR;
 
 use crate::format::{human_count, pct, sanitize_display, SizeFormat};
 use crate::locale::Locale;
+use crate::metric::{node_size, Metric};
 use crate::report::ReportMeta;
 use crate::scan::engine::ScanOutcome;
 use crate::scan::node::{NodeKind, Tree};
@@ -95,23 +96,20 @@ pub struct OutputOptions {
     pub size: SizeFormat,
     pub ascii: bool,
     pub color: bool,
-    pub metric_alloc: bool,
+    pub metric: Metric,
     /// 人間向け表示 (text / Markdown / HTML) の言語。JSON / CSV には使わない。
     pub locale: Locale,
 }
 
 impl OutputOptions {
-    pub fn metric(&self, node: &crate::scan::node::Node) -> u64 {
-        if self.metric_alloc {
-            node.total_alloc
-        } else {
-            node.total_logical
-        }
+    pub fn metric(&self, tree: &Tree, idx: u32) -> u64 {
+        node_size(tree, idx, self.metric)
     }
 
-    /// サイズの種類の表示名。機械処理用の値 (`allocated` / `logical`) とは別物。
+    /// サイズの種類の表示名。機械処理用の値 (`allocated` / `logical` /
+    /// `shared-once`) とは別物。
     pub fn metric_label(&self) -> &'static str {
-        crate::l10n::metric_label(self.locale, self.metric_alloc)
+        crate::l10n::metric_label(self.locale, self.metric)
     }
 }
 
@@ -186,7 +184,7 @@ pub(crate) fn collect_top(
     meta: &ReportMeta,
     filter: EntryFilter,
     top: usize,
-    metric_alloc: bool,
+    metric: Metric,
 ) -> Vec<Entry> {
     let tree = &outcome.tree;
     let root = tree.root;
@@ -208,11 +206,7 @@ pub(crate) fn collect_top(
             EntryFilter::All => true,
         };
         if include {
-            let size = if metric_alloc {
-                node.total_alloc
-            } else {
-                node.total_logical
-            };
+            let size = node_size(tree, idx, metric);
             let path = if is_root {
                 meta.root.clone()
             } else {
@@ -263,11 +257,7 @@ pub(crate) fn collect_top(
 }
 
 /// 全エントリを集める (フラット一覧の並び替え用)。
-pub(crate) fn collect_all(
-    outcome: &ScanOutcome,
-    meta: &ReportMeta,
-    metric_alloc: bool,
-) -> Vec<Entry> {
+pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metric) -> Vec<Entry> {
     let tree = &outcome.tree;
     let root = tree.root;
     let mut parts: Vec<String> = Vec::new();
@@ -281,11 +271,7 @@ pub(crate) fn collect_all(
             parts.push(tree.name(idx).to_string_lossy().into_owned());
         }
         let node = tree.node(idx);
-        let size = if metric_alloc {
-            node.total_alloc
-        } else {
-            node.total_logical
-        };
+        let size = node_size(tree, idx, metric);
         entries.push(Entry {
             path: if is_root {
                 meta.root.clone()
@@ -341,13 +327,8 @@ pub(crate) fn sort_entries(entries: &mut Vec<Entry>, field: SortField, dir: Sort
     }
 }
 
-pub(crate) fn root_total(outcome: &ScanOutcome, metric_alloc: bool) -> u64 {
-    let node = outcome.tree.node(outcome.tree.root);
-    if metric_alloc {
-        node.total_alloc
-    } else {
-        node.total_logical
-    }
+pub(crate) fn root_total(outcome: &ScanOutcome, metric: Metric) -> u64 {
+    node_size(&outcome.tree, outcome.tree.root, metric)
 }
 
 /// ルート表記 + 相対要素から表示用パスを作る。
@@ -484,14 +465,7 @@ pub(crate) fn count(n: u64) -> String {
 pub(crate) fn sort_children_for(tree: &Tree, parent: u32, opts: &OutputOptions) -> Vec<u32> {
     let mut kids = tree.children(parent).to_vec();
     kids.sort_by(|&a, &b| {
-        crate::sort::compare_nodes(
-            tree,
-            a,
-            b,
-            opts.sort_field,
-            opts.sort_dir,
-            opts.metric_alloc,
-        )
+        crate::sort::compare_nodes(tree, a, b, opts.sort_field, opts.sort_dir, opts.metric)
     });
     kids
 }
@@ -612,7 +586,7 @@ mod tests {
             size: SizeFormat::default(),
             ascii: false,
             color: false,
-            metric_alloc: true,
+            metric: Metric::Allocated,
             locale: Locale::Ja,
         }
     }

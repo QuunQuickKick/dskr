@@ -9,6 +9,7 @@ use crate::delete;
 use crate::format::SizeFormat;
 use crate::l10n::{app_message, AppMsg};
 use crate::locale::Locale;
+use crate::metric::{node_size, Metric};
 use crate::output::{self, OutputFormat, OutputOptions};
 use crate::path::RootKind;
 use crate::recursive_delete::{self, RecursiveDeleteInfo, RecursiveDeleteOptions};
@@ -96,7 +97,7 @@ pub struct App {
     pub root_display: String,
     pub root_kind: RootKind,
     pub profile_label: String,
-    pub show_allocated: bool,
+    pub metric: Metric,
     /// allocated (ディスク使用量) を実際に取得済みか。
     /// Windows のネットワークプロファイルでは取得しないことがある。
     pub alloc_collected: bool,
@@ -389,7 +390,7 @@ impl App {
         root: PathBuf,
         root_kind: RootKind,
         profile_label: String,
-        show_allocated: bool,
+        metric: Metric,
         allow_delete: bool,
         progress: Arc<Progress>,
         control: Arc<Control>,
@@ -400,13 +401,14 @@ impl App {
         let root_display = root.to_string_lossy().into_owned();
         // Windows ネットワークでは、明示的に --metric allocated を選んだ場合を
         // 除いて割当サイズを取得しない (サーバへの余計な往復を避ける)。
-        let alloc_collected = show_allocated || !cfg!(windows) || profile_label != "network";
+        let alloc_collected =
+            metric == Metric::Allocated || !cfg!(windows) || profile_label != "network";
         App {
             root,
             root_display,
             root_kind,
             profile_label,
-            show_allocated,
+            metric,
             alloc_collected,
             allow_delete,
             allow_recursive_delete: false,
@@ -490,11 +492,18 @@ impl App {
             self.stack = vec![root];
             self.sel = 0;
             self.rebuild();
+            let fallback_note = self.fallback_from_unavailable_shared_once(cancelled);
             if cancelled {
                 self.pending_delete_message = None;
                 self.message = Some(app_message(self.locale, &AppMsg::ScanCancelledPartial));
             } else {
                 self.message = self.pending_delete_message.take();
+                if let Some(note) = fallback_note {
+                    self.message = Some(match self.message.take() {
+                        Some(previous) => format!("{previous} {note}"),
+                        None => note,
+                    });
+                }
             }
             return;
         }
@@ -505,8 +514,26 @@ impl App {
         self.stack = vec![root];
         self.sel = 0;
         self.rebuild();
+        let fallback_note = self.fallback_from_unavailable_shared_once(cancelled);
         if cancelled {
             self.message = Some(app_message(self.locale, &AppMsg::ScanCancelledPartial));
+        } else if let Some(note) = fallback_note {
+            self.message = Some(note);
+        }
+    }
+
+    /// `shared-once` を公開できない走査結果では logical へ戻し、注記を返す。
+    /// 中止時は注記を出さない。
+    fn fallback_from_unavailable_shared_once(&mut self, cancelled: bool) -> Option<String> {
+        if self.metric != Metric::SharedOnce || self.shared_once_available() {
+            return None;
+        }
+        self.metric = Metric::Logical;
+        self.rebuild();
+        if cancelled {
+            None
+        } else {
+            Some(app_message(self.locale, &AppMsg::SharedBlocksUnavailable))
         }
     }
 
@@ -611,16 +638,36 @@ impl App {
     }
 
     pub fn metric_label(&self) -> &'static str {
-        if self.show_allocated {
-            "allocated"
-        } else {
-            "logical"
-        }
+        self.metric.code()
     }
 
     /// 画面表示用の指標名。
     pub fn metric_display_label(&self) -> &'static str {
-        crate::l10n::metric_label(self.locale, self.show_allocated)
+        crate::l10n::metric_label(self.locale, self.metric)
+    }
+
+    fn shared_once_available(&self) -> bool {
+        self.outcome
+            .as_ref()
+            .is_some_and(|out| out.tree.shared_once.is_some())
+    }
+
+    fn metric_toggle_available(&self) -> bool {
+        self.alloc_collected || self.shared_once_available()
+    }
+
+    /// `a` キーで切り替える次の指標。切り替え先がなければ None。
+    fn next_metric(&self) -> Option<Metric> {
+        let mut available = Vec::with_capacity(3);
+        if self.alloc_collected {
+            available.push(Metric::Allocated);
+        }
+        available.push(Metric::Logical);
+        if self.shared_once_available() {
+            available.push(Metric::SharedOnce);
+        }
+        let current = available.iter().position(|&metric| metric == self.metric)?;
+        Some(available[(current + 1) % available.len()])
     }
 
     pub fn current_path(&self) -> String {
@@ -650,8 +697,8 @@ impl App {
         }
         let field = self.sort_field;
         let dir = self.sort_dir;
-        let show_alloc = self.show_allocated;
-        kids.sort_by(|&a, &b| sort::compare_nodes(t, a, b, field, dir, show_alloc));
+        let metric = self.metric;
+        kids.sort_by(|&a, &b| sort::compare_nodes(t, a, b, field, dir, metric));
         self.listing = kids;
         if self.sel >= self.listing.len() {
             self.sel = self.listing.len().saturating_sub(1);
@@ -718,7 +765,8 @@ impl App {
                 allow_delete: self.allow_delete,
                 allow_recursive_delete: self.allow_recursive_delete,
                 delete_blocked: self.delete_blocked_reason.is_some(),
-                metric_toggle_enabled: self.show_allocated || self.alloc_collected,
+                metric_toggle_enabled: self.metric_toggle_available(),
+                shared_once_enabled: self.shared_once_available(),
             },
         )
     }
@@ -804,11 +852,7 @@ impl App {
         let n = t.node(idx);
         let (recorded_kind, bytes, files, dirs, truncated) = (
             n.kind,
-            if self.show_allocated {
-                n.total_alloc
-            } else {
-                n.total_logical
-            },
+            node_size(t, idx, self.metric),
             n.file_count,
             n.dir_count,
             n.truncated,
@@ -1502,7 +1546,7 @@ impl App {
             size: self.size_format,
             ascii: false,
             color: false,
-            metric_alloc: self.show_allocated,
+            metric: self.metric,
             locale: self.locale,
         };
         let mut w = std::io::BufWriter::new(file);
@@ -1752,11 +1796,15 @@ impl App {
                 ));
             }
             Char('a') => {
-                if !self.show_allocated && !self.alloc_collected {
+                let Some(next) = self.next_metric() else {
+                    self.message = Some(app_message(self.locale, &AppMsg::NetworkMetricNote));
+                    return;
+                };
+                if next == self.metric {
                     self.message = Some(app_message(self.locale, &AppMsg::NetworkMetricNote));
                     return;
                 }
-                self.show_allocated = !self.show_allocated;
+                self.metric = next;
                 self.rebuild();
                 self.message = Some(app_message(
                     self.locale,
@@ -1842,7 +1890,7 @@ mod tests {
             PathBuf::from("/tmp"),
             RootKind::Local,
             "local".to_string(),
-            true,
+            Metric::Allocated,
             false,
             Arc::new(Progress::new()),
             Arc::new(Control::new()),
@@ -1912,7 +1960,7 @@ mod tests {
             root.to_path_buf(),
             RootKind::Local,
             "local".to_string(),
-            true,
+            Metric::Allocated,
             allow_delete,
             Arc::new(Progress::new()),
             Arc::new(Control::new()),
@@ -2321,7 +2369,7 @@ mod tests {
             PathBuf::from(r"C:\"),
             RootKind::Unc,
             "network".to_string(),
-            false,
+            Metric::Logical,
             false,
             Arc::new(Progress::new()),
             Arc::new(Control::new()),
@@ -2332,8 +2380,70 @@ mod tests {
         assert!(!app.alloc_collected);
         app.scanning = false;
         app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
-        assert!(!app.show_allocated);
+        assert_eq!(app.metric, Metric::Logical);
         assert!(app.message.as_deref().unwrap_or("").contains("見かけ"));
+    }
+
+    #[test]
+    fn a_key_without_another_metric_shows_network_note() {
+        let mut app = test_app();
+        app.alloc_collected = false;
+        app.metric = Metric::Logical;
+        app.scanning = false;
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.metric, Metric::Logical);
+        assert!(app.message.as_deref().unwrap_or("").contains("見かけ"));
+    }
+
+    #[test]
+    fn finish_falls_back_from_shared_once_when_unpublished() {
+        let mut app = test_app();
+        app.metric = Metric::SharedOnce;
+        let mut tree = Tree::with_root(OsStr::new("/tmp"), 0);
+        tree.push_child_capped(0, OsStr::new("a"), Node::file(0, 1, 10, 20, 0), 100)
+            .unwrap();
+        tree.aggregate();
+        app.finish(ScanOutcome {
+            tree,
+            errors: Vec::new(),
+            hardlink_groups: Default::default(),
+            truncated: false,
+            cancelled: false,
+            entries: 2,
+            dirs: 0,
+            error_count: 0,
+            bytes_alloc: 10,
+            bytes_logical: 20,
+            elapsed: Duration::from_millis(1),
+            root: PathBuf::from("/tmp"),
+        });
+        assert_eq!(app.metric, Metric::Logical);
+        assert!(app.message.as_deref().unwrap_or("").contains("共有"));
+    }
+
+    #[test]
+    fn metric_cycles_through_shared_once_when_available() {
+        let mut app = app_with_children(&["a"]);
+        let values = vec![0, 7];
+        let tree = &mut app.outcome.as_mut().unwrap().tree;
+        tree.shared_once = Some(values);
+        tree.shared_blocks = crate::scan::shared::SharedBlockSummary {
+            applied: true,
+            published: true,
+            shared_blocks_once: Some(7),
+            exact: true,
+            baseline: false,
+            statuses: vec![crate::scan::shared::SharedBlockStatus::Exact],
+        };
+        app.rebuild();
+        app.metric = Metric::Allocated;
+
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.metric, Metric::Logical);
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.metric, Metric::SharedOnce);
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.metric, Metric::Allocated);
     }
 
     #[test]

@@ -22,6 +22,7 @@ use dskr::cli::{
 };
 use dskr::format::{parse_size, SizeFormat, UnitDisplay, UnitSystem};
 use dskr::locale::{self, Locale};
+use dskr::metric::Metric;
 use dskr::output::{self, OutputFormat, OutputOptions};
 use dskr::path::{classify_root, RootKind};
 use dskr::recursive_delete::RecursiveDeleteOptions;
@@ -251,10 +252,11 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
     }
 
     let want_allocated = match cli.metric {
-        MetricOpt::Allocated => true,
+        MetricOpt::Allocated | MetricOpt::SharedOnce => true,
         MetricOpt::Logical => false,
         MetricOpt::Auto => !network_profile,
     };
+    let initial_metric = resolve_metric(cli.metric, want_allocated);
     let min_size = match &cli.min_size {
         Some(s) => {
             parse_size(s).ok_or_else(|| StartupError::MinSizeInvalid { input: s.clone() })?
@@ -373,7 +375,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
             kind,
             profile_label,
             threads,
-            show_allocated: want_allocated,
+            metric: initial_metric,
             allow_delete: cli.allow_delete,
             allow_recursive_delete: cli.allow_recursive_delete,
             recursive_options,
@@ -427,6 +429,22 @@ fn to_output_format(arg: OutputFormatArg) -> OutputFormat {
         OutputFormatArg::Html => OutputFormat::Html,
         OutputFormatArg::Json => OutputFormat::Json,
         OutputFormatArg::Csv => OutputFormat::Csv,
+    }
+}
+
+/// CLI の指定と実効 allocated 取得可否から初期指標を決める。
+fn resolve_metric(opt: MetricOpt, want_allocated: bool) -> Metric {
+    match opt {
+        MetricOpt::SharedOnce => Metric::SharedOnce,
+        MetricOpt::Allocated => Metric::Allocated,
+        MetricOpt::Logical => Metric::Logical,
+        MetricOpt::Auto => {
+            if want_allocated {
+                Metric::Allocated
+            } else {
+                Metric::Logical
+            }
+        }
     }
 }
 
@@ -562,11 +580,10 @@ fn headless(
     let want_allocated = cfg.want_allocated;
     let allocated_collected = !cfg!(windows) || want_allocated || !cfg.network;
     let outcome = run(cfg, progress, control);
-    let metric = if want_allocated {
-        "allocated"
-    } else {
-        "logical"
-    };
+    if cli.metric == MetricOpt::SharedOnce && !outcome.tree.shared_blocks.published {
+        return Err(StartupError::SharedBlocksUnavailable);
+    }
+    let metric = resolve_metric(cli.metric, want_allocated);
     let meta = report::build_meta(
         &outcome,
         &cfg_root.to_string_lossy(),
@@ -574,7 +591,7 @@ fn headless(
         profile_label,
         threads,
         options_json,
-        metric,
+        metric.code(),
         allocated_collected,
     );
 
@@ -604,7 +621,7 @@ fn headless(
             size: size_format,
             ascii: cli.ascii,
             color: color_enabled(cli.color, to_file),
-            metric_alloc: want_allocated,
+            metric,
             locale,
         };
         write_output_target(path, &outcome, &meta, &opts)?;
@@ -621,7 +638,7 @@ fn headless(
             size: size_format,
             ascii: false,
             color: false,
-            metric_alloc: want_allocated,
+            metric,
             locale,
         };
         write_output_target(Some(j), &outcome, &meta, &opts)?;
@@ -636,7 +653,7 @@ fn headless(
             size: size_format,
             ascii: false,
             color: false,
-            metric_alloc: want_allocated,
+            metric,
             locale,
         };
         write_output_target(Some(c), &outcome, &meta, &opts)?;
@@ -654,7 +671,7 @@ struct TuiParams {
     kind: RootKind,
     profile_label: String,
     threads: usize,
-    show_allocated: bool,
+    metric: Metric,
     allow_delete: bool,
     allow_recursive_delete: bool,
     recursive_options: RecursiveDeleteOptions,
@@ -707,7 +724,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         kind,
         profile_label,
         threads,
-        show_allocated,
+        metric,
         allow_delete,
         allow_recursive_delete,
         recursive_options,
@@ -735,7 +752,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         root,
         kind,
         profile_label,
-        show_allocated,
+        metric,
         allow_delete,
         progress,
         control,

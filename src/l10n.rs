@@ -535,6 +535,9 @@ fn en_startup_error(error: &StartupError) -> String {
         StartupError::MinSizeInvalid { input } => {
             format!("Invalid --min-size format: {input}")
         }
+        StartupError::SharedBlocksUnavailable => {
+            "Could not publish shared-block values for --metric shared-once".into()
+        }
         StartupError::Output(error) => en_output_error(error),
         // 起動後の実行時エラーは detail (OS 由来の文字列) をそのまま表示する。
         StartupError::Runtime { detail } => detail.clone(),
@@ -737,23 +740,21 @@ pub fn report_labels(locale: Locale) -> ReportLabels {
     }
 }
 
-/// サイズの種類の表示名。機械処理用の値 (`allocated` / `logical`) とは別物。
-pub fn metric_label(locale: Locale, metric_alloc: bool) -> &'static str {
+/// サイズの種類の表示名。機械処理用の値 (`allocated` / `logical` /
+/// `shared-once`) とは別物。
+pub fn metric_label(locale: Locale, metric: crate::metric::Metric) -> &'static str {
+    use crate::metric::Metric;
     match locale {
-        Locale::Ja => {
-            if metric_alloc {
-                "ディスク使用量"
-            } else {
-                "見かけのサイズ"
-            }
-        }
-        Locale::En => {
-            if metric_alloc {
-                "Disk usage"
-            } else {
-                "Apparent size"
-            }
-        }
+        Locale::Ja => match metric {
+            Metric::Allocated => "ディスク使用量",
+            Metric::Logical => "見かけのサイズ",
+            Metric::SharedOnce => "共有ブロック (1回計上)",
+        },
+        Locale::En => match metric {
+            Metric::Allocated => "Disk usage",
+            Metric::Logical => "Apparent size",
+            Metric::SharedOnce => "Shared blocks (counted once)",
+        },
     }
 }
 
@@ -1513,6 +1514,8 @@ pub mod tui {
         pub delete_blocked: bool,
         /// `a` で合計の種類を切り替えられるか。
         pub metric_toggle_enabled: bool,
+        /// 合計の種類に shared-once を含められるか。
+        pub shared_once_enabled: bool,
     }
 
     /// ヘルプ画面の行。
@@ -1532,7 +1535,15 @@ pub mod tui {
                     "  S              昇順 / 降順の反転",
                 ];
                 if options.metric_toggle_enabled {
-                    lines.push("  a              合計の種類 (ディスク使用量 <-> 見かけのサイズ)");
+                    if options.shared_once_enabled {
+                        lines.push(
+                            "  a              合計の種類 (ディスク使用量 > 見かけのサイズ > 共有ブロック)",
+                        );
+                    } else {
+                        lines.push(
+                            "  a              合計の種類 (ディスク使用量 <-> 見かけのサイズ)",
+                        );
+                    }
                 }
                 lines.extend([
                     "  u              表示単位 (自動 > B > KiB > MiB > ...)",
@@ -1614,7 +1625,13 @@ pub mod tui {
                     "  S              Reverse ascending / descending",
                 ];
                 if options.metric_toggle_enabled {
-                    lines.push("  a              Total kind (disk usage <-> apparent size)");
+                    if options.shared_once_enabled {
+                        lines.push(
+                            "  a              Total kind (disk usage > apparent size > shared blocks)",
+                        );
+                    } else {
+                        lines.push("  a              Total kind (disk usage <-> apparent size)");
+                    }
                 }
                 lines.extend([
                     "  u              Display unit (Auto > B > KiB > MiB > ...)",
@@ -1801,6 +1818,8 @@ pub enum AppMsg {
     },
     /// ネットワークプロファイルでの割当サイズの注意。
     NetworkMetricNote,
+    /// 共有ブロックを公開できないため、見かけのサイズへ戻した。
+    SharedBlocksUnavailable,
     /// 合計の種類を変更した。
     MetricChanged { label: String },
     /// 走査スレッドの異常終了。
@@ -1893,6 +1912,9 @@ fn ja_app_message(msg: &AppMsg) -> String {
         AppMsg::NetworkMetricNote => {
             "このプロファイルではディスク使用量を取得していません (見かけのサイズのみ)".into()
         }
+        AppMsg::SharedBlocksUnavailable => {
+            "共有ブロックを公開できないため、見かけのサイズに切り替えました".into()
+        }
         AppMsg::MetricChanged { label } => format!("合計: {label}"),
         AppMsg::ScanWorkerPanicked => "内部エラー: 走査スレッドが異常終了しました".into(),
     }
@@ -1980,6 +2002,9 @@ fn en_app_message(msg: &AppMsg) -> String {
         }
         AppMsg::NetworkMetricNote => {
             "Disk usage is not collected for this profile (apparent size only)".into()
+        }
+        AppMsg::SharedBlocksUnavailable => {
+            "Shared blocks are unavailable; switched to apparent size".into()
         }
         AppMsg::MetricChanged { label } => format!("Total: {label}"),
         AppMsg::ScanWorkerPanicked => "Internal error: the scan worker thread panicked".into(),
@@ -2112,24 +2137,28 @@ mod tui_tests {
                 allow_recursive_delete: false,
                 delete_blocked: false,
                 metric_toggle_enabled: false,
+                shared_once_enabled: false,
             },
             tui::HelpOptions {
                 allow_delete: true,
                 allow_recursive_delete: false,
                 delete_blocked: false,
                 metric_toggle_enabled: true,
+                shared_once_enabled: false,
             },
             tui::HelpOptions {
                 allow_delete: true,
                 allow_recursive_delete: true,
                 delete_blocked: false,
                 metric_toggle_enabled: true,
+                shared_once_enabled: false,
             },
             tui::HelpOptions {
                 allow_delete: true,
                 allow_recursive_delete: false,
                 delete_blocked: true,
                 metric_toggle_enabled: false,
+                shared_once_enabled: false,
             },
         ];
         for options in help_options {
@@ -2143,6 +2172,7 @@ mod tui_tests {
             allow_recursive_delete: false,
             delete_blocked: false,
             metric_toggle_enabled: true,
+            shared_once_enabled: false,
         };
         assert!(tui::help_lines(Locale::Ja, delete_help)
             .iter()
@@ -2150,6 +2180,24 @@ mod tui_tests {
         assert!(tui::help_lines(Locale::En, delete_help)
             .iter()
             .any(|l| l.contains("Up/Down") && l.contains("scroll")));
+
+        // shared-once を切り替えられる場合だけ 3 種類の表記を出す。
+        let shared_help = tui::HelpOptions {
+            allow_delete: false,
+            allow_recursive_delete: false,
+            delete_blocked: false,
+            metric_toggle_enabled: true,
+            shared_once_enabled: true,
+        };
+        assert!(tui::help_lines(Locale::Ja, shared_help)
+            .iter()
+            .any(|l| l.contains("共有ブロック")));
+        assert!(tui::help_lines(Locale::En, shared_help)
+            .iter()
+            .any(|l| l.contains("shared blocks")));
+        assert!(!tui::help_lines(Locale::Ja, delete_help)
+            .iter()
+            .any(|l| l.contains("共有ブロック")));
     }
 
     #[test]
@@ -2173,6 +2221,7 @@ mod tui_tests {
                 allow_recursive_delete: true,
                 delete_blocked: false,
                 metric_toggle_enabled: false,
+                shared_once_enabled: false,
             },
         )
         .join("\n");
@@ -2190,6 +2239,7 @@ mod tui_tests {
                 allow_recursive_delete: false,
                 delete_blocked: true,
                 metric_toggle_enabled: true,
+                shared_once_enabled: false,
             },
         )
         .join("\n");
@@ -2205,6 +2255,7 @@ mod tui_tests {
                 allow_recursive_delete: false,
                 delete_blocked: false,
                 metric_toggle_enabled: true,
+                shared_once_enabled: false,
             },
         )
         .join("\n");
@@ -2223,6 +2274,7 @@ mod tui_tests {
                 allow_recursive_delete: true,
                 delete_blocked: false,
                 metric_toggle_enabled: true,
+                shared_once_enabled: false,
             },
         )
         .join("\n");
@@ -2240,6 +2292,7 @@ mod tui_tests {
                 allow_recursive_delete: false,
                 delete_blocked: true,
                 metric_toggle_enabled: true,
+                shared_once_enabled: false,
             },
         )
         .join("\n");
@@ -2260,6 +2313,7 @@ mod tui_tests {
                 allow_recursive_delete: false,
                 delete_blocked: false,
                 metric_toggle_enabled: false,
+                shared_once_enabled: false,
             },
         )
         .join("\n");

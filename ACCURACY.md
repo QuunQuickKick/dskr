@@ -18,7 +18,10 @@ dskr counts the following two sizes separately.
 | logical (apparent size) | The size visible as the file length | The length in the file metadata |
 
 The report's "Total" uses the one selected with `--metric`. JSON / CSV contain
-both.
+both. The experimental `--metric shared-once` requires `--shared-blocks`; it
+uses the per-node `shared_once` value and the JSON `metric` field becomes
+`shared-once`. When the value cannot be published, the TUI falls back to
+logical and headless output exits with an error.
 
 ### Unix
 

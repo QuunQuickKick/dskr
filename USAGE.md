@@ -82,7 +82,7 @@ Meaning of the symbols:
 
 | Option | Content | Windows | macOS | Linux / Unix | Notes |
 |---|---|:---:|:---:|:---:|---|
-| `--metric` | Size used for totals | ○ | ○ | ○ | `auto` is allocated on local, logical on network |
+| `--metric` | Size used for totals | ○ | ○ | ○ | `auto` is allocated on local, logical on network. `shared-once` requires `--shared-blocks` |
 | `-f`, `--format` | Output format | ○ | ○ | ○ | Headless when specified |
 | `-o`, `--output` | Output destination | ○ | ○ | ○ | `-` means standard output |
 | `-d`, `--depth` | Tree depth | ○ | ○ | ○ | Root = 0 |
@@ -402,6 +402,10 @@ dskr \\fileserver\share --load low --max-entries-per-sec 500
 - Over the network, apparent size is the default. Switch with
   `--metric allocated` (in the Windows network profile, the `a` key cannot
   switch unless `--metric allocated` is specified).
+- `--metric shared-once` requires `--shared-blocks` and shows the size with
+  shared blocks counted once within the scanned tree. When
+  `shared_blocks_once` cannot be published, it is treated as unavailable
+  rather than 0.
 - Junctions / symbolic links are not followed by default. With
   `--follow-links`, only within the same volume.
 - Authentication uses only the existing OS session. dskr never prompts for or

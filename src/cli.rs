@@ -89,6 +89,8 @@ pub enum MetricOpt {
     Allocated,
     /// 見かけのサイズ
     Logical,
+    /// 共有ブロックを1回だけ計上したサイズ
+    SharedOnce,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -319,7 +321,12 @@ pub struct Cli {
     pub skip_cloud_placeholders: bool,
 
     /// 合計に使うサイズの種類 (auto は自動)
-    #[arg(long, value_enum, default_value_t = MetricOpt::Auto)]
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = MetricOpt::Auto,
+        requires_if("shared-once", "shared_blocks")
+    )]
     pub metric: MetricOpt,
 
     /// クローン / reflink の共有ブロックを1回だけ計上する (実験的)
@@ -660,6 +667,7 @@ fn en_metric_value(name: &str) -> Option<&'static str> {
         "auto" => Some("Automatic: allocated on disk for local, apparent size for network"),
         "allocated" => Some("Disk usage"),
         "logical" => Some("Apparent size"),
+        "shared-once" => Some("Shared blocks counted once (requires --shared-blocks)"),
         _ => None,
     }
 }

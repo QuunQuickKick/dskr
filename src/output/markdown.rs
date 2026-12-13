@@ -16,7 +16,7 @@ pub(crate) fn write_markdown(
     opts: &OutputOptions,
 ) -> io::Result<()> {
     let root = outcome.tree.node(outcome.tree.root);
-    let total = opts.metric(root);
+    let total = opts.metric(&outcome.tree, outcome.tree.root);
     let t = crate::l10n::report_labels(opts.locale);
 
     writeln!(w, "# {}: {}", t.h1, md_code(&meta.root))?;
@@ -95,13 +95,7 @@ pub(crate) fn write_markdown(
     writeln!(w, "| {} | {} |", t.error_count, count(meta.errors))?;
     writeln!(w)?;
 
-    let dirs = collect_top(
-        outcome,
-        meta,
-        EntryFilter::Dirs,
-        opts.top,
-        opts.metric_alloc,
-    );
+    let dirs = collect_top(outcome, meta, EntryFilter::Dirs, opts.top, opts.metric);
     writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
     if dirs.is_empty() {
@@ -126,13 +120,7 @@ pub(crate) fn write_markdown(
     }
     writeln!(w)?;
 
-    let files = collect_top(
-        outcome,
-        meta,
-        EntryFilter::Files,
-        opts.top,
-        opts.metric_alloc,
-    );
+    let files = collect_top(outcome, meta, EntryFilter::Files, opts.top, opts.metric);
     writeln!(w, "## {} ({})", t.largest_files, files.len())?;
     writeln!(w)?;
     if files.is_empty() {

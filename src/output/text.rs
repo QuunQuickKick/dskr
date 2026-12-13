@@ -18,7 +18,7 @@ pub(crate) fn write_report(
     opts: &OutputOptions,
 ) -> io::Result<()> {
     let root = outcome.tree.node(outcome.tree.root);
-    let total = opts.metric(root);
+    let total = opts.metric(&outcome.tree, outcome.tree.root);
     let color = opts.color;
     let t = crate::l10n::report_labels(opts.locale);
     let l = |ja: &'static str, en: &'static str| -> String {
@@ -116,13 +116,7 @@ pub(crate) fn write_report(
         )?;
     }
 
-    let dirs = collect_top(
-        outcome,
-        meta,
-        EntryFilter::Dirs,
-        opts.top,
-        opts.metric_alloc,
-    );
+    let dirs = collect_top(outcome, meta, EntryFilter::Dirs, opts.top, opts.metric);
     writeln!(w)?;
     writeln!(
         w,
@@ -147,13 +141,7 @@ pub(crate) fn write_report(
         )?;
     }
 
-    let files = collect_top(
-        outcome,
-        meta,
-        EntryFilter::Files,
-        opts.top,
-        opts.metric_alloc,
-    );
+    let files = collect_top(outcome, meta, EntryFilter::Files, opts.top, opts.metric);
     writeln!(w)?;
     writeln!(
         w,
@@ -212,13 +200,13 @@ pub(crate) fn write_flat(
     meta: &ReportMeta,
     opts: &OutputOptions,
 ) -> io::Result<()> {
-    let total = super::root_total(outcome, opts.metric_alloc);
+    let total = super::root_total(outcome, opts.metric);
     // 既定のサイズ降順は上位N件を有界ヒープで集める。それ以外は全件集めて並び替える。
     let mut entries =
         if opts.sort_field == SortField::Size && opts.sort_dir == SortDir::Desc && opts.top > 0 {
-            collect_top(outcome, meta, EntryFilter::All, opts.top, opts.metric_alloc)
+            collect_top(outcome, meta, EntryFilter::All, opts.top, opts.metric)
         } else {
-            let mut all = collect_all(outcome, meta, opts.metric_alloc);
+            let mut all = collect_all(outcome, meta, opts.metric);
             sort_entries(&mut all, opts.sort_field, opts.sort_dir, opts.top);
             all
         };
@@ -262,14 +250,14 @@ pub(crate) fn render_tree(
 ) -> String {
     let tree = &outcome.tree;
     let root_idx = tree.root;
-    let total = super::root_total(outcome, opts.metric_alloc);
+    let total = super::root_total(outcome, opts.metric);
     let t = crate::l10n::report_labels(opts.locale);
     let mut out = String::new();
     let root = tree.node(root_idx);
     out.push_str(&format!(
         "{}  {}  {} {}\n",
         ansi(&sanitize(&meta.root), "1", color),
-        human_bytes(opts, opts.metric(root)),
+        human_bytes(opts, opts.metric(&outcome.tree, outcome.tree.root)),
         count(root.file_count),
         t.files_unit
     ));
@@ -315,7 +303,7 @@ fn render_children(
         let child_prefix = format!("{prefix}{}", if is_last { space } else { vertical });
         let node = tree.node(idx);
         let name = display_name(node, tree.name(idx), opts.locale);
-        let size = opts.metric(node);
+        let size = opts.metric(tree, idx);
         let pct = percent(size, total);
         let kind_color = match node.kind {
             NodeKind::Dir => "36",

@@ -7,6 +7,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, ExportFocus, Mode, EXPORT_FORMATS};
 use crate::format::{ellipsis, human_count, pct, sanitize_display};
+use crate::metric::{node_size, Metric};
 use crate::path::short_path_display;
 use crate::recursive_delete::RecursiveDeleteRisk;
 use crate::scan::node::{NodeKind, Tree};
@@ -142,11 +143,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         )));
     } else if let Some(out) = app.outcome.as_ref() {
         let n = out.tree.node(app.cur());
-        let metric = if app.show_allocated {
-            n.total_alloc
-        } else {
-            n.total_logical
-        };
+        let metric = node_size(&out.tree, app.cur(), app.metric);
         let errs = if out.error_count > 0 {
             format!(
                 "  {} {} {}",
@@ -157,25 +154,29 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         } else {
             String::new()
         };
-        let shared_note = out
-            .tree
-            .shared_once
-            .as_ref()
-            .and_then(|values| values.get(app.cur() as usize))
-            .map(|value| {
-                let mark = if out.tree.shared_blocks.exact {
-                    ""
-                } else {
-                    "!"
-                };
-                format!(
-                    "  {} {}{}",
-                    crate::l10n::shared_blocks_label(app.locale),
-                    app.size_format.format(*value),
-                    mark
-                )
-            })
-            .unwrap_or_default();
+        let shared_note = if app.metric == Metric::SharedOnce {
+            // 合計そのものが shared-once なので、同じ値を二重に出さない。
+            String::new()
+        } else {
+            out.tree
+                .shared_once
+                .as_ref()
+                .and_then(|values| values.get(app.cur() as usize))
+                .map(|value| {
+                    let mark = if out.tree.shared_blocks.exact {
+                        ""
+                    } else {
+                        "!"
+                    };
+                    format!(
+                        "  {} {}{}",
+                        crate::l10n::shared_blocks_label(app.locale),
+                        app.size_format.format(*value),
+                        mark
+                    )
+                })
+                .unwrap_or_default()
+        };
         let line = format!(
             "{} {} ({}){}  {} {}  {} {}  {} {} / {}{}  {:.1}{}  {} {}",
             labels.total,
@@ -293,11 +294,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
     };
 
     let cur = app.cur();
-    let total = if app.show_allocated {
-        tree.node(cur).total_alloc
-    } else {
-        tree.node(cur).total_logical
-    };
+    let total = node_size(tree, cur, app.metric);
     let cols = Columns::new(inner_w);
 
     let title = {
@@ -463,11 +460,7 @@ fn row(
     cols: &Columns,
 ) -> Line<'static> {
     let n = tree.node(idx);
-    let metric = if app.show_allocated {
-        n.total_alloc
-    } else {
-        n.total_logical
-    };
+    let metric = node_size(tree, idx, app.metric);
     let p = pct(metric, total);
 
     let base = if selected {
@@ -1688,6 +1681,7 @@ fn wrap_help_line(text: &str, max: usize) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::app::DeleteTarget;
+    use crate::metric::Metric;
     use crate::path::RootKind;
     use crate::scan::engine::{Control, Progress};
     use ratatui::backend::TestBackend;
@@ -1700,7 +1694,7 @@ mod tests {
             std::path::PathBuf::from("/tmp"),
             RootKind::Local,
             "local".to_string(),
-            true,
+            Metric::Allocated,
             false,
             Arc::new(Progress::new()),
             Arc::new(Control::new()),
@@ -1792,7 +1786,7 @@ mod tests {
             std::path::PathBuf::from("/tmp"),
             RootKind::Local,
             "local".to_string(),
-            true,
+            Metric::Allocated,
             true,
             Arc::new(Progress::new()),
             Arc::new(Control::new()),
@@ -2134,6 +2128,36 @@ mod tests {
     }
 
     #[test]
+    fn header_shows_shared_once_without_duplicate_note() {
+        let mut outcome = sample_outcome();
+        outcome.tree.shared_once = Some(vec![700, 700, 700]);
+        outcome.tree.shared_blocks = crate::scan::shared::SharedBlockSummary {
+            applied: true,
+            published: true,
+            shared_blocks_once: Some(700),
+            exact: true,
+            baseline: false,
+            statuses: vec![crate::scan::shared::SharedBlockStatus::Exact],
+        };
+        let mut app = test_app();
+        app.metric = Metric::SharedOnce;
+        app.finish(outcome);
+
+        let text = render(&mut app, 140, 30);
+        let header = text
+            .lines()
+            .map(|line| {
+                line.chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect::<String>()
+            })
+            .find(|line| line.contains("共有ブロック(1回計上)"))
+            .unwrap_or_else(|| panic!("{text}"));
+        // 指標名のほかに注記を重ねて出さない。
+        assert_eq!(header.matches("共有ブロック").count(), 1, "{header}");
+    }
+
+    #[test]
     fn errors_screen_shows_selected_error_in_full() {
         let mut out = sample_outcome_with_error();
         out.errors[0].path = format!("/tmp/{}TAIL", "a".repeat(120));
@@ -2340,6 +2364,7 @@ mod tests {
             allow_recursive_delete: false,
             delete_blocked: false,
             metric_toggle_enabled: true,
+            shared_once_enabled: false,
         };
         assert!(
             crate::l10n::tui::help_lines(crate::locale::Locale::Ja, options)
@@ -2354,7 +2379,7 @@ mod tests {
         app.scanning = false;
         app.mode = Mode::Help;
         app.allow_delete = false;
-        app.show_allocated = false;
+        app.metric = Metric::Logical;
         app.alloc_collected = false;
 
         let text = render(&mut app, 100, 40);
@@ -2364,7 +2389,7 @@ mod tests {
         assert!(text.contains("Allocated size is unavailable"), "{text}");
 
         app.allow_delete = true;
-        app.show_allocated = true;
+        app.metric = Metric::Allocated;
         app.alloc_collected = true;
         let text = render(&mut app, 100, 40);
         assert!(text.contains("Delete selection"), "{text}");

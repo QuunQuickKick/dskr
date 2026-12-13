@@ -61,6 +61,8 @@ pub enum StartupError {
     AllowDeleteHeadless,
     /// `--min-size` の形式が不正。
     MinSizeInvalid { input: String },
+    /// `--metric shared-once` の値を公開できなかった。
+    SharedBlocksUnavailable,
     /// 出力 (ファイル書き出し / stdout) のエラー。
     Output(OutputError),
     /// 起動後の実行時エラー (TUI の端末操作など)。detail は OS 由来の文字列。
@@ -77,6 +79,7 @@ impl StartupError {
             StartupError::FormatAliasConflict { .. } => "format_alias_conflict",
             StartupError::AllowDeleteHeadless => "allow_delete_headless",
             StartupError::MinSizeInvalid { .. } => "min_size_invalid",
+            StartupError::SharedBlocksUnavailable => "shared_blocks_unavailable",
             StartupError::Output(error) => error.code(),
             StartupError::Runtime { .. } => "runtime",
         }
@@ -97,6 +100,9 @@ impl StartupError {
             }
             StartupError::MinSizeInvalid { input } => {
                 format!("--min-size の形式が不正です: {input}")
+            }
+            StartupError::SharedBlocksUnavailable => {
+                "--metric shared-once の共有ブロック値を公開できませんでした".into()
             }
             StartupError::Output(error) => error.message(),
             StartupError::Runtime { detail } => detail.clone(),

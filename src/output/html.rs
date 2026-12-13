@@ -59,7 +59,7 @@ pub(crate) fn write_html(
     opts: &OutputOptions,
 ) -> io::Result<()> {
     let root = outcome.tree.node(outcome.tree.root);
-    let total = opts.metric(root);
+    let total = opts.metric(&outcome.tree, outcome.tree.root);
     let root_label = html_escape(&meta.root);
     let t = crate::l10n::report_labels(opts.locale);
     let lang = match opts.locale {
@@ -135,13 +135,7 @@ pub(crate) fn write_html(
     }
     writeln!(w, "</div>")?;
 
-    let dirs = collect_top(
-        outcome,
-        meta,
-        EntryFilter::Dirs,
-        opts.top,
-        opts.metric_alloc,
-    );
+    let dirs = collect_top(outcome, meta, EntryFilter::Dirs, opts.top, opts.metric);
     writeln!(w, "<h2>{} ({})</h2>", t.largest_folders, dirs.len())?;
     if dirs.is_empty() {
         writeln!(w, "<p>{}</p>", t.none)?;
@@ -178,13 +172,7 @@ pub(crate) fn write_html(
         writeln!(w, "</tbody></table>")?;
     }
 
-    let files = collect_top(
-        outcome,
-        meta,
-        EntryFilter::Files,
-        opts.top,
-        opts.metric_alloc,
-    );
+    let files = collect_top(outcome, meta, EntryFilter::Files, opts.top, opts.metric);
     writeln!(w, "<h2>{} ({})</h2>", t.largest_files, files.len())?;
     if files.is_empty() {
         writeln!(w, "<p>{}</p>", t.none)?;

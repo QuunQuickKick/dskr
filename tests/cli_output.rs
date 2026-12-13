@@ -725,6 +725,14 @@ fn japanese_report_output_is_unchanged() {
 }
 
 #[test]
+fn shared_once_metric_requires_shared_blocks() {
+    let out = run(&["--metric", "shared-once", "."]);
+    assert_eq!(out.status.code(), Some(2), "{}", dump(&out));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("--shared-blocks"), "{text}");
+}
+
+#[test]
 fn json_and_csv_stay_locale_independent() {
     // JSON / CSV は `--lang` で内容を変えない (B-05 / B-02 B案は L2-B で対応)。
     let dir = tempdir().unwrap();
