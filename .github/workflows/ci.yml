@@ -185,6 +185,33 @@ jobs:
             rm -rf "$root"
           fi
 
+  shared-blocks-btrfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Mount a Btrfs image
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y btrfs-progs
+          image="$RUNNER_TEMP/dskr-btrfs.img"
+          truncate -s 1G "$image"
+          mkfs.btrfs -q -f "$image"
+          sudo mkdir -p /mnt/dskr-shared
+          sudo mount -o loop "$image" /mnt/dskr-shared
+          sudo chown "$(id -u):$(id -g)" /mnt/dskr-shared
+          chmod 755 /mnt/dskr-shared
+          echo "DSKR_REFLINK_DIR=/mnt/dskr-shared" >> "$GITHUB_ENV"
+      - name: Run Btrfs shared-block tests
+        run: cargo test --test shared_blocks_btrfs -- --ignored --nocapture
+      - name: Cleanup Btrfs image
+        if: always()
+        run: |
+          sudo umount /mnt/dskr-shared 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/dskr-btrfs.img"
+
   linux-packages:
     runs-on: ubuntu-latest
     steps:
