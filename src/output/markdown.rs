@@ -42,6 +42,18 @@ pub(crate) fn write_markdown(
         meta.threads,
         t.threads_unit
     )?;
+    let shared_value = outcome
+        .tree
+        .shared_blocks
+        .shared_blocks_once
+        .map(|value| human_bytes(opts, value));
+    if let Some(note) = crate::l10n::shared_blocks_note(
+        opts.locale,
+        &outcome.tree.shared_blocks,
+        shared_value.as_deref(),
+    ) {
+        writeln!(w, "- **{}**", note)?;
+    }
     if meta.cancelled {
         writeln!(w, "- **{}**", t.cancelled_note)?;
     }

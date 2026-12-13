@@ -1087,6 +1087,49 @@ mod tests {
     }
 
     #[test]
+    fn shared_blocks_note_is_rendered_only_when_applied() {
+        let (mut outcome, meta) = fixture();
+        for format in [
+            OutputFormat::Report,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+        ] {
+            let mut buf = Vec::new();
+            output_for_test(&mut buf, &outcome, &meta, &opts(format)).unwrap();
+            let s = String::from_utf8(buf).unwrap();
+            assert!(!s.contains("共有ブロック"), "{format:?}: {s}");
+        }
+
+        outcome.tree.shared_blocks = crate::scan::shared::SharedBlockSummary {
+            applied: true,
+            published: true,
+            shared_blocks_once: Some(1234),
+            exact: false,
+            baseline: false,
+            statuses: vec![crate::scan::shared::SharedBlockStatus::UnverifiedApi],
+        };
+        for format in [
+            OutputFormat::Report,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+        ] {
+            let mut buf = Vec::new();
+            output_for_test(&mut buf, &outcome, &meta, &opts(format)).unwrap();
+            let s = String::from_utf8(buf).unwrap();
+            assert!(s.contains("共有ブロック"), "{format:?}: {s}");
+            assert!(s.contains("一部判定不能"), "{format:?}: {s}");
+        }
+
+        let mut buf = Vec::new();
+        let mut options = opts(OutputFormat::Report);
+        options.locale = Locale::En;
+        output_for_test(&mut buf, &outcome, &meta, &options).unwrap();
+        let s = String::from_utf8(buf).unwrap();
+        assert!(s.contains("Shared blocks"), "{s}");
+        assert!(s.contains("partly unverified"), "{s}");
+    }
+
+    #[test]
     fn json_uses_null_for_unknown_mtime() {
         let (outcome, meta) = fixture();
         let mut json = Vec::new();

@@ -157,11 +157,31 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         } else {
             String::new()
         };
+        let shared_note = out
+            .tree
+            .shared_once
+            .as_ref()
+            .and_then(|values| values.get(app.cur() as usize))
+            .map(|value| {
+                let mark = if out.tree.shared_blocks.exact {
+                    ""
+                } else {
+                    "!"
+                };
+                format!(
+                    "  {} {}{}",
+                    crate::l10n::shared_blocks_label(app.locale),
+                    app.size_format.format(*value),
+                    mark
+                )
+            })
+            .unwrap_or_default();
         let line = format!(
-            "{} {} ({})  {} {}  {} {}  {} {} / {}{}  {:.1}{}  {} {}",
+            "{} {} ({}){}  {} {}  {} {}  {} {} / {}{}  {:.1}{}  {} {}",
             labels.total,
             app.size_format.format(metric),
             app.metric_display_label(),
+            shared_note,
             labels.files,
             human_count(n.file_count),
             labels.folders,

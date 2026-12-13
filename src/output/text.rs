@@ -70,6 +70,18 @@ pub(crate) fn write_report(
         human_bytes(opts, total),
         human_bytes(opts, root.total_logical)
     )?;
+    let shared_value = outcome
+        .tree
+        .shared_blocks
+        .shared_blocks_once
+        .map(|value| human_bytes(opts, value));
+    if let Some(note) = crate::l10n::shared_blocks_note(
+        opts.locale,
+        &outcome.tree.shared_blocks,
+        shared_value.as_deref(),
+    ) {
+        writeln!(w, "{}", ansi(&note, "33", color))?;
+    }
     writeln!(
         w,
         "{}{}   {}: {}   {}: {}",

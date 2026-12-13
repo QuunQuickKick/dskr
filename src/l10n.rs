@@ -757,6 +757,55 @@ pub fn metric_label(locale: Locale, metric_alloc: bool) -> &'static str {
     }
 }
 
+/// 共有ブロックの表示名。
+pub fn shared_blocks_label(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Ja => "共有ブロック",
+        Locale::En => "Shared blocks",
+    }
+}
+
+/// 共有ブロックの注記。`--shared-blocks` 無効時は None。
+///
+/// `value` は整形済みの全体値。公開できない場合は None。
+pub fn shared_blocks_note(
+    locale: Locale,
+    summary: &crate::scan::shared::SharedBlockSummary,
+    value: Option<&str>,
+) -> Option<String> {
+    if !summary.applied {
+        return None;
+    }
+    let label = shared_blocks_label(locale);
+    if !summary.published {
+        return Some(match locale {
+            Locale::Ja => format!("{label}: 判定できませんでした"),
+            Locale::En => format!("{label}: unavailable"),
+        });
+    }
+    let value = value.unwrap_or("-");
+    let suffix = if summary.exact {
+        match locale {
+            Locale::Ja => "スキャン内で1回計上、正確",
+            Locale::En => "counted once in the scan, exact",
+        }
+    } else if summary.baseline {
+        match locale {
+            Locale::Ja => "fallback を含むため正確ではない",
+            Locale::En => "includes fallback values and is not exact",
+        }
+    } else {
+        match locale {
+            Locale::Ja => "一部判定不能のため正確ではない",
+            Locale::En => "partly unverified and not exact",
+        }
+    };
+    Some(match locale {
+        Locale::Ja => format!("{label}: {value} ({suffix})"),
+        Locale::En => format!("{label}: {value} ({suffix})"),
+    })
+}
+
 /// ルート種別の表示名。`kind` は `RootKind::label()` の機械処理用の値。
 ///
 /// JSON の `root_kind` は機械処理用の値のまま変更しない。
