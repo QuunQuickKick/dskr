@@ -196,10 +196,15 @@ pub fn classify_fs(path: &Path, md: &Metadata) -> Option<LinuxFsInfo> {
             info.sectorsize = fallback_block;
         }
         EXT2_SUPER_MAGIC | TMPFS_MAGIC | F2FS_SUPER_MAGIC | EXFAT_SUPER_MAGIC
-        | MSDOS_SUPER_MAGIC | NTFS_SB_MAGIC | ISOFS_SUPER_MAGIC | UDF_SUPER_MAGIC
-        | SQUASHFS_MAGIC => {
+        | MSDOS_SUPER_MAGIC | ISOFS_SUPER_MAGIC | UDF_SUPER_MAGIC => {
             info.capability = SharedCapability::CannotShare;
             info.comparability = AddressSpaceComparability::Verified;
+            info.sectorsize = fallback_block;
+        }
+        // SquashFS の重複ファイル除去や NTFS のサーバ側 dedup のように、
+        // ファイルシステム内部でブロックを共有し得るものは baseline にする。
+        NTFS_SB_MAGIC | SQUASHFS_MAGIC => {
+            info.capability = SharedCapability::Optional;
             info.sectorsize = fallback_block;
         }
         ZFS_SUPER_MAGIC | OVERLAYFS_SUPER_MAGIC => {

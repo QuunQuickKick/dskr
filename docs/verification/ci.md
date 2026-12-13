@@ -1,5 +1,23 @@
 # CI
 
+## 2026-12-13 - 共有ブロック会計の追加レビュー
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #31)
+- Run: `49107874172`
+- Commit: `2307406`
+- Result: 11 / 11 jobs PASS
+  - `shared-blocks-btrfs`: Btrfs 1 GiB loop image 上で 3 tests PASS。
+    `shared_blocks_exact=true` を維持
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`、
+    `lint`、`msrv`、各パッケージ、Windows UNC も PASS
+- Notes:
+  - 共有ブロック公開時の削除は、非共有ファイルでも再スキャンする
+  - SquashFS / NTFS (ntfs3) は内部 dedup があり得るため optional
+    (baseline / `shared_blocks_exact=false`)
+  - ハードリンクが `shared_once` で二重計上されない回帰テストを追加
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-13 - `--shared-blocks` exact ゲートのレビュー反映
 
 - Environment: GitHub Actions

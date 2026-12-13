@@ -21,7 +21,8 @@
   block group なし、非 zoned、sectorsize 4096、通常 written extent）で
   `shared_blocks_exact=true` を公開するようにしました。それ以外の Btrfs
   profile や optional / unknown のファイルシステムは baseline と `false` の
-  ままです（共有機能がない FS は従来どおり exact）。
+  ままです（共有機能がない FS は従来どおり exact）。SquashFS と NTFS (ntfs3)
+  は内部 dedup があり得るため optional 扱いにしました。
 
 ## [0.7.5](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.5) (2026-12-13)
 

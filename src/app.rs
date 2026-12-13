@@ -1240,13 +1240,16 @@ impl App {
             through_link,
         ) {
             Ok(()) => {
-                let needs_shared_rescan = self
-                    .outcome
-                    .as_ref()
-                    .is_some_and(|out| out.tree.shared_nodes.binary_search(&target.node).is_ok());
+                let needs_shared_rescan = self.outcome.as_ref().is_some_and(|out| {
+                    // shared_once は削除したノード分をメモリ上で差分更新しない。
+                    // 共有ブロックを公開している走査では、非共有ファイルの削除でも
+                    // 合計・祖先の値が変わるため再スキャンする。
+                    out.tree.shared_once.is_some()
+                        || out.tree.shared_nodes.binary_search(&target.node).is_ok()
+                });
                 if needs_shared_rescan {
-                    // 共有範囲の owner が変わるため、メモリ上の差分更新では
-                    // shared_once を正しく維持できない。再スキャンを要求する。
+                    // shared_once は削除したノード分をメモリ上で差分更新しない。
+                    // 共有範囲の owner が変わる場合も同じ経路で再スキャンする。
                     self.rescan_request = true;
                     self.mode = Mode::Normal;
                     self.message = Some(app_message(
@@ -3230,6 +3233,30 @@ mod tests {
         assert!(app.take_rescan_request());
         assert_eq!(app.mode, Mode::Normal);
         assert!(app.delete_target.is_none());
+    }
+
+    #[test]
+    fn deleting_non_shared_file_with_shared_once_requests_rescan() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("victim.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let mut app = test_app_at(dir.path(), true);
+        finish_real_scan(&mut app, dir.path());
+        select_name(&mut app, "victim.txt");
+        let node = app.listing[app.sel];
+        {
+            let out = app.outcome.as_mut().unwrap();
+            out.tree.shared_nodes.clear();
+            out.tree.shared_once = Some(vec![0; out.tree.nodes.len()]);
+            assert!(!out.tree.shared_nodes.contains(&node));
+        }
+
+        app.on_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+
+        assert!(!file.exists());
+        assert!(app.take_rescan_request());
+        assert_eq!(app.mode, Mode::Normal);
     }
 
     #[test]

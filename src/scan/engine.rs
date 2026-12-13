@@ -1242,6 +1242,11 @@ fn finalize_shared(
         }
 
         let computed = compute_namespace(inputs, SharedBlockLimits::default());
+        if computed.result.baseline {
+            // compute 側の fallback でも、削除後の再スキャン判定に使うため
+            // グループ全ノードを共有関係として記録する。
+            shared_nodes.extend(group.iter().map(|record| record.node));
+        }
         exact &= computed.result.exact;
         baseline |= computed.result.baseline;
         statuses.extend(computed.result.statuses.iter().copied());
@@ -3273,6 +3278,31 @@ mod tests {
         let values = tree.shared_once.as_ref().unwrap();
         assert_eq!(values[a as usize], 4096);
         assert_eq!(values[b as usize], 4096);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finalize_shared_records_group_nodes_on_compute_fallback() {
+        let dir = tempdir().unwrap();
+        let mut c = cfg(dir.path());
+        c.shared_blocks = true;
+        let (mut tree, a, b) = shared_tree_fixture();
+
+        // own_alloc と範囲長が一致しないため compute_namespace が baseline に戻る。
+        let mut ra = shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None);
+        let mut rb = shared_record(b, btrfs_namespace(7), SharedCapability::CanShare, None);
+        ra.ranges.clear();
+        rb.ranges.clear();
+
+        finalize_shared(&mut tree, &c, vec![ra, rb], Vec::new());
+
+        let summary = &tree.shared_blocks;
+        assert!(summary.published);
+        assert!(summary.baseline);
+        assert!(!summary.exact);
+        assert_eq!(summary.shared_blocks_once, Some(8192));
+        assert!(tree.shared_nodes.contains(&a));
+        assert!(tree.shared_nodes.contains(&b));
     }
 
     #[cfg(target_os = "linux")]

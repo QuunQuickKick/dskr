@@ -112,8 +112,10 @@ APFS のクローンや Btrfs / XFS の reflink は、複数ファイルが同�
 Linux Btrfs single-device profile（data profile single、mixed block group
 なし、非 zoned、sectorsize 4096、通常 written extent）が対象です。それ以外の
 Btrfs profile や optional / unknown のファイルシステムでは
-`shared_blocks_exact=false` となり baseline を使います。判定できないファイルを
-含む namespace
+`shared_blocks_exact=false` となり baseline を使います。SquashFS の重複除去や
+NTFS の dedup のように内部で共有し得るものも optional として扱います。走査中の
+Btrfs balance や外部 dedupe による extent の移動は検出しないため、exact は
+安定したスナップショットに対する値です。判定できないファイルを含む namespace
 は `own_alloc` 合計の baseline に戻り、`shared_blocks_baseline=true` になります。
 スキャン外の clone / snapshot は対象に含めません。ノード単位の `shared_once`
 は共有範囲をパス順で最初のファイルへ配賦するため、走査対象の外や後続の
