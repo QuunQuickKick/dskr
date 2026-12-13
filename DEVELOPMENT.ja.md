@@ -340,6 +340,15 @@ gh release edit vX.Y.Z \
 記録します。書式・サニタイズ方針・追記手順は全環境で共通です。ログと生出力は
 リポジトリに置きません。
 
+### 共有ブロックのベンチマーク (Btrfs)
+
+`scripts/bench-shared-blocks.sh` で Btrfs の共有ブロックテストと交互計測を
+まとめて実行できます。2 GiB の single-device Btrfs loop image を mount するか、
+`DSKR_BENCH_DIR` / `--existing-mount` を使います。新規 loop image には
+`btrfs-progs`、`mount`、sudo が必要で、テストと計測は `SUDO_USER` で実行します。
+`--smoke` は CI 用、`--ext4-only` は root なしで非 Btrfs 参考計測だけを行います。
+参照結果は BENCHMARKS.md / .ja に記録し、ログと生 TSV はリポジトリ外に置きます。
+
 ### Windows
 
 Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行してください。

@@ -269,6 +269,12 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 | `BENCH_CANCEL_AFTER_MS` | `0` | 指定ミリ秒後に SIGINT を送り、中止応答を測る |
 | `BENCH_HIDDEN_RATIO` | `0` | 1 ディレクトリあたりドット始まりにするファイルの割合 (0〜100) |
 | `BENCH_HARDLINK_RATIO` | `0` | 1 ディレクトリあたり、先頭ファイルへのハードリンクにするファイルの割合 (0〜100。ハードリンク対応 FS が必要) |
+| `BENCH_REFLINK_RATIO` | `0` | 1 ディレクトリあたり、先頭ファイルの reflink にするファイルの割合 (0〜100。Btrfs/XFS の reflink と `cp --reflink=always` が必要) |
+| `BENCH_REFLINK_REWRITE_RATIO` | `0` | clone のうち 4 KiB (offset 4096) を部分書き換えする割合 (reflink と 8192 バイト以上のファイルが必要) |
+| `BENCH_DSKR_VARIANTS` | 空 | `label=args` を `;` で並べ、繰り返し内で交互に実行する A/B 用指定 |
+| `BENCH_CASE_PREFIX` | 空 | TSV のケース名に付ける接頭辞 |
+| `BENCH_SYNC` | `0` | 計測前に `sync` する (`1`。loop image では推奨) |
+| `BENCH_CREATE_ONLY` | `0` | フィクスチャ生成と検証だけ行って終了する (`1`) |
 | `BENCH_DSKR_ARGS` | 空 | dskr に渡す追加引数 (例: `--exclude-hidden`) |
 | `BENCH_DSKR_FORMAT` | `json` | dskr の出力形式 (`report`、`tree`、`flat`、`markdown`、`html`、`json`、`csv`) |
 | `BENCH_TOOLS` | `gdu dua ncdu` | 比較する外部ツール。未導入のものはスキップ。空にすると dskr / du だけを比較 |
@@ -288,6 +294,72 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 特定のマウントで測る場合は、`BENCH_LABEL`、`BENCH_FSTYPE`、`BENCH_CLUSTER_BYTES`、`BENCH_IMAGE_BYTES`、`BENCH_MOUNT_OPTIONS`、`BENCH_SOURCE`、`BENCH_REDACT_ROOT` でメタデータを補足できます。`BENCH_BIN_SHA256` は自動計算した SHA-256 を上書きします。出力では `uid=` / `gid=` の値と loop デバイス名をプレースホルダに置き換えます。ローカルの loop ファイルシステム用ハーネスはこれらのフィールドを使えますが、パッケージには含まれません。
 
 gdu / dua / ncdu は同梱せず、自動インストールもしません。既定では利用者が導入した実行ファイルを呼び出し、未導入ならスキップします (`BENCH_STRICT=1` ではエラー)。比較を無効にする場合は `BENCH_TOOLS=` を指定します。1,000,000 以上のサイズを `BENCH_TOOLS` 空で測る場合はヒントを表示し、大規模データの結果だけ他ツール比較が欠けるのを防ぎます。
+
+## 共有ブロック会計 (Btrfs / ext4、2026-12-13)
+
+`--shared-blocks` のテストと計測は `scripts/bench-shared-blocks.sh` で行います。
+Btrfs single-device の loop image を mount (または `DSKR_BENCH_DIR` /
+`--existing-mount` を使用) し、`tests/shared_blocks_btrfs`、exact と
+`allocated` 不変の preflight の後、同じ fixture 上で plain / `--shared-blocks` /
+`--metric shared-once` を交互に計測します。Btrfs のフル計測は loop mount の
+ため sudo が必要です。`--ext4-only` は root なしで非 Btrfs 参考計測だけ行います。
+
+### ext4 参考計測
+
+条件: Linux WSL2 / ext4 `/dev/sdd` / warm cache / 10,000 × 16 KiB /
+100 files/dir / clone なし / 5回中央値 / warmup 2回 /
+dskr 0.7.6 static musl release (`dskr-0.7.6-linux-x86_64`、SHA-256
+`a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`)。
+`report` と `json` は別々に計測しています。
+
+| 形式 | variant | wall (ms) | 最大 RSS (MiB) | CPU (s) |
+|---|---|---:|---:|---:|
+| report | plain | 23 | 2.8 | 0.03 |
+| report | `--shared-blocks` | 23 | 2.8 | 0.03 |
+| json | plain | 23 | 2.8 | 0.03 |
+| json | `--shared-blocks` | 23 | 2.8 | 0.03 |
+| json | `--metric shared-once` | 23 | 2.9 | 0.02 |
+
+非共有の ext4 では FIEMAP を呼ばないため、差は実行ごとのノイズ範囲です。
+`allocated` / `logical` が変わらないこと、このサイズではレコード / JSON の
+固定費が測定できないことを確認しています。
+
+### Btrfs 参考計測
+
+参照環境は WSL2 / Btrfs single-device loop image (2 GiB、data profile single、
+mixed なし、sectorsize 4096、圧縮なし)、warm cache、5回中央値です。フル計測には
+sudo が必要です:
+
+```sh
+sudo bash scripts/bench-shared-blocks.sh \
+  --binary /path/to/dskr-0.7.6-linux-x86_64/dskr \
+  --commit v0.7.6
+```
+
+スクリプトは `shared_blocks_exact=true`、`baseline=false`、
+`shared_once < allocated`、root/per-node 一致、`allocated` / `logical` 不変を
+確認できない場合は計測を中止します。CI の `shared-blocks-btrfs` ジョブは同じ
+smoke variant を実行しますが、CI の数値は参照値に使いません。
+
+フィクスチャ:
+
+| シナリオ | ファイル数 | サイズ | clone 比率 | partial rewrite |
+|---|---:|---:|---:|---:|
+| small-clones | 10,000 | 16 KiB | 50% | — |
+| large-clones | 8 | 64 MiB | 50% | — |
+| partial-rewrite | 4 | 64 MiB | 50% | 4 KiB |
+
+`report` でスキャン本体の overhead (plain vs shared)、`json` で schema / 出力を
+含めた経路 (plain / shared / shared-once) を測ります。variant は繰り返しごとに
+順序を回して、先頭だけが有利にならないようにします。
+
+> WSL2 loop の参照表は sudo 実行後に記録します。CI の smoke 数値と比較しないで
+> ください。
+
+制限: ext4 上の loop image、WSL2 kernel、warm cache、走査中の Btrfs balance /
+dedupe なし、XFS 比較なし、実機 Linux / macOS / Windows の共有ブロックなし。
+`--metric shared-once` は `--shared-blocks` と同じスキャンコストで、出力経路の
+差だけを測ります。
 
 ## Windows (PowerShell)
 

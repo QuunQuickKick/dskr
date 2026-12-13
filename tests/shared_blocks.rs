@@ -99,3 +99,40 @@ fn hardlinks_are_not_double_counted_in_shared_once() {
         assert_eq!(values[child("b.bin") as usize], 0);
     }
 }
+
+/// `--shared-blocks` は allocated / logical を変えないこと。
+#[test]
+fn shared_blocks_do_not_change_allocated_or_logical() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), vec![0x5au8; 8192]).unwrap();
+    std::fs::write(dir.path().join("b.bin"), vec![0xa5u8; 4096]).unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/c.bin"), vec![0x11u8; 16384]).unwrap();
+
+    let mut plain_cfg = cfg(dir.path());
+    plain_cfg.shared_blocks = false;
+    let plain = run(
+        plain_cfg,
+        Arc::new(Progress::new()),
+        Arc::new(Control::new()),
+    );
+    let shared = run(
+        cfg(dir.path()),
+        Arc::new(Progress::new()),
+        Arc::new(Control::new()),
+    );
+
+    assert_eq!(
+        plain.tree.node(plain.tree.root).total_alloc,
+        shared.tree.node(shared.tree.root).total_alloc
+    );
+    assert_eq!(
+        plain.tree.node(plain.tree.root).total_logical,
+        shared.tree.node(shared.tree.root).total_logical
+    );
+    assert_eq!(plain.tree.nodes.len(), shared.tree.nodes.len());
+    for (a, b) in plain.tree.nodes.iter().zip(shared.tree.nodes.iter()) {
+        assert_eq!(a.total_alloc, b.total_alloc);
+        assert_eq!(a.total_logical, b.total_logical);
+    }
+}
