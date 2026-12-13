@@ -1,5 +1,24 @@
 # CI
 
+## 2026-12-13 - dskr 0.7.6
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #34 / main) and Release (tag `v0.7.6`)
+- Runs: `49114815055` (PR), `49115044858` (main), `49115060658` (Release)
+- Commit: `c191e16` (release merge), `4a85505` (release prep)
+- Result: CI 11 / 11 jobs PASS; Release workflow PASS
+  - `shared-blocks-btrfs`: 4 tests PASS。`--metric shared-once` の CLI / JSON
+    を含み、exact=true
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`、
+    `lint`、`msrv`、各パッケージ、Windows UNC も PASS
+  - Release assets: Linux tar.gz / .deb / .rpm、macOS universal2 tar.gz、
+    Windows zip、各 SHA-256
+- Release: <https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.6>
+- Notes: `--shared-blocks` は実験的。exact は検証済み Btrfs profile と非共有 FS
+  のみで、未検証 profile は baseline / 判定不能。詳細は CHANGELOG と
+  リリースノートを参照
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-13 - shared-once の exact 表示と Btrfs CLI 検証
 
 - Environment: GitHub Actions
