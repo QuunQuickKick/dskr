@@ -682,9 +682,10 @@ deep hierarchies does not occur.
 - Adds a capability model and keeps network / unknown deletion disabled. The
   normal deletion path re-checks the capability at delete time; Unix also
   reclassifies the filesystem at delete time.
-- Windows deletion confirmation opens a fresh `FILE_READ_ATTRIBUTES` handle.
-  Only `ERROR_FILE_NOT_FOUND` is treated as confirmed. `ERROR_PATH_NOT_FOUND`
-  is unknown; access / sharing / lock failures and a remaining same FileId are
+- Windows handle-based deletion and path-based directory deletion confirm the
+  result with a fresh `FILE_READ_ATTRIBUTES` handle. Only
+  `ERROR_FILE_NOT_FOUND` is treated as confirmed. `ERROR_PATH_NOT_FOUND` is
+  unknown; access / sharing / lock failures and a remaining same FileId are
   reported as pending delete, not success.
 - Verifies the parent directory FileId captured during the scan. Windows opens
   the parent with a handle and rejects a non-directory or reparse-point parent.

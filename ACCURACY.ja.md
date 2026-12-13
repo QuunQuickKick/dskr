@@ -638,10 +638,11 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
 - 能力モデルを導入し、ネットワーク / `Unknown` の削除は無効のまま維持して
   います。通常削除の入口で能力を再確認し、Unix は削除時にファイルシステムを
   再分類します。
-- Windows の削除確認は、新しい `FILE_READ_ATTRIBUTES` ハンドルで行います。
-  `ERROR_FILE_NOT_FOUND` だけを削除完了とし、`ERROR_PATH_NOT_FOUND` は
-  状態不明、アクセス拒否 / 共有違反 / ロック違反 / 同じ FileId の残存は
-  「保留中」として扱います。成功とは表示しません。
+- Windows のハンドルベース削除とパスベースのディレクトリ削除の確認は、新しい
+  `FILE_READ_ATTRIBUTES` ハンドルで行います。`ERROR_FILE_NOT_FOUND` だけを
+  削除完了とし、`ERROR_PATH_NOT_FOUND` は状態不明、アクセス拒否 / 共有違反 /
+  ロック違反 / 同じ FileId の残存は「保留中」として扱います。成功とは表示
+  しません。
 - 走査時に記録した親ディレクトリの FileId を削除時に照合します。Windows は
   親をハンドルで開き、ディレクトリでない場合や再解析ポイントの場合は拒否
   します。Unix は `symlink_metadata` によるベストエフォートです。親 ID を
