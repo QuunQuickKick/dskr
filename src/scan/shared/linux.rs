@@ -181,7 +181,6 @@ pub fn classify_fs(path: &Path, md: &Metadata) -> Option<LinuxFsInfo> {
                 info.sectorsize = profile.sectorsize;
                 info.namespace = PhysicalNamespace::LinuxBtrfs {
                     btrfs_fsid: profile.fsid,
-                    fsid,
                 };
                 if profile.num_devices == 1 && profile.data_single && !profile.mixed {
                     info.comparability = AddressSpaceComparability::Verified;
