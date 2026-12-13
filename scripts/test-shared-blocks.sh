@@ -21,6 +21,7 @@ if [ ! -f "$repo/Cargo.toml" ]; then
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/dskr-shared-btrfs.XXXXXX")
+chmod 755 "$work"
 image="$work/fs.img"
 mnt="$work/mnt"
 mkdir -p "$mnt"
