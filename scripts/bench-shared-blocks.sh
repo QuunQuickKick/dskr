@@ -468,6 +468,8 @@ if [ "$EXT4_ONLY" = "0" ]; then
         require_tool mount
         require_tool umount
         WORK=$(mktemp -d "${TMPDIR:-/tmp}/dskr-bench-btrfs.XXXXXX")
+        # SUDO_USER でも mount point まで辿れるようにする (mktemp は 0700)。
+        chmod 755 "$WORK"
         MNT="$WORK/mnt"
         mkdir -p "$MNT"
         truncate -s "$IMAGE_SIZE" "$WORK/fs.img"
