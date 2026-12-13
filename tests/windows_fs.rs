@@ -194,6 +194,40 @@ fn normal_file_deletion_is_refused_on_non_ntfs() {
     assert!(file.exists(), "拒否されたのにファイルが消えています");
 }
 
+/// 非 NTFS では親 ID を渡しても通常ファイル削除を拒否する。
+#[test]
+fn normal_file_deletion_with_parent_is_refused_on_non_ntfs() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if fs_name.eq_ignore_ascii_case("NTFS") {
+        println!("スキップ: NTFS の通常削除は対象外");
+        return;
+    }
+
+    let dir = temp_dir(&root, "dskr-winf-parent-delete-");
+    let file = dir.path().join("victim.txt");
+    fs::write(&file, b"x").unwrap();
+    let md = fs::symlink_metadata(&file).unwrap();
+    let expected = platform::file_id(&md, &file, false).unwrap_or(FileId::UNKNOWN);
+    let parent_md = fs::symlink_metadata(dir.path()).unwrap();
+    let parent = platform::file_id(&parent_md, dir.path(), false).unwrap_or(FileId::UNKNOWN);
+
+    let result = delete::remove_target_with_parent(
+        &file,
+        NodeKind::File,
+        expected,
+        false,
+        false,
+        Some(parent),
+    );
+    match result {
+        Err(DeleteError::Refused(_)) => {}
+        other => panic!("非 NTFS の親 ID 付き通常ファイル削除が拒否されませんでした: {other:?}"),
+    }
+    assert!(file.exists(), "拒否されたのにファイルが消えています");
+}
+
 /// 空ディレクトリ削除は、成功なら消えている、拒否なら残っていることを確認する。
 ///
 /// 非 NTFS では FileId が取得できない場合に拒否されることがあるため、
@@ -218,6 +252,74 @@ fn empty_directory_outcome_is_consistent() {
         }
         other => panic!("空ディレクトリ削除が想定外の結果です: {other:?}"),
     }
+}
+
+/// 親ディレクトリの FileId を含めた空ディレクトリ削除の状態を確認する。
+///
+/// 非 NTFS では親 / 子の FileId が取得できない場合がある。取得できない場合は
+/// fail-closed で拒否され、取得できる場合は状態の整合性だけを検証する。
+#[test]
+fn empty_directory_with_parent_identity_is_consistent() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    let dir = temp_dir(&root, "dskr-winf-parent-");
+    let empty = dir.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    let md = fs::symlink_metadata(&empty).unwrap();
+    let expected = platform::file_id(&md, &empty, false).unwrap_or(FileId::UNKNOWN);
+    let parent_md = fs::symlink_metadata(dir.path()).unwrap();
+    let parent = platform::file_id(&parent_md, dir.path(), false).unwrap_or(FileId::UNKNOWN);
+
+    let result = delete::remove_target_with_parent(
+        &empty,
+        NodeKind::Dir,
+        expected,
+        false,
+        false,
+        Some(parent),
+    );
+    println!("{fs_name}: 親 ID 付き空ディレクトリ削除: {result:?}");
+    match result {
+        Ok(()) => assert!(!empty.exists(), "成功したのに空ディレクトリが残っています"),
+        Err(DeleteError::Refused(_)) => {
+            assert!(empty.exists(), "拒否されたのに空ディレクトリが消えています")
+        }
+        other => panic!("親 ID 付き空ディレクトリ削除が想定外の結果です: {other:?}"),
+    }
+}
+
+/// 親 ID が一致しない場合は、対象を削除しない。
+#[test]
+fn wrong_parent_identity_is_refused_on_test_volume() {
+    let Some((root, _fs_name)) = test_root() else {
+        return;
+    };
+    let dir = temp_dir(&root, "dskr-winf-wrong-parent-");
+    let empty = dir.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    let md = fs::symlink_metadata(&empty).unwrap();
+    let expected = platform::file_id(&md, &empty, false).unwrap_or(FileId::UNKNOWN);
+    let parent_md = fs::symlink_metadata(dir.path()).unwrap();
+    let parent = platform::file_id(&parent_md, dir.path(), false).unwrap_or(FileId::UNKNOWN);
+    let wrong = FileId {
+        volume: parent.volume,
+        index: parent.index.wrapping_add(1).max(1),
+    };
+
+    let result = delete::remove_target_with_parent(
+        &empty,
+        NodeKind::Dir,
+        expected,
+        false,
+        false,
+        Some(wrong),
+    );
+    match result {
+        Err(DeleteError::Refused(_)) => {}
+        other => panic!("親 ID 不一致が拒否されませんでした: {other:?}"),
+    }
+    assert!(empty.exists(), "拒否されたのに空ディレクトリが消えています");
 }
 
 /// OS 標準の再帰削除が VHDX 上でも通常の入れ子を削除できることを確認する。
