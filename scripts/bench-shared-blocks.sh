@@ -492,7 +492,7 @@ if [ "$EXT4_ONLY" = "0" ]; then
             if [ -n "$COMMIT_OVERRIDE" ]; then
                 child_opts="$child_opts --commit $(printf %q "$COMMIT_OVERRIDE")"
             fi
-            cmd="cd $(printf %q "$ROOT_DIR") && DSKR_BENCH_DIR=$(printf %q "$MNT") bash $(printf %q "$0") $child_opts ${args[*]}"
+            cmd="cd $(printf %q "$ROOT_DIR") && DSKR_BENCH_DIR=$(printf %q "$MNT") DSKR_BENCH_SOURCE=loop-image DSKR_BENCH_IMAGE_BYTES=$(printf %q "$IMAGE_SIZE") bash $(printf %q "$0") $child_opts ${args[*]}"
             set +e
             sudo -u "$USER_NAME" bash -lc "$cmd"
             status=$?

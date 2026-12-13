@@ -17,7 +17,7 @@
 | 2026-12-13 | loop イメージ上の 7 ファイルシステム × 6 パターン (1,000〜10,000 ファイル) | dskr 0.7.4: 10k で vfat/exFAT/XFS/Btrfs は 23〜47 ms (1 KiB)、ntfs-3g は 752 ms、ntfs-3g の dua は 577 ms、gdu は 921 ms、du は 1,266 ms |
 | 2026-12-13 | 1,000,000 ファイル、0 B (warm cache、Windows 11 NTFS) | dskr 0.7.4: 14.3 秒 / 96 MiB、gdu 6.0.0: 249 ms / 35 MiB、dua 3.1.1: 126 ms / 69 MiB |
 | 2026-12-13 | 1,000,000 ファイル、0 B と 1 KiB (Windows 11 NTFS、dskr 0.7.5 のネイティブ列挙) | dskr 0.7.5: 0 B は 409 ms / 99 MiB、1 KiB は 442 ms / 122 MiB、gdu 6.0.0: 248〜250 ms / 34〜35 MiB、dua 3.1.1: 125 ms / 70 MiB |
-| 2026-12-13 | 10,000 × 16 KiB (warm cache、Linux ext4) | dskr 0.7.6: plain 23 ms / 2.8 MiB、`--shared-blocks` 23 ms / 2.8 MiB、`--metric shared-once` 23 ms / 2.9 MiB |
+| 2026-12-13 | 10,000 × 16 KiB (warm cache、Linux ext4) | dskr 0.7.6: plain 23 ms / 1.9 MiB、`--shared-blocks` 23 ms / 1.9 MiB、`--metric shared-once` 23 ms / 1.9 MiB |
 
 ## 2026-12-12 の比較測定 (v0.7.4)
 
@@ -315,15 +315,16 @@ dskr 0.7.6 static musl release (`dskr-0.7.6-linux-x86_64`、SHA-256
 
 | 形式 | variant | wall (ms) | 最大 RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
-| report | plain | 23 | 2.8 | 0.03 |
-| report | `--shared-blocks` | 23 | 2.8 | 0.03 |
-| json | plain | 23 | 2.8 | 0.03 |
-| json | `--shared-blocks` | 23 | 2.8 | 0.03 |
-| json | `--metric shared-once` | 23 | 2.9 | 0.02 |
+| report | plain | 23 | 1.9 | 0.02 |
+| report | `--shared-blocks` | 23 | 1.9 | 0.02 |
+| json | plain | 23 | 1.9 | 0.03 |
+| json | `--shared-blocks` | 23 | 1.9 | 0.03 |
+| json | `--metric shared-once` | 23 | 1.9 | 0.03 |
 
 非共有の ext4 では FIEMAP を呼ばないため、差は実行ごとのノイズ範囲です。
 `allocated` / `logical` が変わらないこと、このサイズではレコード / JSON の
-固定費が測定できないことを確認しています。
+固定費が測定できないことを確認しています。RSS は 10 ms 間隔のサンプリングで、
+実行間におよそ 1.9〜2.8 MiB の幅がありました。
 
 ### Btrfs 参考計測
 
@@ -354,8 +355,35 @@ smoke variant を実行しますが、CI の数値は参照値に使いません
 含めた経路 (plain / shared / shared-once) を測ります。variant は繰り返しごとに
 順序を回して、先頭だけが有利にならないようにします。
 
-> WSL2 loop の参照表は sudo 実行後に記録します。CI の smoke 数値と比較しないで
-> ください。
+2026-12-13 の参照計測: WSL2 / kernel `6.18.58.1-microsoft-standard-WSL2` /
+12 threads / 15.5 GiB / Btrfs 2 GiB loop image (`fs=/dev/loop0`、single
+device、data profile single、mixed なし、sectorsize 4096、圧縮なし) /
+warm cache / 5回中央値 / warmup 1回 / dskr 0.7.6 static musl release
+(SHA-256
+`a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`)。
+
+| シナリオ | 形式 | variant | wall (ms) | 最大 RSS (MiB) | CPU (s) |
+|---|---|---|---:|---:|---:|
+| small-clones | report | plain | 24 | 1.9 | 0.03 |
+| small-clones | report | `--shared-blocks` | 45 | 2.1 | 0.07 |
+| small-clones | json | plain | 24 | 1.8 | 0.03 |
+| small-clones | json | `--shared-blocks` | 47 | 2.1 | 0.16 |
+| small-clones | json | `--metric shared-once` | 47 | 2.1 | 0.16 |
+| large-clones | report/json | plain / shared / shared-once | 18〜19 | 0.0* | 0.00 |
+| partial-rewrite | report/json | plain / shared / shared-once | 18 | 0.0* | 0.00 |
+
+\* RSS は 10 ms 間隔のサンプリングです。8ファイル / 4ファイルのスキャンは
+サンプリング間隔より短いため、`0.0` は「分解能以下」であり、メモリが 0 という
+意味ではありません。これらのシナリオは性能比較ではなく、大きな extent と
+partial rewrite の正しさを確認するためのものです。
+
+意味のある overhead は many-file ケースです。`--shared-blocks` は wall time を
+約2倍にし (24 → 45〜47 ms)、ファイルごとの FIEMAP と extent 範囲の保持により
+CPU (0.03 → 0.07〜0.16 s) と RSS (1.8〜1.9 → 2.1 MiB) が増えます。JSON は
+`shared_once` フィールドのため report より少し高くなります。
+
+> CI の smoke 数値は参照値にしません。上の WSL2 実行を参照とし、CI は
+> ハーネスと exact の確認だけに使います。
 
 制限: ext4 上の loop image、WSL2 kernel、warm cache、走査中の Btrfs balance /
 dedupe なし、XFS 比較なし、実機 Linux / macOS / Windows の共有ブロックなし。
