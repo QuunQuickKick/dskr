@@ -1,0 +1,62 @@
+use std::sync::Arc;
+
+use dskr::scan::engine::{run, Control, EngineConfig, Progress, MAX_NODES_DEFAULT};
+
+fn cfg(root: &std::path::Path) -> EngineConfig {
+    EngineConfig {
+        root: root.to_path_buf(),
+        follow_links: false,
+        one_file_system: false,
+        excludes: Vec::new(),
+        skip_hidden: false,
+        min_size: 0,
+        max_depth: None,
+        max_nodes: MAX_NODES_DEFAULT,
+        threads: 2,
+        rate_limit: 0,
+        skip_cloud_placeholders: false,
+        want_allocated: true,
+        shared_blocks: true,
+        want_identity: false,
+        skip_pseudo: false,
+        network: false,
+        root_is_network: false,
+        local_only: false,
+    }
+}
+
+#[test]
+fn shared_blocks_outputs_consistent_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), vec![1u8; 1024]).unwrap();
+    std::fs::write(dir.path().join("b.bin"), vec![2u8; 2048]).unwrap();
+
+    let out = run(
+        cfg(dir.path()),
+        Arc::new(Progress::new()),
+        Arc::new(Control::new()),
+    );
+    let root = out.tree.node(out.tree.root);
+    let summary = &out.tree.shared_blocks;
+
+    if !cfg!(target_os = "linux") {
+        assert!(!summary.published);
+        assert_eq!(summary.shared_blocks_once, None);
+        assert!(summary
+            .statuses
+            .contains(&dskr::scan::shared::SharedBlockStatus::UnsupportedPlatform));
+        return;
+    }
+
+    assert!(summary.applied);
+    if summary.published {
+        let value = summary.shared_blocks_once.unwrap();
+        assert!(value <= root.total_alloc);
+        let values = out.tree.shared_once.as_ref().unwrap();
+        assert_eq!(values[out.tree.root as usize], value);
+    }
+    if summary.exact {
+        assert_eq!(summary.shared_blocks_once, Some(root.total_alloc));
+        assert!(!summary.baseline);
+    }
+}

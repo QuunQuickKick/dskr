@@ -1075,12 +1075,15 @@ mod tests {
         let mut lines = s.lines();
         assert!(
             lines.next().unwrap().ends_with(
-                "truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version"
+                "truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline"
             ),
             "{s}"
         );
         let root = lines.next().unwrap();
-        assert!(root.ends_with(",false,true,true,2,true,0,2"), "{root}");
+        assert!(
+            root.ends_with(",false,true,true,2,true,0,4,,false,false"),
+            "{root}"
+        );
     }
 
     #[test]

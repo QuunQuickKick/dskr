@@ -109,6 +109,14 @@ APFS clones and Btrfs / XFS reflinks allow multiple files to share the same
 physical blocks. dskr does not detect these sharing relationships, so the
 allocated total may be larger than the actual physical usage.
 
+The experimental `--shared-blocks` adds `shared_blocks_once`, which counts
+shared blocks once inside the scanned tree. The meaning of `allocated` does not
+change. Currently only Linux Btrfs single-device regular written extents are
+verified; other filesystems and unverified profiles report
+`shared_blocks_exact=false`. A namespace containing an unanalysable file falls
+back to the sum of `own_alloc` and sets `shared_blocks_baseline=true`. Clones or
+snapshots outside the scan are not included.
+
 ## 6. Filesystem boundaries
 
 - `-x` / `--one-file-system` scans only volumes with the same root.
@@ -177,7 +185,7 @@ JSON example:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "dskr_version": "0.7.5",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
@@ -190,6 +198,11 @@ JSON example:
   "incomplete": true,
   "errors_truncated": false,
   "blocked_folders": 0,
+  "shared_blocks": false,
+  "shared_blocks_once": null,
+  "shared_blocks_exact": false,
+  "shared_blocks_baseline": false,
+  "shared_blocks_status": ["disabled"],
   "stats": { "entries": 4, "dirs": 3, "errors": 1, "elapsed_ms": 51, "threads": 12 },
   "options": { "load": "normal", "...": "..." },
   "errors": [ { "path": "...", "code": "read_dir_failed" } ],
@@ -216,7 +229,7 @@ as hidden. Use `--exclude-hidden` when they must not appear at all.
 
 Each element of `errors[]` has `path` and `code`. `code` is a fixed reason code
 assigned by dskr (English snake_case) and is different from OS error codes and
-error messages. The schema 2 `code` values are:
+error messages. The schema 4 `code` values are:
 
 | code | Meaning |
 |---|---|
@@ -231,11 +244,12 @@ error messages. The schema 2 `code` values are:
 | `worker_panicked` | A scan worker terminated abnormally |
 
 Schema history: 1 (up to 0.5.x) used `path` + `message` in `errors[]`; 2 uses
-`path` + `code`. Consumers should read `schema_version` and treat unknown values
-as an unknown schema.
+`path` + `code`; 4 adds shared-block fields and CSV columns (3 is reserved for
+the design drafts). Consumers should read `schema_version` and treat unknown
+values as an unknown schema.
 
 CSV header:
-`path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version`
+`path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline`
 
 - `scan_blocked` is the number of folders excluded from the whole scan, and
   `schema_version` is the public schema version. JSON and CSV share the same

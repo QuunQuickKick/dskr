@@ -230,6 +230,10 @@ pub struct Tree {
     ids: Vec<FileId>,
     /// 走査時にリンク / リパースポイントだったか。ID 再利用時の種類変更を検出する。
     id_links: Vec<bool>,
+    /// 共有ブロック集計の要約。`--shared-blocks` 無効時は disabled。
+    pub shared_blocks: crate::scan::shared::SharedBlockSummary,
+    /// ノード単位の `shared_once`。`--shared-blocks` 適用時だけ設定する。
+    pub shared_once: Option<Vec<u64>>,
 }
 
 impl Tree {
@@ -245,6 +249,8 @@ impl Tree {
             names,
             ids: Vec::new(),
             id_links: Vec::new(),
+            shared_blocks: crate::scan::shared::SharedBlockSummary::disabled(),
+            shared_once: None,
         }
     }
 
@@ -442,6 +448,33 @@ impl Tree {
                 n.dir_count = n.dir_count.saturating_add(dc);
             }
             self.children.insert(key, children);
+        }
+    }
+
+    /// `shared_once` の子を親へ加算する。ファイルノードの値は変更しない。
+    pub fn aggregate_shared_once(&mut self) {
+        let Tree {
+            nodes,
+            children,
+            shared_once,
+            ..
+        } = self;
+        let Some(values) = shared_once.as_mut() else {
+            return;
+        };
+        for i in (0..nodes.len()).rev() {
+            if nodes[i].kind != NodeKind::Dir {
+                continue;
+            }
+            let key = i as u32;
+            let Some(kids) = children.get(&key) else {
+                continue;
+            };
+            let mut sum = 0u64;
+            for &child in kids {
+                sum = sum.saturating_add(values[child as usize]);
+            }
+            values[i] = values[i].saturating_add(sum);
         }
     }
 }

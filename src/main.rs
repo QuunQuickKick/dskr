@@ -283,6 +283,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
         rate_limit: rate,
         skip_cloud_placeholders: cli.skip_cloud_placeholders,
         want_allocated,
+        shared_blocks: cli.shared_blocks,
         want_identity: cli.allow_delete,
         skip_pseudo,
         network: network_profile,
@@ -472,7 +473,7 @@ fn options_json(cli: &Cli, threads: usize, rate: u64, profile: &str) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"load\":\"{load}\",\"profile\":\"{profile}\",\"follow_links\":{},\"one_file_system\":{},\"excludes\":[{excl}],\"exclude_hidden\":{},\"min_size\":{},\"max_depth\":{},\"max_nodes\":{},\"rate_limit\":{},\"skip_cloud_placeholders\":{},\"threads\":{}}}",
+        "{{\"load\":\"{load}\",\"profile\":\"{profile}\",\"follow_links\":{},\"one_file_system\":{},\"excludes\":[{excl}],\"exclude_hidden\":{},\"min_size\":{},\"max_depth\":{},\"max_nodes\":{},\"rate_limit\":{},\"skip_cloud_placeholders\":{},\"shared_blocks\":{},\"threads\":{}}}",
         cli.follow_links,
         cli.one_file_system,
         cli.exclude_hidden,
@@ -481,6 +482,7 @@ fn options_json(cli: &Cli, threads: usize, rate: u64, profile: &str) -> String {
         cli.max_nodes,
         rate,
         cli.skip_cloud_placeholders,
+        cli.shared_blocks,
         threads,
     )
 }
