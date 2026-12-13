@@ -8,6 +8,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -21,10 +23,11 @@ use super::node::{FileId, Node, Tree};
 use super::platform;
 #[cfg(target_os = "linux")]
 use super::shared::linux;
+#[cfg(target_os = "linux")]
+use super::shared::AddressSpaceComparability;
 use super::shared::{
-    build_owner_key, compute_namespace, AddressSpaceComparability, PhysicalNamespace,
-    SharedBlockLimits, SharedBlockStatus, SharedBlockSummary, SharedCapability, SharedFileInput,
-    SharedRange,
+    build_owner_key, compute_namespace, PhysicalNamespace, SharedBlockLimits, SharedBlockStatus,
+    SharedBlockSummary, SharedCapability, SharedFileInput, SharedRange,
 };
 use crate::oserror::OsError;
 use crate::path;
@@ -756,6 +759,9 @@ struct Shared {
     shared_fs_cache: Mutex<HashMap<u64, Option<linux::LinuxFsInfo>>>,
     /// 共有ブロック対象ファイルの記録。
     shared_records: Mutex<Vec<SharedRecord>>,
+    /// これまでに保持した共有範囲の数。上限で baseline に切り替える。
+    #[cfg(target_os = "linux")]
+    shared_range_count: AtomicUsize,
     /// ファイル単位で判定できなかった共有状態。
     shared_statuses: Mutex<Vec<SharedBlockStatus>>,
 }
@@ -912,6 +918,8 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         #[cfg(target_os = "linux")]
         shared_fs_cache: Mutex::new(HashMap::new()),
         shared_records: Mutex::new(Vec::new()),
+        #[cfg(target_os = "linux")]
+        shared_range_count: AtomicUsize::new(0),
         shared_statuses: Mutex::new(Vec::new()),
         cfg,
     });
@@ -1010,8 +1018,9 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
             .unwrap_or_else(PoisonError::into_inner),
     );
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
-    let shared_records = std::mem::take(&mut *lock(&shared.shared_records));
+    let mut shared_records = std::mem::take(&mut *lock(&shared.shared_records));
     let shared_statuses = std::mem::take(&mut *lock(&shared.shared_statuses));
+    align_shared_hardlink_records(&mut shared_records, &hardlink_groups);
     finalize_shared(&mut tree, &shared.cfg, shared_records, shared_statuses);
     #[cfg(feature = "probe")]
     let aggregate_start = Instant::now();
@@ -1084,6 +1093,44 @@ fn hardlink_groups_from_candidates(
         start = end;
     }
     groups
+}
+
+/// ハードリンクの代表に共有レコードを寄せる。
+///
+/// Unix の走査では allocated を最初に見たノードに持たせるため、走査後の
+/// 代表（パス順の先頭）と共有レコードのノードがずれる。代表に集まる
+/// レコードが1件だけのグループに限って付け替え、複数ある場合は会計の
+/// 衝突を避けるため変更しない。
+fn align_shared_hardlink_records(
+    records: &mut [SharedRecord],
+    groups: &HashMap<(u64, u64), Vec<u32>>,
+) {
+    let record_nodes: HashSet<u32> = records.iter().map(|record| record.node).collect();
+    let mut rep_of = HashMap::new();
+    let mut records_per_rep = HashMap::new();
+    for nodes in groups.values() {
+        let Some(&representative) = nodes.first() else {
+            continue;
+        };
+        let count = nodes
+            .iter()
+            .filter(|node| record_nodes.contains(node))
+            .count();
+        if count == 0 {
+            continue;
+        }
+        for &node in nodes {
+            rep_of.insert(node, representative);
+        }
+        records_per_rep.insert(representative, count);
+    }
+    for record in records.iter_mut() {
+        if let Some(&representative) = rep_of.get(&record.node) {
+            if records_per_rep.get(&representative) == Some(&1) {
+                record.node = representative;
+            }
+        }
+    }
 }
 
 /// 共有ブロックの記録を namespace ごとに集計し、Tree へ反映する。
@@ -2010,8 +2057,28 @@ impl Shared {
             SharedCapability::CanShare | SharedCapability::Optional
                 if fs.comparability == AddressSpaceComparability::Verified =>
             {
-                match linux::collect_file_ranges(path, md, &fs, own_alloc) {
-                    Ok(collected) => (collected.ranges, None),
+                match linux::collect_file_ranges(
+                    path,
+                    md,
+                    &fs,
+                    own_alloc,
+                    SharedBlockLimits::default().max_ranges_per_file,
+                ) {
+                    Ok(collected) => {
+                        let mut ranges = collected.ranges;
+                        let max_total = SharedBlockLimits::default().max_total_memory
+                            / std::mem::size_of::<SharedRange>();
+                        let used = self
+                            .shared_range_count
+                            .fetch_add(ranges.len(), Ordering::Relaxed);
+                        if used.saturating_add(ranges.len()) > max_total {
+                            // 容量も解放して上限を超えて保持しない。
+                            ranges = Vec::new();
+                            (ranges, Some(SharedBlockStatus::ResourceLimitExceeded))
+                        } else {
+                            (ranges, None)
+                        }
+                    }
                     Err(status) => (Vec::new(), Some(status)),
                 }
             }
@@ -3303,6 +3370,33 @@ mod tests {
         assert_eq!(summary.shared_blocks_once, Some(8192));
         assert!(tree.shared_nodes.contains(&a));
         assert!(tree.shared_nodes.contains(&b));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn shared_records_follow_hardlink_representative() {
+        let a = 10;
+        let b = 11;
+        let mut groups = HashMap::new();
+        groups.insert((7, 7), vec![a, b]);
+
+        let mut records = vec![shared_record(
+            b,
+            btrfs_namespace(7),
+            SharedCapability::CanShare,
+            None,
+        )];
+        align_shared_hardlink_records(&mut records, &groups);
+        assert_eq!(records[0].node, a);
+
+        let mut records = vec![
+            shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None),
+            shared_record(b, btrfs_namespace(7), SharedCapability::CanShare, None),
+        ];
+        align_shared_hardlink_records(&mut records, &groups);
+        // 複数レコードが同じ代表に集まる場合は衝突を避けて変更しない。
+        assert_eq!(records[0].node, a);
+        assert_eq!(records[1].node, b);
     }
 
     #[cfg(target_os = "linux")]

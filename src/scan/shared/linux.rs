@@ -315,6 +315,7 @@ pub fn collect_file_ranges(
     md: &Metadata,
     fs: &LinuxFsInfo,
     own_alloc: u64,
+    max_ranges: usize,
 ) -> Result<CollectedFileRanges, SharedBlockStatus> {
     if fs.capability != SharedCapability::CanShare
         || fs.comparability != AddressSpaceComparability::Verified
@@ -420,6 +421,9 @@ pub fn collect_file_ranges(
                 return Err(SharedBlockStatus::UnsupportedExtent);
             }
 
+            if ranges.len() >= max_ranges {
+                return Err(SharedBlockStatus::ResourceLimitExceeded);
+            }
             let range = round_physical_range(extent.fe_physical, extent.fe_length, block)
                 .ok_or(SharedBlockStatus::UnsupportedExtent)?;
             ranges.push(range);
