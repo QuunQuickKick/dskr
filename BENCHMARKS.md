@@ -283,7 +283,7 @@ Main environment variables:
 | `BENCH_CANCEL_AFTER_MS` | `0` | Send SIGINT after the given milliseconds and measure cancel response |
 | `BENCH_HIDDEN_RATIO` | `0` | Percentage of files per directory to make dot-prefixed (0-100) |
 | `BENCH_HARDLINK_RATIO` | `0` | Percentage of files per directory to create as hard links to the first file (0-100; requires a filesystem that supports hard links) |
-| `BENCH_REFLINK_RATIO` | `0` | Percentage of files per directory created as reflinks of the first file (0-100; requires Btrfs/XFS reflink and `cp --reflink=always`) |
+| `BENCH_REFLINK_RATIO` | `0` | Percentage of files per directory created as reflinks of the first file (0-100; requires Btrfs/XFS reflink and `cp --reflink=always`; cannot be combined with `BENCH_HARDLINK_RATIO`) |
 | `BENCH_REFLINK_REWRITE_RATIO` | `0` | Percentage of cloned files to partially rewrite (4 KiB at offset 4096; requires reflink and file size >= 8192) |
 | `BENCH_DSKR_VARIANTS` | empty | Semicolon-separated `label=args` list run in rotation within each repetition (for A/B comparisons) |
 | `BENCH_CASE_PREFIX` | empty | Prefix for TSV case labels |

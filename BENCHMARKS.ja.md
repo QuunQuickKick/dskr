@@ -17,6 +17,7 @@
 | 2026-12-13 | loop イメージ上の 7 ファイルシステム × 6 パターン (1,000〜10,000 ファイル) | dskr 0.7.4: 10k で vfat/exFAT/XFS/Btrfs は 23〜47 ms (1 KiB)、ntfs-3g は 752 ms、ntfs-3g の dua は 577 ms、gdu は 921 ms、du は 1,266 ms |
 | 2026-12-13 | 1,000,000 ファイル、0 B (warm cache、Windows 11 NTFS) | dskr 0.7.4: 14.3 秒 / 96 MiB、gdu 6.0.0: 249 ms / 35 MiB、dua 3.1.1: 126 ms / 69 MiB |
 | 2026-12-13 | 1,000,000 ファイル、0 B と 1 KiB (Windows 11 NTFS、dskr 0.7.5 のネイティブ列挙) | dskr 0.7.5: 0 B は 409 ms / 99 MiB、1 KiB は 442 ms / 122 MiB、gdu 6.0.0: 248〜250 ms / 34〜35 MiB、dua 3.1.1: 125 ms / 70 MiB |
+| 2026-12-13 | 10,000 × 16 KiB (warm cache、Linux ext4) | dskr 0.7.6: plain 23 ms / 2.8 MiB、`--shared-blocks` 23 ms / 2.8 MiB、`--metric shared-once` 23 ms / 2.9 MiB |
 
 ## 2026-12-12 の比較測定 (v0.7.4)
 
@@ -269,7 +270,7 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 | `BENCH_CANCEL_AFTER_MS` | `0` | 指定ミリ秒後に SIGINT を送り、中止応答を測る |
 | `BENCH_HIDDEN_RATIO` | `0` | 1 ディレクトリあたりドット始まりにするファイルの割合 (0〜100) |
 | `BENCH_HARDLINK_RATIO` | `0` | 1 ディレクトリあたり、先頭ファイルへのハードリンクにするファイルの割合 (0〜100。ハードリンク対応 FS が必要) |
-| `BENCH_REFLINK_RATIO` | `0` | 1 ディレクトリあたり、先頭ファイルの reflink にするファイルの割合 (0〜100。Btrfs/XFS の reflink と `cp --reflink=always` が必要) |
+| `BENCH_REFLINK_RATIO` | `0` | 1 ディレクトリあたり、先頭ファイルの reflink にするファイルの割合 (0〜100。Btrfs/XFS の reflink と `cp --reflink=always` が必要。`BENCH_HARDLINK_RATIO` とは併用不可) |
 | `BENCH_REFLINK_REWRITE_RATIO` | `0` | clone のうち 4 KiB (offset 4096) を部分書き換えする割合 (reflink と 8192 バイト以上のファイルが必要) |
 | `BENCH_DSKR_VARIANTS` | 空 | `label=args` を `;` で並べ、繰り返し内で交互に実行する A/B 用指定 |
 | `BENCH_CASE_PREFIX` | 空 | TSV のケース名に付ける接頭辞 |

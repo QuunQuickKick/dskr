@@ -272,7 +272,7 @@ bench_common_env() {
         "BENCH_IMAGE_BYTES=$image_bytes" \
         "BENCH_DISPLAY_BASE=$display" \
         "BENCH_REDACT_ROOT=$redact" \
-        "BENCH_COMMIT=${BENCH_COMMIT:-$COMMIT}" \
+        "BENCH_COMMIT=$COMMIT" \
         "DSKR_BIN=$BIN"
 }
 
