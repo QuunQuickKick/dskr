@@ -60,3 +60,30 @@ fn shared_blocks_outputs_consistent_summary() {
         assert!(!summary.baseline);
     }
 }
+
+/// ハードリンクは allocated と同じく1回だけ計上されること。
+#[cfg(unix)]
+#[test]
+fn hardlinks_are_not_double_counted_in_shared_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("a.bin");
+    std::fs::write(&original, vec![0x5au8; 4096]).unwrap();
+    std::fs::hard_link(&original, dir.path().join("b.bin")).unwrap();
+
+    let out = run(
+        cfg(dir.path()),
+        Arc::new(Progress::new()),
+        Arc::new(Control::new()),
+    );
+    let root = out.tree.node(out.tree.root);
+    if let Some(value) = out.tree.shared_blocks.shared_blocks_once {
+        assert_eq!(value, root.total_alloc, "hardlink must be counted once");
+        assert_eq!(
+            out.tree
+                .shared_once
+                .as_ref()
+                .map(|values| values[out.tree.root as usize]),
+            Some(value)
+        );
+    }
+}

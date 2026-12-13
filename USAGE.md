@@ -101,7 +101,7 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 
 `--shared-blocks` is experimental. It counts clone / reflink shared blocks once
 inside the scanned tree. `shared_blocks_exact=true` means every namespace could
-be accounted exactly: filesystems that cannot share blocks, or the verified
+be accounted exactly: filesystems classified as non-sharing, or the verified
 Linux Btrfs single-device profile (data profile single, no mixed block groups,
 non-zoned, 4096-byte sectorsize, regular written extents). Other Btrfs profiles
 and optional/unknown filesystems use the sum of `own_alloc` as a baseline and
