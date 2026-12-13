@@ -1086,13 +1086,11 @@ fn hardlink_groups_from_candidates(
     groups
 }
 
-/// ハードリンクグループの allocated を、ルートからのパス順で最小のノードへ
-/// 集約する。並列走査の順序に依存せず、フォルダ別集計を再現可能にする。
-/// Phase 2B の実機検証が完了するまで true にしない。
-/// false の間は Btrfs の dedup 結果を exact として公開しない。
-const BTRFS_SHARED_BLOCKS_VERIFIED: bool = false;
-
 /// 共有ブロックの記録を namespace ごとに集計し、Tree へ反映する。
+///
+/// `exact` は namespace ごとの capability と comparability で決まる。
+/// FIEMAP は `AddressSpaceComparability::Verified` の namespace だけで
+/// 収集するため、未検証 profile は baseline になり exact は false になる。
 fn finalize_shared(
     tree: &mut Tree,
     cfg: &EngineConfig,
@@ -1243,20 +1241,7 @@ fn finalize_shared(
             continue;
         }
 
-        let mut computed = compute_namespace(inputs, SharedBlockLimits::default());
-        if !BTRFS_SHARED_BLOCKS_VERIFIED && capability == SharedCapability::CanShare {
-            computed.result.exact = false;
-            if !computed
-                .result
-                .statuses
-                .contains(&SharedBlockStatus::UnverifiedApi)
-            {
-                computed
-                    .result
-                    .statuses
-                    .push(SharedBlockStatus::UnverifiedApi);
-            }
-        }
+        let computed = compute_namespace(inputs, SharedBlockLimits::default());
         exact &= computed.result.exact;
         baseline |= computed.result.baseline;
         statuses.extend(computed.result.statuses.iter().copied());
@@ -1309,6 +1294,8 @@ fn finalize_shared(
     }
 }
 
+/// ハードリンクグループの allocated を、ルートからのパス順で最小のノードへ
+/// 集約する。並列走査の順序に依存せず、フォルダ別集計を再現可能にする。
 fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u64), Vec<u32>>) {
     for nodes in groups.values_mut() {
         let mut keyed: Vec<(PathBuf, u32)> = nodes
@@ -3162,5 +3149,169 @@ mod tests {
         assert_unknown(&out, &["unknown"]);
         assert_unknown(&out, &["unknown", "u.txt"]);
         assert_known(&out, &["local", "l.txt"]);
+    }
+
+    /// 共有ブロックの exact 判定用フィクスチャ。a / b は同一 namespace。
+    #[cfg(target_os = "linux")]
+    fn shared_tree_fixture() -> (Tree, u32, u32) {
+        use std::ffi::OsStr;
+        let mut tree = Tree::with_root(OsStr::new("root"), 0);
+        let a = tree
+            .push_child_capped(
+                0,
+                OsStr::new("a"),
+                Node::file(0, 1, 4096, 4096, 0),
+                MAX_NODES_DEFAULT,
+            )
+            .unwrap();
+        let b = tree
+            .push_child_capped(
+                0,
+                OsStr::new("b"),
+                Node::file(0, 2, 4096, 4096, 0),
+                MAX_NODES_DEFAULT,
+            )
+            .unwrap();
+        (tree, a, b)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn shared_record(
+        node: u32,
+        namespace: PhysicalNamespace,
+        capability: SharedCapability,
+        status: Option<SharedBlockStatus>,
+    ) -> SharedRecord {
+        SharedRecord {
+            node,
+            own_alloc: 4096,
+            namespace,
+            capability,
+            ranges: if status.is_none() {
+                vec![SharedRange {
+                    start: 0,
+                    end: 4096,
+                }]
+            } else {
+                Vec::new()
+            },
+            status,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn btrfs_namespace(byte: u8) -> PhysicalNamespace {
+        PhysicalNamespace::LinuxBtrfs {
+            btrfs_fsid: [byte; 16],
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finalize_shared_marks_verified_profile_exact() {
+        let dir = tempdir().unwrap();
+        let mut c = cfg(dir.path());
+        c.shared_blocks = true;
+        let (mut tree, a, b) = shared_tree_fixture();
+
+        finalize_shared(
+            &mut tree,
+            &c,
+            vec![
+                shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None),
+                shared_record(b, btrfs_namespace(7), SharedCapability::CanShare, None),
+            ],
+            Vec::new(),
+        );
+
+        let summary = &tree.shared_blocks;
+        assert!(summary.applied && summary.published);
+        assert!(summary.exact, "{:?}", summary.statuses);
+        assert!(!summary.baseline);
+        assert_eq!(summary.shared_blocks_once, Some(4096));
+        let values = tree.shared_once.as_ref().unwrap();
+        assert_eq!(values[a as usize] + values[b as usize], 4096);
+        assert_eq!(values[tree.root as usize], 4096);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finalize_shared_keeps_unverified_profile_baseline() {
+        let dir = tempdir().unwrap();
+        let mut c = cfg(dir.path());
+        c.shared_blocks = true;
+        let (mut tree, a, b) = shared_tree_fixture();
+
+        finalize_shared(
+            &mut tree,
+            &c,
+            vec![
+                shared_record(
+                    a,
+                    btrfs_namespace(7),
+                    SharedCapability::CanShare,
+                    Some(SharedBlockStatus::UnverifiedAddressSpace),
+                ),
+                shared_record(
+                    b,
+                    btrfs_namespace(7),
+                    SharedCapability::CanShare,
+                    Some(SharedBlockStatus::UnverifiedAddressSpace),
+                ),
+            ],
+            Vec::new(),
+        );
+
+        let summary = &tree.shared_blocks;
+        assert!(summary.published);
+        assert!(!summary.exact);
+        assert!(summary.baseline);
+        assert_eq!(summary.shared_blocks_once, Some(8192));
+        assert!(summary
+            .statuses
+            .contains(&SharedBlockStatus::UnverifiedAddressSpace));
+        let values = tree.shared_once.as_ref().unwrap();
+        assert_eq!(values[a as usize], 4096);
+        assert_eq!(values[b as usize], 4096);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finalize_shared_requires_every_namespace_exact() {
+        let dir = tempdir().unwrap();
+        let mut c = cfg(dir.path());
+        c.shared_blocks = true;
+        let (mut tree, a, b) = shared_tree_fixture();
+        let other = tree
+            .push_child_capped(
+                0,
+                std::ffi::OsStr::new("other"),
+                Node::file(0, 3, 4096, 4096, 0),
+                MAX_NODES_DEFAULT,
+            )
+            .unwrap();
+
+        finalize_shared(
+            &mut tree,
+            &c,
+            vec![
+                shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None),
+                shared_record(b, btrfs_namespace(7), SharedCapability::CanShare, None),
+                shared_record(
+                    other,
+                    btrfs_namespace(8),
+                    SharedCapability::CanShare,
+                    Some(SharedBlockStatus::UnverifiedAddressSpace),
+                ),
+            ],
+            Vec::new(),
+        );
+
+        let summary = &tree.shared_blocks;
+        assert!(summary.published);
+        assert!(!summary.exact);
+        assert!(summary.baseline);
+        // 検証済み namespace の 4096 + 未検証 namespace の own_alloc 4096。
+        assert_eq!(summary.shared_blocks_once, Some(8192));
     }
 }

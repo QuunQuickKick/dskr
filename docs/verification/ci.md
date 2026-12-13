@@ -1,5 +1,22 @@
 # CI
 
+## 2026-12-13 - `--shared-blocks` profile 別 exact ゲート
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #29)
+- Run: `49102296572`
+- Commit: `3854bb1`
+- Result: 11 / 11 jobs PASS
+  - `shared-blocks-btrfs`: Btrfs 1 GiB loop image (single-device、data profile
+    single、sectorsize 4096) 上で 3 tests PASS。`shared_blocks_exact=true` と
+    dedup 値を確認
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`、
+    `lint`、`msrv`、各パッケージ、Windows UNC も PASS
+- Notes: 未検証 profile (multi-device / RAID / mixed block group / 16 KiB
+  sectorsize / XFS など) は engine 単体テストで baseline かつ
+  `shared_blocks_exact=false` を確認
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-13 - dskr 0.7.5
 
 - Environment: GitHub Actions

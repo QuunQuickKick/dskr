@@ -20,9 +20,11 @@
 - Not run: snapshot、16 KiB sectorsize、multi-device / RAID、他の kernel、
   CI、macOS / Windows 実機
 - Limitations: この WSL2 ホスト / kernel / single-device profile 固有。
-  `BTRFS_SHARED_BLOCKS_VERIFIED` は未検証 profile を exact にしないため
-  false のまま
+  当時の検証ゲートにより `shared_blocks_exact=false` のまま
 - Logs: not committed (`/tmp/dskr-btrfs-test.log`)
+- Follow-up: 2026-12-13 に profile 別ゲートへ変更し、この profile では
+  `shared_blocks_exact=true` を公開する。CI の Btrfs ジョブで再検証する
+  (ci.md 参照)
 
 ## 2026-12-12 - Linux musl 走査の pure Rust 高速化
 

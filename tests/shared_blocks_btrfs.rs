@@ -100,8 +100,9 @@ fn assert_dedup(out: &ScanOutcome, paths: &[&[&str]]) {
     );
     assert_no_unsupported(summary);
     assert!(
-        !summary.exact,
-        "the Btrfs verification gate must keep exact=false until real verification"
+        summary.exact,
+        "verified Btrfs profile must report exact=true: {:?}",
+        summary.statuses
     );
 
     let root_total = out.tree.node(out.tree.root).total_alloc;
