@@ -349,6 +349,16 @@ Record results per environment under
 rules, and update steps are shared across all environments. Do not commit logs
 or raw output.
 
+### Shared-block benchmark (Btrfs)
+
+`scripts/bench-shared-blocks.sh` runs the Btrfs shared-block tests and an
+interleaved performance benchmark. It mounts a 2 GiB single-device Btrfs loop
+image, or uses `DSKR_BENCH_DIR` / `--existing-mount`. A new loop image needs
+`btrfs-progs`, `mount`, and sudo; tests and measurements run as `SUDO_USER`.
+`--smoke` is the CI variant; `--ext4-only` runs the non-Btrfs reference on the
+repository filesystem. Reference results go to BENCHMARKS.md / .ja; logs and
+raw TSV stay outside the repository.
+
 ### Windows
 
 Run `scripts\test-windows.ps1` on Windows 11 / local NTFS. It runs the release

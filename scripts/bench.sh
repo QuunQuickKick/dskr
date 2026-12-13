@@ -50,8 +50,14 @@ DUA_CMD=${BENCH_DUA_CMD:-"dua aggregate"}
 NCDU_CMD=${BENCH_NCDU_CMD:-"ncdu -o"}
 HIDDEN_RATIO=${BENCH_HIDDEN_RATIO:-0}
 HARDLINK_RATIO=${BENCH_HARDLINK_RATIO:-0}
+REFLINK_RATIO=${BENCH_REFLINK_RATIO:-0}
+REFLINK_REWRITE_RATIO=${BENCH_REFLINK_REWRITE_RATIO:-0}
 DSKR_ARGS=${BENCH_DSKR_ARGS:-""}
+DSKR_VARIANTS=${BENCH_DSKR_VARIANTS:-""}
 DSKR_FORMAT=${BENCH_DSKR_FORMAT:-json}
+CASE_PREFIX=${BENCH_CASE_PREFIX:-""}
+SYNC=${BENCH_SYNC:-0}
+CREATE_ONLY=${BENCH_CREATE_ONLY:-0}
 STRICT=${BENCH_STRICT:-0}
 SUMMARY=${BENCH_SUMMARY:-1}
 COMMIT=${BENCH_COMMIT:-""}
@@ -102,6 +108,50 @@ if ! [[ "$HARDLINK_RATIO" =~ ^[0-9]+$ ]] || [ "$HARDLINK_RATIO" -gt 100 ]; then
     echo "BENCH_HARDLINK_RATIO は 0〜100 の整数で指定してください: $HARDLINK_RATIO" >&2
     exit 1
 fi
+if ! [[ "$REFLINK_RATIO" =~ ^[0-9]+$ ]] || [ "$REFLINK_RATIO" -gt 100 ]; then
+    echo "BENCH_REFLINK_RATIO は 0〜100 の整数で指定してください: $REFLINK_RATIO" >&2
+    exit 1
+fi
+if ! [[ "$REFLINK_REWRITE_RATIO" =~ ^[0-9]+$ ]] || [ "$REFLINK_REWRITE_RATIO" -gt 100 ]; then
+    echo "BENCH_REFLINK_REWRITE_RATIO は 0〜100 の整数で指定してください: $REFLINK_REWRITE_RATIO" >&2
+    exit 1
+fi
+if [ "$HARDLINK_RATIO" -gt 0 ] && [ "$REFLINK_RATIO" -gt 0 ]; then
+    echo "BENCH_HARDLINK_RATIO と BENCH_REFLINK_RATIO は同時に指定できません" >&2
+    exit 1
+fi
+if [ "$REFLINK_RATIO" -gt 0 ] && [ "$FILE_SIZE" -eq 0 ]; then
+    echo "BENCH_REFLINK_RATIO を指定する場合は BENCH_FILE_SIZE を 0 以外にしてください" >&2
+    exit 1
+fi
+if [ "$REFLINK_RATIO" -gt 0 ] && [ "$FILES_PER_DIR" -lt 2 ]; then
+    echo "BENCH_REFLINK_RATIO を指定する場合は BENCH_FILES_PER_DIR を 2 以上にしてください" >&2
+    exit 1
+fi
+if [ "$REFLINK_REWRITE_RATIO" -gt 0 ]; then
+    if [ "$REFLINK_RATIO" -eq 0 ]; then
+        echo "BENCH_REFLINK_REWRITE_RATIO には BENCH_REFLINK_RATIO が必要です" >&2
+        exit 1
+    fi
+    if [ "$FILE_SIZE" -lt 8192 ]; then
+        echo "BENCH_REFLINK_REWRITE_RATIO を指定する場合は BENCH_FILE_SIZE を 8192 以上にしてください" >&2
+        exit 1
+    fi
+fi
+case "$SYNC" in
+    0 | 1) ;;
+    *)
+        echo "BENCH_SYNC は 0 または 1 で指定してください: $SYNC" >&2
+        exit 1
+        ;;
+esac
+case "$CREATE_ONLY" in
+    0 | 1) ;;
+    *)
+        echo "BENCH_CREATE_ONLY は 0 または 1 で指定してください: $CREATE_ONLY" >&2
+        exit 1
+        ;;
+esac
 case "$STRICT" in
     0 | 1) ;;
     *)
@@ -140,6 +190,34 @@ for count in $SIZES; do
         exit 1
     fi
 done
+
+if [ "$REFLINK_RATIO" -gt 0 ] && ! command -v cp >/dev/null 2>&1; then
+    echo "BENCH_REFLINK_RATIO には cp コマンドが必要です" >&2
+    exit 1
+fi
+
+VAR_LABELS=()
+VAR_ARGS=()
+if [ -n "$DSKR_VARIANTS" ]; then
+    IFS=';' read -r -a variant_specs <<<"$DSKR_VARIANTS"
+    for spec in "${variant_specs[@]}"; do
+        if [[ "$spec" != *=* ]]; then
+            echo "BENCH_DSKR_VARIANTS は label=args;label=args の形式で指定してください: $spec" >&2
+            exit 1
+        fi
+        label=${spec%%=*}
+        args=${spec#*=}
+        if [ -z "$label" ]; then
+            echo "BENCH_DSKR_VARIANTS の label が空です: $spec" >&2
+            exit 1
+        fi
+        VAR_LABELS+=("$label")
+        VAR_ARGS+=("$args")
+    done
+else
+    VAR_LABELS=("")
+    VAR_ARGS=("$DSKR_ARGS")
+fi
 
 # バイナリの出自をメタデータに残す。リポジトリ外の成果物では推測しない。
 if [ -z "$COMMIT" ]; then
@@ -311,14 +389,16 @@ print_metadata() {
     printf '# cluster_bytes=%s\n' "$CLUSTER_BYTES"
     printf '# image_bytes=%s\n' "$IMAGE_BYTES"
     printf '# cache=%s\n' "$cache"
-    printf '# layout=flat-dirs depth=2 files_per_dir=%s empty_ratio=%s%% hidden_ratio=%s%% hardlinks=%s%%\n' \
-        "$FILES_PER_DIR" "$empty" "$HIDDEN_RATIO" "$HARDLINK_RATIO"
+    printf '# layout=flat-dirs depth=2 files_per_dir=%s empty_ratio=%s%% hidden_ratio=%s%% hardlinks=%s%% reflink=%s%% reflink_rewrite=%s%%\n' \
+        "$FILES_PER_DIR" "$empty" "$HIDDEN_RATIO" "$HARDLINK_RATIO" "$REFLINK_RATIO" "$REFLINK_REWRITE_RATIO"
     printf '# base=%s\n' "$DISPLAY_BASE"
     printf '# sizes=%s\n' "$SIZES"
-    printf '# files_per_dir=%s file_size=%s repeats=%s warmup=%s\n' \
-        "$FILES_PER_DIR" "$FILE_SIZE" "$REPEATS" "$WARMUP"
+    printf '# files_per_dir=%s file_size=%s repeats=%s warmup=%s sync=%s\n' \
+        "$FILES_PER_DIR" "$FILE_SIZE" "$REPEATS" "$WARMUP" "$SYNC"
     printf '# dskr_format=%s\n' "$DSKR_FORMAT"
     printf '# dskr_args=%s\n' "${DSKR_ARGS:-none}"
+    printf '# dskr_variants=%s\n' "${DSKR_VARIANTS:-none}"
+    printf '# case_prefix=%s\n' "${CASE_PREFIX:-none}"
     printf '# dskr=%s\n' "$("$BIN" --version 2>/dev/null | head -1 || true)"
     if [ -n "$BIN_SHA256" ]; then
         printf '# dskr_sha256=%s\n' "$BIN_SHA256"
@@ -377,7 +457,7 @@ fixture() {
     local count=$1
     local root="$BASE/files-$count"
     local marker="$BASE/files-$count.marker"
-    local want="$count $FILES_PER_DIR $FILE_SIZE $HIDDEN_RATIO $HARDLINK_RATIO"
+    local want="$count $FILES_PER_DIR $FILE_SIZE $HIDDEN_RATIO $HARDLINK_RATIO $REFLINK_RATIO $REFLINK_REWRITE_RATIO"
     if [ -f "$marker" ] && [ "$(cat "$marker")" = "$want" ]; then
         printf '%s\n' "$root"
         return
@@ -387,6 +467,13 @@ fixture() {
     rm -f "$marker"
     rm -rf "$root"
     mkdir -p "$root"
+    local rewrite_file="$TMP_OUT/rewrite.bin"
+    if [ "$REFLINK_REWRITE_RATIO" -gt 0 ] && [ ! -f "$rewrite_file" ]; then
+        if ! head -c 4096 /dev/zero | tr '\0' 'X' >"$rewrite_file"; then
+            echo "partial rewrite 用のデータを作成できません: $rewrite_file" >&2
+            exit 1
+        fi
+    fi
     local dirs=$(( (count + FILES_PER_DIR - 1) / FILES_PER_DIR ))
     local n=0 d i name path target
     for ((d = 0; d < dirs; d++)); do
@@ -404,6 +491,24 @@ fixture() {
                 if ! ln "$target" "$path"; then
                     echo "ハードリンクを作成できません: $path" >&2
                     exit 1
+                fi
+            elif [ "$REFLINK_RATIO" -gt 0 ] && [ "$i" -gt 0 ] &&
+                [ $((i * 100 / FILES_PER_DIR)) -lt "$REFLINK_RATIO" ]; then
+                if [ -z "$target" ]; then
+                    echo "reflink のコピー元がありません: $path" >&2
+                    exit 1
+                fi
+                if ! cp --reflink=always -- "$target" "$path"; then
+                    echo "reflink を作成できません (Btrfs / XFS などが必要です): $path" >&2
+                    exit 1
+                fi
+                if [ "$REFLINK_REWRITE_RATIO" -gt 0 ] &&
+                    [ $((i * 100 / FILES_PER_DIR)) -lt "$REFLINK_REWRITE_RATIO" ]; then
+                    if ! dd if="$rewrite_file" of="$path" bs=4096 count=1 seek=1 \
+                        conv=notrunc 2>/dev/null; then
+                        echo "partial rewrite を作成できません: $path" >&2
+                        exit 1
+                    fi
                 fi
             elif [ "$FILE_SIZE" -eq 0 ]; then
                 : >"$path"
@@ -424,6 +529,10 @@ measure() {
     local label=$1
     shift
 
+    local rowlabel="$label"
+    if [ -n "$CASE_PREFIX" ]; then
+        rowlabel="$CASE_PREFIX$label"
+    fi
     drop_caches
     local err="$TMP_OUT/err"
     local start end pid max_rss=0 rss cpu raw_read=0 raw_write=0 read_bytes=0 write_bytes=0 status=0
@@ -474,12 +583,12 @@ measure() {
     fi
     local row
     row=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' \
-        "$label" "$wall_ms" "$max_rss" "$cpu_s" "$read_bytes" "$write_bytes" "$status")
+        "$rowlabel" "$wall_ms" "$max_rss" "$cpu_s" "$read_bytes" "$write_bytes" "$status")
     printf '%s\n' "$row"
     printf '%s\n' "$row" >>"$ROWS"
     if [ "$status" -ne 0 ]; then
         FAILURES=$((FAILURES + 1))
-        echo "警告: $label が status=$status で終了しました" >&2
+        echo "警告: $rowlabel が status=$status で終了しました" >&2
         if [ -s "$err" ]; then
             sed -n '1,3p' "$err" >&2 || true
         fi
@@ -492,6 +601,10 @@ measure_cancel() {
     local delay_ms=$2
     shift 2
 
+    local rowlabel="$label"
+    if [ -n "$CASE_PREFIX" ]; then
+        rowlabel="$CASE_PREFIX$label"
+    fi
     local err="$TMP_OUT/err"
     local start kill_at end pid rss=0 status=0
     local delay_s
@@ -513,27 +626,63 @@ measure_cancel() {
     local cancel_ms=$(( (end - kill_at) / 1000000 ))
     local row
     row=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' \
-        "$label" "$cancel_ms" "$rss" "0" "0" "0" "$status")
+        "$rowlabel" "$cancel_ms" "$rss" "0" "0" "0" "$status")
     printf '%s\n' "$row"
     printf '%s\n' "$row" >>"$ROWS"
     if [ "$status" -ne 0 ] && [ "$status" -ne 130 ]; then
         FAILURES=$((FAILURES + 1))
-        echo "警告: $label が status=$status で終了しました" >&2
+        echo "警告: $rowlabel が status=$status で終了しました" >&2
         if [ -s "$err" ]; then
             sed -n '1,3p' "$err" >&2 || true
         fi
     fi
 }
 
+run_dskr_variant() {
+    local root=$1
+    local label=$2
+    local args=$3
+    local suffix=$4
+    local -a extra=()
+    if [ -n "$args" ]; then
+        read -r -a extra <<<"$args"
+    fi
+    measure "$label-$suffix" "$BIN" "$root" --no-tui --format "$DSKR_FORMAT" \
+        ${extra[@]+"${extra[@]}"}
+}
+
+warmup_dskr() {
+    local count=$1
+    local root=$2
+    [ "$WARMUP" -gt 0 ] || return 0
+    local i label args base n=${#VAR_LABELS[@]}
+    for ((i = 0; i < n; i++)); do
+        label=${VAR_LABELS[$i]}
+        args=${VAR_ARGS[$i]}
+        base="dskr-$count"
+        if [ -n "$label" ]; then
+            base="$base-$label"
+        fi
+        run_dskr_variant "$root" "$base" "$args" warmup >/dev/null
+    done
+}
+
 run_dskr() {
     local count=$1
     local root=$2
-    local label=$3
-    local r
+    local r i idx label args base n=${#VAR_LABELS[@]}
     for ((r = 1; r <= REPEATS; r++)); do
-        # bash 3.2 でも空配列を安全に展開する。
-        measure "$label-$r" "$BIN" "$root" --no-tui --format "$DSKR_FORMAT" \
-            ${DSKR_EXTRA[@]+"${DSKR_EXTRA[@]}"}
+        for ((i = 0; i < n; i++)); do
+            # 繰り返しごとに順序を回し、先頭 variant だけが有利にならないようにする。
+            idx=$(( (i + r - 1) % n ))
+            label=${VAR_LABELS[$idx]}
+            args=${VAR_ARGS[$idx]}
+            base="dskr-$count"
+            if [ -n "$label" ]; then
+                base="$base-$label"
+            fi
+            run_dskr_variant "$root" "$base" "$args" "$r"
+        done
     done
 }
 
@@ -640,6 +789,20 @@ for count in $SIZES; do
     ROOTS+=("$root")
 done
 
+if [ "$SYNC" = "1" ]; then
+    sync
+fi
+
+if [ "$CREATE_ONLY" = "1" ]; then
+    for root in "${ROOTS[@]}"; do
+        printf '%s\n' "$root"
+    done
+    if [ "$KEEP" != "1" ]; then
+        rm -rf "$BASE"
+    fi
+    exit 0
+fi
+
 printf 'case\twall_ms\tmax_rss_kib\tcpu_s\tread_bytes\twrite_bytes\tstatus\n'
 
 for i in "${!COUNTS[@]}"; do
@@ -647,11 +810,8 @@ for i in "${!COUNTS[@]}"; do
     root=${ROOTS[$i]}
 
     # ウォームアップ (ページキャッシュ・バイナリの読み込み)
-    if [ "$WARMUP" -gt 0 ]; then
-        measure "dskr-$count-warmup" "$BIN" "$root" --no-tui --format "$DSKR_FORMAT" \
-            ${DSKR_EXTRA[@]+"${DSKR_EXTRA[@]}"} >/dev/null
-    fi
-    run_dskr "$count" "$root" "dskr-$count"
+    warmup_dskr "$count" "$root"
+    run_dskr "$count" "$root"
 
     if [ "$WITH_DU" = "1" ] && command -v du >/dev/null 2>&1; then
         for ((r = 1; r <= REPEATS; r++)); do

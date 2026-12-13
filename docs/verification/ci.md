@@ -1,5 +1,24 @@
 # CI
 
+## 2026-12-13 - shared-block benchmark harness
+
+- Environment: GitHub Actions
+- Workflow: CI (PR #35)
+- Run: `49121055990`
+- Commit: `29df485`
+- Result: 11 / 11 jobs PASS
+  - `shared-blocks-btrfs`: 4 tests PASS; the benchmark smoke also PASS
+    (small / partial fixtures, preflight exact, plain / shared / shared-once,
+    report / json)
+  - `test (ubuntu-latest)` / `test (macos-latest)` / `test (windows-latest)`、
+    `lint`、`msrv`、各パッケージ、Windows UNC も PASS
+- Notes:
+  - CI smoke numbers are not reference values
+  - ext4 reference (0.7.6 static musl release): 10,000 × 16 KiB, plain /
+    `--shared-blocks` / `--metric shared-once` = 23 ms, RSS 2.8–2.9 MiB
+  - WSL2 Btrfs loop reference requires sudo and is recorded separately
+- Logs: not committed (GitHub Actions)
+
 ## 2026-12-13 - dskr 0.7.6
 
 - Environment: GitHub Actions

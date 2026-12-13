@@ -206,6 +206,12 @@ jobs:
           echo "DSKR_REFLINK_DIR=/mnt/dskr-shared" >> "$GITHUB_ENV"
       - name: Run Btrfs shared-block tests
         run: cargo test --test shared_blocks_btrfs -- --ignored --nocapture
+      - name: Run shared-block benchmark smoke
+        run: |
+          cargo build --locked
+          DSKR_BENCH_DIR=/mnt/dskr-shared \
+          DSKR_BIN=target/debug/dskr \
+          bash scripts/bench-shared-blocks.sh --smoke --skip-tests --no-ext4
       - name: Cleanup Btrfs image
         if: always()
         run: |

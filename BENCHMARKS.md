@@ -18,6 +18,7 @@ environment-dependent.
 | 2026-12-13 | 7 filesystems × 6 fixture patterns (1,000–10,000 files) | dskr 0.7.4: 23–47 ms at 10k on vfat/exFAT/XFS/Btrfs (1 KiB); ntfs-3g 752 ms; on ntfs-3g dua 577 ms, gdu 921 ms, du 1,266 ms |
 | 2026-12-13 | 1,000,000 files, 0 B (warm cache, Windows 11 NTFS) | dskr 0.7.4: 14.3 s / 96 MiB; gdu 6.0.0: 249 ms / 35 MiB; dua 3.1.1: 126 ms / 69 MiB |
 | 2026-12-13 | 1,000,000 files, 0 B and 1 KiB (Windows 11 NTFS, dskr 0.7.5 native directory enumeration) | dskr 0.7.5: 409 ms / 99 MiB (0 B), 442 ms / 122 MiB (1 KiB); gdu 6.0.0: 248–250 ms / 34–35 MiB; dua 3.1.1: 125 ms / 70 MiB |
+| 2026-12-13 | 10,000 × 16 KiB (warm cache, Linux ext4) | dskr 0.7.6: plain 23 ms / 2.8 MiB; `--shared-blocks` 23 ms / 2.8 MiB; `--metric shared-once` 23 ms / 2.9 MiB |
 
 ## Comparison run on 2026-12-12 (v0.7.4)
 
@@ -249,6 +250,17 @@ BENCH_SIZES="100000" BENCH_FILE_SIZE=0 BENCH_HIDDEN_RATIO=100 \
 # Hardlink-heavy tree (XFS, Btrfs, or ntfs-3g)
 BENCH_SIZES="10000" BENCH_HARDLINK_RATIO=50 scripts/bench.sh
 
+# Shared-block Btrfs harness (sudo loop image)
+sudo bash scripts/bench-shared-blocks.sh
+
+# Existing Btrfs mount / ext4-only reference
+DSKR_BENCH_DIR=/mnt/btrfs bash scripts/bench-shared-blocks.sh
+bash scripts/bench-shared-blocks.sh --ext4-only
+
+# Generic interleaved A/B fixture with reflinks
+BENCH_SIZES=10000 BENCH_REFLINK_RATIO=50 \
+  BENCH_DSKR_VARIANTS="plain=;shared=--shared-blocks" scripts/bench.sh
+
 # Remove fixtures / measure with cold cache
 BENCH_KEEP=0 scripts/bench.sh
 sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
@@ -271,6 +283,12 @@ Main environment variables:
 | `BENCH_CANCEL_AFTER_MS` | `0` | Send SIGINT after the given milliseconds and measure cancel response |
 | `BENCH_HIDDEN_RATIO` | `0` | Percentage of files per directory to make dot-prefixed (0-100) |
 | `BENCH_HARDLINK_RATIO` | `0` | Percentage of files per directory to create as hard links to the first file (0-100; requires a filesystem that supports hard links) |
+| `BENCH_REFLINK_RATIO` | `0` | Percentage of files per directory created as reflinks of the first file (0-100; requires Btrfs/XFS reflink and `cp --reflink=always`; cannot be combined with `BENCH_HARDLINK_RATIO`) |
+| `BENCH_REFLINK_REWRITE_RATIO` | `0` | Percentage of cloned files to partially rewrite (4 KiB at offset 4096; requires reflink and file size >= 8192) |
+| `BENCH_DSKR_VARIANTS` | empty | Semicolon-separated `label=args` list run in rotation within each repetition (for A/B comparisons) |
+| `BENCH_CASE_PREFIX` | empty | Prefix for TSV case labels |
+| `BENCH_SYNC` | `0` | Run `sync` before measurement (`1`; recommended for loop images) |
+| `BENCH_CREATE_ONLY` | `0` | Generate and validate fixtures, then exit (`1`) |
 | `BENCH_DSKR_ARGS` | empty | Extra arguments for dskr (for example `--exclude-hidden`) |
 | `BENCH_DSKR_FORMAT` | `json` | Output format for dskr (`report`, `tree`, `flat`, `markdown`, `html`, `json`, `csv`) |
 | `BENCH_TOOLS` | `gdu dua ncdu` | External tools to compare; missing tools are skipped. Set it to empty to compare only dskr / du |
@@ -310,6 +328,74 @@ script tries the user-installed executables by default; missing tools are
 skipped unless `BENCH_STRICT=1` is set. Set `BENCH_TOOLS=` to disable them. A
 run with a size of 1,000,000 or more and an empty `BENCH_TOOLS` prints a hint,
 so large-data results do not silently lack cross-tool numbers.
+
+## Shared-block accounting (Btrfs / ext4, 2026-12-13)
+
+`--shared-blocks` is tested and measured by `scripts/bench-shared-blocks.sh`.
+The script mounts a Btrfs single-device loop image (or uses `DSKR_BENCH_DIR` /
+`--existing-mount`), runs `tests/shared_blocks_btrfs`, checks exactness and
+`allocated` invariance, then runs plain / `--shared-blocks` /
+`--metric shared-once` in rotation on the same fixture. The Btrfs full run
+requires sudo for the loop mount; `--ext4-only` runs the non-Btrfs reference
+without root.
+
+### ext4 reference
+
+Conditions: Linux WSL2 / ext4 `/dev/sdd` / warm cache / 10,000 × 16 KiB /
+100 files per directory / no clones / 5-run medians / 2 warmups /
+dskr 0.7.6 static musl release (`dskr-0.7.6-linux-x86_64`, SHA-256
+`a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`).
+`report` and `json` are measured separately.
+
+| Format | Variant | wall (ms) | max RSS (MiB) | CPU (s) |
+|---|---|---:|---:|---:|
+| report | plain | 23 | 2.8 | 0.03 |
+| report | `--shared-blocks` | 23 | 2.8 | 0.03 |
+| json | plain | 23 | 2.8 | 0.03 |
+| json | `--shared-blocks` | 23 | 2.8 | 0.03 |
+| json | `--metric shared-once` | 23 | 2.9 | 0.02 |
+
+The non-sharing ext4 path does not call FIEMAP; the difference is within the
+run-to-run noise. This confirms that the feature does not change
+`allocated` / `logical`, and that the record / JSON fields add no measurable
+cost at this size.
+
+### Btrfs reference
+
+The reference environment is WSL2 / Btrfs single-device loop image (2 GiB,
+single-device, data profile single, no mixed groups, 4096-byte sectorsize, no
+compression), warm cache, 5-run medians. The full run requires sudo:
+
+```sh
+sudo bash scripts/bench-shared-blocks.sh \
+  --binary /path/to/dskr-0.7.6-linux-x86_64/dskr \
+  --commit v0.7.6
+```
+
+The script aborts unless `shared_blocks_exact=true`, `baseline=false`,
+`shared_once < allocated`, root/per-node consistency, and unchanged
+`allocated` / `logical` are confirmed. CI's `shared-blocks-btrfs` job runs the
+same smoke variant; CI numbers are not used as reference values.
+
+Fixtures:
+
+| Scenario | Files | Size | Clone ratio | Partial rewrite |
+|---|---:|---:|---:|---:|
+| small-clones | 10,000 | 16 KiB | 50% | — |
+| large-clones | 8 | 64 MiB | 50% | — |
+| partial-rewrite | 4 | 64 MiB | 50% | 4 KiB |
+
+`report` measures scan overhead (plain vs shared), and `json` covers the
+schema/output path (plain / shared / shared-once). Variants rotate within each
+repetition to reduce order effects.
+
+> The WSL2 loop reference table is recorded after the sudo run. Do not compare
+> CI smoke numbers with this table.
+
+Limitations: loop image on ext4, WSL2 kernel, warm cache, no concurrent Btrfs
+balance / dedupe, no XFS comparison, and no real Linux / macOS / Windows
+hardware. `--metric shared-once` has the same scan cost as `--shared-blocks`;
+its row measures the metric/output path.
 
 ## Windows (PowerShell)
 
