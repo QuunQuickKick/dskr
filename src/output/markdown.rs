@@ -16,7 +16,7 @@ pub(crate) fn write_markdown(
     opts: &OutputOptions,
 ) -> io::Result<()> {
     let root = outcome.tree.node(outcome.tree.root);
-    let total = opts.metric(root);
+    let total = opts.metric(&outcome.tree, outcome.tree.root);
     let t = crate::l10n::report_labels(opts.locale);
 
     writeln!(w, "# {}: {}", t.h1, md_code(&meta.root))?;
@@ -42,6 +42,18 @@ pub(crate) fn write_markdown(
         meta.threads,
         t.threads_unit
     )?;
+    let shared_value = outcome
+        .tree
+        .shared_blocks
+        .shared_blocks_once
+        .map(|value| human_bytes(opts, value));
+    if let Some(note) = crate::l10n::shared_blocks_note(
+        opts.locale,
+        &outcome.tree.shared_blocks,
+        shared_value.as_deref(),
+    ) {
+        writeln!(w, "- **{}**", note)?;
+    }
     if meta.cancelled {
         writeln!(w, "- **{}**", t.cancelled_note)?;
     }
@@ -72,10 +84,7 @@ pub(crate) fn write_markdown(
         w,
         "| {} ({}) | {} |",
         t.total,
-        match opts.locale {
-            crate::locale::Locale::Ja => "見かけのサイズ",
-            crate::locale::Locale::En => "apparent size",
-        },
+        t.apparent_total,
         human_bytes(opts, root.total_logical)
     )?;
     writeln!(w, "| {} | {} |", t.file_count, count(root.file_count))?;
@@ -83,13 +92,7 @@ pub(crate) fn write_markdown(
     writeln!(w, "| {} | {} |", t.error_count, count(meta.errors))?;
     writeln!(w)?;
 
-    let dirs = collect_top(
-        outcome,
-        meta,
-        EntryFilter::Dirs,
-        opts.top,
-        opts.metric_alloc,
-    );
+    let dirs = collect_top(outcome, meta, EntryFilter::Dirs, opts.top, opts.metric);
     writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
     if dirs.is_empty() {
@@ -114,13 +117,7 @@ pub(crate) fn write_markdown(
     }
     writeln!(w)?;
 
-    let files = collect_top(
-        outcome,
-        meta,
-        EntryFilter::Files,
-        opts.top,
-        opts.metric_alloc,
-    );
+    let files = collect_top(outcome, meta, EntryFilter::Files, opts.top, opts.metric);
     writeln!(w, "## {} ({})", t.largest_files, files.len())?;
     writeln!(w)?;
     if files.is_empty() {

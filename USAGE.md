@@ -82,7 +82,7 @@ Meaning of the symbols:
 
 | Option | Content | Windows | macOS | Linux / Unix | Notes |
 |---|---|:---:|:---:|:---:|---|
-| `--metric` | Size used for totals | ○ | ○ | ○ | `auto` is allocated on local, logical on network |
+| `--metric` | Size used for totals | ○ | ○ | ○ | `auto` is allocated on local, logical on network. `shared-once` requires `--shared-blocks` |
 | `-f`, `--format` | Output format | ○ | ○ | ○ | Headless when specified |
 | `-o`, `--output` | Output destination | ○ | ○ | ○ | `-` means standard output |
 | `-d`, `--depth` | Tree depth | ○ | ○ | ○ | Root = 0 |
@@ -226,7 +226,7 @@ the scan are not included.
 | `g` / `G` | Top / bottom |
 | `s` | Change sort order (size → name → file count → mtime) |
 | `S` | Reverse ascending / descending |
-| `a` | Total kind (disk usage ⇔ apparent size) |
+| `a` | Total kind (disk usage → apparent size → shared blocks when available) |
 | `u` | Change display unit (Auto → B → KiB → MiB → …) |
 | `U` | Unit base (IEC = 1024 ⇔ SI = 1000) |
 | `/` | Filter by name (`Left`/`Right`/`Home`/`End`, `Delete`, `Ctrl+U`, `Ctrl+W` edit; `Enter` apply / `Esc` clear) |
@@ -274,7 +274,8 @@ spent paused.
 
 ### Units and total kind
 
-- `a` toggles between "disk usage" and "apparent size".
+- `a` cycles through "disk usage", "apparent size", and
+  "shared blocks" (when `--shared-blocks` published a value).
 - `u` changes the display unit.
 - `U` toggles between IEC (1024-base) and SI (1000-base).
 
@@ -402,6 +403,10 @@ dskr \\fileserver\share --load low --max-entries-per-sec 500
 - Over the network, apparent size is the default. Switch with
   `--metric allocated` (in the Windows network profile, the `a` key cannot
   switch unless `--metric allocated` is specified).
+- `--metric shared-once` requires `--shared-blocks` and shows the size with
+  shared blocks counted once within the scanned tree. When
+  `shared_blocks_once` cannot be published, the TUI falls back to apparent
+  size with a note, and headless output exits with an error.
 - Junctions / symbolic links are not followed by default. With
   `--follow-links`, only within the same volume.
 - Authentication uses only the existing OS session. dskr never prompts for or

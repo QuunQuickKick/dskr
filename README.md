@@ -74,7 +74,7 @@ filter, error list, export settings, and delete confirmation screens.
 | `Enter / l` | Open folder |
 | `h / BS` | Go up one level |
 | `s` / `S` | Change sort order / reverse it |
-| `a` | Total kind (disk usage ⇔ apparent size) |
+| `a` | Total kind (disk usage → apparent size → shared blocks with `--shared-blocks`) |
 | `/` | Filter by name |
 | `e` | Export results |
 | `d` | Delete the selected item (only with `--allow-delete`) |
