@@ -121,6 +121,14 @@ pub enum DeleteReason {
     ProtectedAbsoluteFailed { source: OsError },
     /// パスを正規化できない。
     ProtectedNormalizeFailed,
+    /// 親ディレクトリの識別情報を取得できなかった。
+    ParentIdentityMissing,
+    /// 親ディレクトリが走査時から置き換わっている。
+    ParentIdentityMismatch,
+    /// 親ディレクトリのハンドルを取得できない。
+    ParentHandleUnavailable { source: OsError },
+    /// 親ディレクトリの情報を取得できない。
+    ParentInfoUnavailable { source: OsError },
     /// 対象がフォルダではなくなっている。
     KindNotDir,
     /// 対象がフォルダに変わっている。
@@ -298,6 +306,10 @@ impl DeleteReason {
             DeleteReason::ProtectedStatFailed { .. } => "protected_stat_failed",
             DeleteReason::ProtectedAbsoluteFailed { .. } => "protected_absolute_failed",
             DeleteReason::ProtectedNormalizeFailed => "protected_normalize_failed",
+            DeleteReason::ParentIdentityMissing => "parent_identity_missing",
+            DeleteReason::ParentIdentityMismatch => "parent_identity_mismatch",
+            DeleteReason::ParentHandleUnavailable { .. } => "parent_handle_unavailable",
+            DeleteReason::ParentInfoUnavailable { .. } => "parent_info_unavailable",
             DeleteReason::KindNotDir => "kind_not_dir",
             DeleteReason::KindNotFile => "kind_not_file",
             DeleteReason::KindNotSpecial => "kind_not_special",
@@ -391,6 +403,20 @@ impl DeleteReason {
                 format!("パスを絶対パスにできません: {}", source.message())
             }
             DeleteReason::ProtectedNormalizeFailed => "パスを正規化できません".into(),
+            DeleteReason::ParentIdentityMissing => {
+                "親ディレクトリの識別情報を取得できなかったため、削除を中止しました".into()
+            }
+            DeleteReason::ParentIdentityMismatch => {
+                "親ディレクトリが走査時から置き換わっているため、削除を中止しました".into()
+            }
+            DeleteReason::ParentHandleUnavailable { source } => format!(
+                "親ディレクトリのハンドルを取得できないため、削除を中止しました: {}",
+                source.message()
+            ),
+            DeleteReason::ParentInfoUnavailable { source } => format!(
+                "親ディレクトリの情報を取得できないため、削除を中止しました: {}",
+                source.message()
+            ),
             DeleteReason::KindNotDir => "対象がフォルダではなくなっています".into(),
             DeleteReason::KindNotFile => {
                 "対象がフォルダに変わっています (削除を中止しました)".into()
@@ -659,6 +685,98 @@ fn ensure_capability(path: &Path, kind: NodeKind, link_like: bool) -> Result<(),
     Err(DeleteError::refused(reason))
 }
 
+/// 親ディレクトリの同一性を確認する。
+///
+/// 走査時に記録した親の FileId と、削除時の親を照合する。Windows は親を
+/// ハンドルで開き、再解析ポイントでないことを確認する。Unix は
+/// `symlink_metadata` によるベストエフォート判定である。
+fn verify_parent_identity(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    if !expected.is_known() {
+        return Err(DeleteError::refused(DeleteReason::ParentIdentityMissing));
+    }
+    let Some(parent) = path.parent() else {
+        return Err(DeleteError::refused(DeleteReason::ParentIdentityMissing));
+    };
+    verify_parent_handle(parent, expected)
+}
+
+#[cfg(windows)]
+fn verify_parent_handle(parent: &Path, expected: FileId) -> Result<(), DeleteError> {
+    let parent_path = deletable_path(parent);
+    let wide = to_wide(&parent_path);
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+        return Err(DeleteError::refused(
+            DeleteReason::ParentHandleUnavailable {
+                source: OsError::from_raw(last_error()),
+            },
+        ));
+    }
+    let mut handle = DeleteHandle::new(raw);
+
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(handle.raw(), &mut info) } == 0 {
+        let code = last_error();
+        let _ = handle.close();
+        return Err(DeleteError::refused(DeleteReason::ParentInfoUnavailable {
+            source: OsError::from_raw(code),
+        }));
+    }
+
+    let is_dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+    let is_reparse = info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    let volume = info.dwVolumeSerialNumber as u64;
+    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
+    let mismatch = !is_dir
+        || is_reparse
+        || volume == 0
+        || index == 0
+        || volume != expected.volume
+        || index != expected.index;
+
+    let result = if mismatch {
+        Err(DeleteError::refused(DeleteReason::ParentIdentityMismatch))
+    } else {
+        Ok(())
+    };
+    match handle.close() {
+        Ok(()) => result,
+        Err(code) => Err(DeleteError::refused(DeleteReason::ParentInfoUnavailable {
+            source: OsError::from_raw(code),
+        })),
+    }
+}
+
+#[cfg(not(windows))]
+fn verify_parent_handle(parent: &Path, expected: FileId) -> Result<(), DeleteError> {
+    let parent_path = deletable_path(parent);
+    let md = fs::symlink_metadata(&parent_path).map_err(|e| {
+        DeleteError::refused(DeleteReason::ParentInfoUnavailable {
+            source: OsError::from_io(&e),
+        })
+    })?;
+    if !md.file_type().is_dir() {
+        return Err(DeleteError::refused(DeleteReason::ParentIdentityMismatch));
+    }
+    let Some(id) = platform::file_id(&md, &parent_path, false) else {
+        return Err(DeleteError::refused(DeleteReason::ParentIdentityMismatch));
+    };
+    if id != expected {
+        return Err(DeleteError::refused(DeleteReason::ParentIdentityMismatch));
+    }
+    Ok(())
+}
+
 /// 削除前の検証だけを行い、実際に削除する種別を返す。
 ///
 /// 走査時の ID と現在の ID が一致しない場合、どちらかが取得できない場合は
@@ -670,6 +788,21 @@ pub fn check_target(
     expected_link_like: bool,
     through_link: bool,
 ) -> Result<NodeKind, DeleteError> {
+    check_target_with_parent(path, kind, expected, expected_link_like, through_link, None)
+}
+
+/// 親ディレクトリの識別情報も含めて削除前の検証を行う。
+///
+/// `parent_expected` が `Some` のとき、走査時に記録した親の FileId と
+/// 削除時の親を照合する。`None` は互換用で、親の照合を行わない。
+pub fn check_target_with_parent(
+    path: &Path,
+    kind: NodeKind,
+    expected: FileId,
+    expected_link_like: bool,
+    through_link: bool,
+    parent_expected: Option<FileId>,
+) -> Result<NodeKind, DeleteError> {
     if through_link {
         return Err(DeleteError::refused(DeleteReason::ThroughLink));
     }
@@ -680,6 +813,9 @@ pub fn check_target(
     }
     let (effective, _) = verify_target(path, kind, expected, expected_link_like)?;
     ensure_capability(path, effective, expected_link_like)?;
+    if let Some(parent) = parent_expected {
+        verify_parent_identity(path, parent)?;
+    }
     Ok(effective)
 }
 
@@ -783,6 +919,21 @@ pub fn remove_target(
     expected_link_like: bool,
     through_link: bool,
 ) -> Result<(), DeleteError> {
+    remove_target_with_parent(path, kind, expected, expected_link_like, through_link, None)
+}
+
+/// 親ディレクトリの識別情報も含めて対象を削除する。
+///
+/// `parent_expected` が `Some` のとき、走査時に記録した親の FileId と
+/// 削除時の親を照合する。`None` は互換用で、親の照合を行わない。
+pub fn remove_target_with_parent(
+    path: &Path,
+    kind: NodeKind,
+    expected: FileId,
+    expected_link_like: bool,
+    through_link: bool,
+    parent_expected: Option<FileId>,
+) -> Result<(), DeleteError> {
     #[cfg(windows)]
     let recorded_kind = kind;
     if through_link {
@@ -796,6 +947,9 @@ pub fn remove_target(
     }
     let (kind, md) = verify_target(path, kind, expected, expected_link_like)?;
     ensure_capability(path, kind, expected_link_like)?;
+    if let Some(parent) = parent_expected {
+        verify_parent_identity(path, parent)?;
+    }
 
     // Phase 2-C: Windows のリンク / ジャンクションは、リンク自身の
     // ハンドルを開いて検証・削除する。リンク先は開かない。
@@ -1561,6 +1715,10 @@ mod tests {
         (id, link_like)
     }
 
+    fn parent_id_of(path: &Path) -> FileId {
+        id_of(path.parent().expect("親ディレクトリがある")).0
+    }
+
     #[test]
     fn detects_hidden_target_by_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -1621,6 +1779,65 @@ mod tests {
     }
 
     #[test]
+    fn removes_file_with_matching_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("victim.txt");
+        fs::write(&file, b"x").unwrap();
+        let (id, link_like) = id_of(&file);
+        let parent = parent_id_of(&file);
+
+        remove_target_with_parent(&file, NodeKind::File, id, link_like, false, Some(parent))
+            .unwrap();
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn refuses_file_with_wrong_parent_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("victim.txt");
+        fs::write(&file, b"x").unwrap();
+        let (id, link_like) = id_of(&file);
+        let parent = parent_id_of(&file);
+        let wrong = FileId {
+            volume: parent.volume,
+            index: parent.index.wrapping_add(1).max(1),
+        };
+
+        let err =
+            remove_target_with_parent(&file, NodeKind::File, id, link_like, false, Some(wrong))
+                .unwrap_err();
+        assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
+        assert_eq!(err.code(), "parent_identity_mismatch");
+        assert!(file.exists());
+
+        let err =
+            check_target_with_parent(&file, NodeKind::File, id, link_like, false, Some(wrong))
+                .unwrap_err();
+        assert_eq!(err.code(), "parent_identity_mismatch");
+    }
+
+    #[test]
+    fn refuses_file_with_missing_parent_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("victim.txt");
+        fs::write(&file, b"x").unwrap();
+        let (id, link_like) = id_of(&file);
+
+        let err = remove_target_with_parent(
+            &file,
+            NodeKind::File,
+            id,
+            link_like,
+            false,
+            Some(FileId::UNKNOWN),
+        )
+        .unwrap_err();
+        assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
+        assert_eq!(err.code(), "parent_identity_missing");
+        assert!(file.exists());
+    }
+
+    #[test]
     fn removes_empty_directory() {
         let dir = tempfile::tempdir().unwrap();
         let victim = dir.path().join("victim");
@@ -1629,6 +1846,26 @@ mod tests {
 
         remove_target(&victim, NodeKind::Dir, id, link_like, false).unwrap();
         assert!(!victim.exists());
+    }
+
+    #[test]
+    fn refuses_empty_directory_with_wrong_parent_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        let (id, link_like) = id_of(&victim);
+        let parent = parent_id_of(&victim);
+        let wrong = FileId {
+            volume: parent.volume,
+            index: parent.index.wrapping_add(1).max(1),
+        };
+
+        let err =
+            remove_target_with_parent(&victim, NodeKind::Dir, id, link_like, false, Some(wrong))
+                .unwrap_err();
+        assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
+        assert_eq!(err.code(), "parent_identity_mismatch");
+        assert!(victim.exists());
     }
 
     #[cfg(windows)]
@@ -1865,6 +2102,10 @@ mod tests {
         assert_eq!(
             DeleteReason::CapabilityUnavailable.code(),
             "capability_unavailable"
+        );
+        assert_eq!(
+            DeleteReason::ParentIdentityMismatch.code(),
+            "parent_identity_mismatch"
         );
 
         let missing = dir.path().join("missing.txt");
@@ -2182,6 +2423,34 @@ mod tests {
 
             let err = status_open_failure(1234).unwrap_err();
             assert_eq!(err.state(), DeleteState::Unknown);
+        }
+
+        #[test]
+        fn refuses_parent_directory_replaced_by_symlink() {
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("target");
+            fs::create_dir(&target).unwrap();
+            let file = target.join("victim.txt");
+            fs::write(&file, b"x").unwrap();
+            let link = dir.path().join("link");
+            create_dir_symlink(&target, &link);
+
+            let via_link = link.join("victim.txt");
+            let (id, link_like) = id_of(&via_link);
+            let (parent_id, _) = id_of(&link);
+
+            let err = remove_target_with_parent(
+                &via_link,
+                NodeKind::File,
+                id,
+                link_like,
+                false,
+                Some(parent_id),
+            )
+            .unwrap_err();
+            assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
+            assert_eq!(err.code(), "parent_identity_mismatch");
+            assert!(file.exists(), "リンク先のファイルが削除されました");
         }
 
         fn create_file_symlink(target: &Path, link: &Path) {

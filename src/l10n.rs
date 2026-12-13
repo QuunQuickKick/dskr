@@ -333,6 +333,20 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
             format!("Cannot make the path absolute: {}", source.message())
         }
         DeleteReason::ProtectedNormalizeFailed => "Cannot normalize the path".into(),
+        DeleteReason::ParentIdentityMissing => {
+            "The parent directory identity was not captured; deletion was aborted".into()
+        }
+        DeleteReason::ParentIdentityMismatch => {
+            "The parent directory has been replaced since the scan (deletion was aborted)".into()
+        }
+        DeleteReason::ParentHandleUnavailable { source } => format!(
+            "Cannot obtain a handle for the parent directory; deletion was aborted: {}",
+            source.message()
+        ),
+        DeleteReason::ParentInfoUnavailable { source } => format!(
+            "Cannot obtain information for the parent directory; deletion was aborted: {}",
+            source.message()
+        ),
         DeleteReason::KindNotDir => "The target is no longer a directory".into(),
         DeleteReason::KindNotFile => {
             "The target has become a directory (deletion was aborted)".into()
@@ -952,6 +966,8 @@ mod tests {
             (DeleteReason::ReadOnly, "Read-only"),
             (DeleteReason::ReadOnlyFilesystem, "read-only filesystem"),
             (DeleteReason::ReparseInDirPath, "reparse points"),
+            (DeleteReason::ParentIdentityMissing, "parent directory"),
+            (DeleteReason::ParentIdentityMismatch, "parent directory"),
             (
                 DeleteReason::DeleteStatusUnknown {
                     detail: DeleteStatusDetail::SameFileId,
