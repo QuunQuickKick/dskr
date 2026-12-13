@@ -484,7 +484,11 @@ impl EngineConfig {
     /// 不安定な ID を避けるため収集しない。Windows の UNC / ネットワーク
     /// ドライブは `--profile local` 指定時も同様に収集しない。
     pub fn collect_identity(&self) -> bool {
-        self.want_identity && self.delete_capabilities().identity_trust.allows_delete()
+        // 既存のブロック理由と能力モデルの両方を尊重する。能力モデルだけに
+        // 一本化するのは、他のブロック理由を移行した後に行う。
+        self.want_identity
+            && self.identity_blocked_reason().is_none()
+            && self.delete_capabilities().identity_trust.allows_delete()
     }
 
     /// ネットワークのために ID 収集を停止している理由。

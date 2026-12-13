@@ -614,6 +614,11 @@ pub fn check_target(
     if through_link {
         return Err(DeleteError::refused(DeleteReason::ThroughLink));
     }
+    // ネットワーク上の削除は無効。確認ダイアログを開く前の stat も行わない。
+    #[cfg(windows)]
+    if platform::is_network_path(path) {
+        return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
+    }
     verify_target(path, kind, expected, expected_link_like).map(|(kind, _)| kind)
 }
 
@@ -721,6 +726,12 @@ pub fn remove_target(
     let recorded_kind = kind;
     if through_link {
         return Err(DeleteError::refused(DeleteReason::ThroughLink));
+    }
+    // ネットワーク上の削除は無効。対象種別にかかわらず、パス解決より前に
+    // 拒否して不要なネットワークアクセスを行わない。
+    #[cfg(windows)]
+    if platform::is_network_path(path) {
+        return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
     let (kind, md) = verify_target(path, kind, expected, expected_link_like)?;
 
@@ -1470,6 +1481,12 @@ mod tests {
     #[test]
     fn removes_empty_directory_by_handle() {
         let dir = tempfile::tempdir().unwrap();
+        if !platform::filesystem_name(dir.path())
+            .is_some_and(|name| name.eq_ignore_ascii_case("NTFS"))
+        {
+            // ハンドルベースの空ディレクトリ削除は NTFS だけを対象にする。
+            return;
+        }
         let victim = dir.path().join("victim");
         fs::create_dir_all(&victim).unwrap();
         let (id, _) = id_of(&victim);
@@ -1555,6 +1572,16 @@ mod tests {
         assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
         assert!(err.contains("リンク経由"), "{err}");
         assert!(file.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_paths_are_refused_before_any_access() {
+        let path = Path::new(r"\\server\share\missing.txt");
+        let err = check_target(path, NodeKind::File, FileId::UNKNOWN, false, false).unwrap_err();
+        assert_eq!(err.code(), "network_delete_disabled");
+        let err = remove_target(path, NodeKind::File, FileId::UNKNOWN, false, false).unwrap_err();
+        assert_eq!(err.code(), "network_delete_disabled");
     }
 
     #[cfg(unix)]

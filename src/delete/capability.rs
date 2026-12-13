@@ -110,7 +110,7 @@ impl DeleteCapabilities {
     /// 未検証のネットワーク共有。削除は拒否する。
     pub const fn network_unverified() -> Self {
         Self {
-            identity_source: IdentitySource::current(),
+            identity_source: IdentitySource::Unknown,
             identity_trust: IdentityTrust::Unverified,
             file_delete: OperationPolicy::Denied,
             empty_dir_delete: OperationPolicy::Denied,
@@ -146,6 +146,16 @@ mod tests {
         assert_eq!(caps.identity_trust, IdentityTrust::LocalVerified);
         assert!(caps.allows(DeleteOperation::File));
         assert!(caps.allows(DeleteOperation::EmptyDir));
+    }
+
+    #[test]
+    fn network_capabilities_have_no_trusted_identity_source() {
+        let caps = DeleteCapabilities::network_unverified();
+        assert_eq!(caps.identity_source, IdentitySource::Unknown);
+        assert_eq!(caps.scope, CapabilityScope::NetworkShare);
+        assert_eq!(caps.identity_trust, IdentityTrust::Unverified);
+        assert!(!caps.allows(DeleteOperation::File));
+        assert!(!caps.allows(DeleteOperation::EmptyDir));
     }
 
     #[test]

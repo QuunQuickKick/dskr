@@ -1359,11 +1359,6 @@ pub fn is_network_path(path: &Path) -> bool {
     false
 }
 
-#[cfg(not(windows))]
-pub fn is_network_path(_path: &Path) -> bool {
-    false
-}
-
 /// パスが属するファイルシステム名を取得する (Windows)。
 ///
 /// ローカルの能力選択にだけ使う。ネットワーク上では呼び出さない。
@@ -1372,9 +1367,9 @@ pub fn is_network_path(_path: &Path) -> bool {
 pub fn filesystem_name(path: &Path) -> Option<String> {
     use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
 
-    const MAX_PATH: usize = 260;
+    const VOLUME_PATH_MAX: usize = 1024;
     let wide = to_wide(path);
-    let mut root = [0u16; MAX_PATH];
+    let mut root = [0u16; VOLUME_PATH_MAX];
     let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
     if ok == 0 {
         return None;
