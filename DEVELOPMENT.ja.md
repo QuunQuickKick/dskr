@@ -69,7 +69,8 @@ src/
 ├── scan/
 │   ├── engine.rs    # 並列走査、負荷制御 (一時停止/レート制限/優先度)
 │   ├── node.rs      # アリーナ型ツリーと集計
-│   └── platform.rs  # 割当サイズ、ハードリンク判定、優先度適用 (OS別)
+│   ├── platform.rs  # 割当サイズ、ハードリンク判定、優先度適用 (OS別)
+│   └── dir_reader.rs # Linux の getdents64 / Windows のネイティブディレクトリ読み取り
 ├── app.rs           # TUI 状態
 ├── ui.rs            # TUI 描画(列ヘッダー/フッター/ヘルプ)
 ├── output/          # report / tree / flat / Markdown / HTML

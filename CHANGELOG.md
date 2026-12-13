@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+### 性能
+
+- Windows のローカル NTFS 走査で、ディレクトリを
+  `GetFileInformationByHandleEx(FileIdBothDirectoryInfo)` で一括列挙し、
+  通常ファイルごとの `CreateFileW` をなくしました。1,000,000 個の
+  空ファイルで 14.3 秒から 0.41 秒、1 KiB ファイルで 12.5 秒から
+  0.44 秒になりました (Windows 11 / ローカル NTFS / Defender 有効 /
+  5 回中央値)。圧縮・スパース・FAT/exFAT・ReFS・SMB は従来経路です。
+  ハードリンクの重複排除は列挙時の FileId を使い、走査後にまとめます。
+
 ## [0.7.4](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.4) (2026-12-12)
 
 ### 変更

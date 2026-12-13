@@ -69,7 +69,8 @@ src/
 ├── scan/
 │   ├── engine.rs    # parallel scan, load control (pause/rate limit/priority)
 │   ├── node.rs      # arena tree and aggregation
-│   └── platform.rs  # allocated size, hard-link detection, priority (per OS)
+│   ├── platform.rs  # allocated size, hard-link detection, priority (per OS)
+│   └── dir_reader.rs # Linux getdents64 / Windows native directory reader
 ├── app.rs           # TUI state
 ├── ui.rs            # TUI rendering (column headers/footer/help)
 ├── output/          # report / tree / flat / Markdown / HTML

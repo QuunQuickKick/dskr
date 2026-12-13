@@ -837,9 +837,23 @@ pub fn is_hidden_name(name: &OsStr) -> bool {
 #[cfg(windows)]
 pub fn has_hidden_or_system_attribute(md: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
+    attributes_have_hidden_or_system(md.file_attributes())
+}
+
+/// 属性値から隠し / システムファイルかを判定する。
+#[cfg(windows)]
+pub(crate) fn attributes_have_hidden_or_system(attributes: u32) -> bool {
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-    md.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
+    attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
+}
+
+/// 属性値から NTFS の圧縮 / スパースファイルかを判定する。
+#[cfg(windows)]
+pub(crate) fn attributes_are_compressed_or_sparse(attributes: u32) -> bool {
+    const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x200;
+    const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x800;
+    attributes & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED) != 0
 }
 
 #[cfg(target_os = "macos")]
@@ -858,13 +872,19 @@ pub fn has_hidden_or_system_attribute(_md: &Metadata) -> bool {
 #[cfg(windows)]
 pub fn is_cloud_placeholder(md: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
+    attributes_are_cloud_placeholder(md.file_attributes())
+}
+
+/// 属性値からクラウド プレースホルダかを判定する。
+#[cfg(windows)]
+pub(crate) fn attributes_are_cloud_placeholder(attributes: u32) -> bool {
     const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
     const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x40000;
     const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
-    let a = md.file_attributes();
-    a & (FILE_ATTRIBUTE_OFFLINE
-        | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+    attributes
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
         != 0
 }
 
@@ -1065,7 +1085,7 @@ fn windows_lower_priority() -> Option<PriorityWarning> {
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
-fn to_wide(p: &Path) -> Vec<u16> {
+pub(crate) fn to_wide(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     p.as_os_str()
         .encode_wide()
@@ -1101,7 +1121,7 @@ fn filesystem_is_ntfs(handle: HANDLE) -> Option<bool> {
 /// ハンドルが NTFS ボリューム上のものかを判定する。結果はボリューム単位で
 /// キャッシュする。判定できない場合は None。
 #[cfg(windows)]
-fn is_ntfs_volume(handle: HANDLE, volume: u64) -> Option<bool> {
+pub(crate) fn is_ntfs_volume(handle: HANDLE, volume: u64) -> Option<bool> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
 

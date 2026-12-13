@@ -1,5 +1,56 @@
 # Windows
 
+## 2026-12-13 - Phase 1 native directory enumeration (unreleased)
+
+- Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 31.7 GiB
+- Filesystem: local NTFS (4096 bytes/cluster), warm cache
+- Privilege: standard user
+- dskr: `perf/windows-bottleneck` (unreleased) vs 0.7.4 baseline
+- Command:
+  `scripts\bench-windows.ps1 -Bin <baseline>.exe,target\release\dskr.exe -Label baseline,native -Sizes 100000,1000000 -Repeats 5 -Warmup 1 -Tools gdu,dua -Strict`
+  The 1 KiB run adds `-FileSize 1024 -Base <temp>`.
+- Defender: real-time protection on, no exclusion
+- Result: medians of 5 runs (the 1 KiB dskr 0.7.4 baseline is a 3-run
+  re-measure)
+
+  | Data | Tool | wall (ms) | Peak working set (MiB) | CPU (s) |
+  |---|---|---:|---:|---:|
+  | 100,000 × 0 B | dskr 0.7.4 | 1,492 | 20.5 | 8.83 |
+  | | dskr native | 77 | 22.3 | 0.11 |
+  | | gdu | 92 | 29.1 | 0.22 |
+  | | dua | 48 | 16.3 | 0.16 |
+  | 1,000,000 × 0 B | dskr 0.7.4 | 14,269 | 96.4 | 90.64 |
+  | | dskr native | 409 | 99.1 | 1.02 |
+  | | gdu | 248 | 34.1 | 1.59 |
+  | | dua | 125 | 70.4 | 1.03 |
+  | 1,000,000 × 1 KiB | dskr 0.7.4 | 12,529 | 96.4 | 54.86 |
+  | | dskr native | 442 | 122.2 | 1.05 |
+  | | gdu | 250 | 35.1 | 1.41 |
+  | | dua | 125 | 70.0 | 0.88 |
+
+- Validation:
+  - `cargo test`: PASS (293 unit + integration tests)
+  - `cargo clippy --all-targets -- -D warnings`: PASS
+  - `cargo fmt --all -- --check`: PASS
+  - `scripts\test-windows.ps1 -SkipUnc`: 35 PASS / 0 FAIL / 1 SKIP (UNC)
+  - `scripts\test-windows.ps1 -Manual`: 50 PASS / 0 FAIL / 0 SKIP
+    (standard user; normal delete, recursive delete, junction target
+    preservation, read-only file, and post-delete rescan)
+  - JSON comparison against 0.7.4: matching totals and node counts for
+    normal / empty / 1 KiB / 5 KiB / compressed / sparse / hard-link /
+    hidden / junction fixtures; matching allocated, logical, file, and
+    directory counts for a 10,000-file, 50%-hard-link fixture; matching
+    totals for 1,000,000 empty files and 1,000,000 × 1 KiB files.
+- Notes:
+  - The native path covers local NTFS normal files. Compressed / sparse
+    files, FAT/exFAT, ReFS, and SMB keep the previous path.
+  - The harness found that a child directory deeper than 260 characters
+    could not be enumerated by the native reader. The reader now converts
+    the directory path to extended-length form, and a regression test was
+    added.
+  - Logs are not committed (under `%TEMP%\dskr-bench`; TSV is gitignored).
+
 ## 2026-12-13 - v0.7.4 の gdu / dua 比較ベンチマーク
 
 - Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /
