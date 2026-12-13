@@ -164,7 +164,6 @@ pub fn classify_fs(path: &Path, md: &Metadata) -> Option<LinuxFsInfo> {
     let namespace = PhysicalNamespace::Linux {
         st_dev: md.dev(),
         fsid,
-        btrfs_fsid: None,
     };
     let fallback_block = u32::try_from(st.f_bsize).unwrap_or(0);
 
@@ -180,9 +179,10 @@ pub fn classify_fs(path: &Path, md: &Metadata) -> Option<LinuxFsInfo> {
             info.capability = SharedCapability::CanShare;
             if let Some(profile) = btrfs_profile(path) {
                 info.sectorsize = profile.sectorsize;
-                if let PhysicalNamespace::Linux { btrfs_fsid, .. } = &mut info.namespace {
-                    *btrfs_fsid = Some(profile.fsid);
-                }
+                info.namespace = PhysicalNamespace::LinuxBtrfs {
+                    btrfs_fsid: profile.fsid,
+                    fsid,
+                };
                 if profile.num_devices == 1 && profile.data_single && !profile.mixed {
                     info.comparability = AddressSpaceComparability::Verified;
                 }

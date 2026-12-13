@@ -17,7 +17,11 @@ pub enum PhysicalNamespace {
     Linux {
         st_dev: u64,
         fsid: [u32; 2],
-        btrfs_fsid: Option<[u8; 16]>,
+    },
+    /// Btrfs は subvolume ごとに st_dev が変わり得るため、FSID で束ねる。
+    LinuxBtrfs {
+        btrfs_fsid: [u8; 16],
+        fsid: [u32; 2],
     },
     MacOs {
         st_dev: u64,
