@@ -17,7 +17,7 @@ environment-dependent.
 | 2026-12-12 | 100,000 hidden files (warm cache, Linux ext4, static musl) | dskr 0.7.4: 86 ms / 10.3 MiB; `--exclude-hidden`: 19 ms / 2.6 MiB |
 | 2026-12-13 | 7 filesystems × 6 fixture patterns (1,000–10,000 files) | dskr 0.7.4: 23–47 ms at 10k on vfat/exFAT/XFS/Btrfs (1 KiB); ntfs-3g 752 ms; on ntfs-3g dua 577 ms, gdu 921 ms, du 1,266 ms |
 | 2026-12-13 | 1,000,000 files, 0 B (warm cache, Windows 11 NTFS) | dskr 0.7.4: 14.3 s / 96 MiB; gdu 6.0.0: 249 ms / 35 MiB; dua 3.1.1: 126 ms / 69 MiB |
-| 2026-12-13 | 1,000,000 files, 0 B and 1 KiB (Windows 11 NTFS, unreleased native directory enumeration) | dskr: 409 ms / 99 MiB (0 B), 442 ms / 122 MiB (1 KiB); gdu 6.0.0: 248–250 ms / 34–35 MiB; dua 3.1.1: 125 ms / 70 MiB |
+| 2026-12-13 | 1,000,000 files, 0 B and 1 KiB (Windows 11 NTFS, dskr 0.7.5 native directory enumeration) | dskr 0.7.5: 409 ms / 99 MiB (0 B), 442 ms / 122 MiB (1 KiB); gdu 6.0.0: 248–250 ms / 34–35 MiB; dua 3.1.1: 125 ms / 70 MiB |
 
 ## Comparison run on 2026-12-12 (v0.7.4)
 
@@ -370,12 +370,12 @@ measurement (about 623 MiB); this run used gdu 6.0.0 in non-interactive mode,
 so the versions are not directly comparable. The values are
 environment-dependent; do not compare them directly with the Linux tables.
 
-### Windows native directory enumeration (2026-12-13, unreleased)
+### Windows native directory enumeration (2026-12-13, v0.7.5)
 
 Same host and conditions as the comparison above: Windows 11 build 26300 /
 Intel Core i5-11400H / 12 threads / 31.7 GiB / local NTFS / warm cache /
 Defender real-time protection on / 5-run medians. The 1 KiB dskr 0.7.4
-baseline is a 3-run re-measure. The unreleased build enumerates local NTFS
+baseline is a 3-run re-measure. dskr 0.7.5 enumerates local NTFS
 directories with `GetFileInformationByHandleEx(FileIdBothDirectoryInfo)`
 and avoids opening a handle per normal file. Compressed / sparse files,
 FAT/exFAT, ReFS, and SMB keep the previous path.
@@ -383,15 +383,15 @@ FAT/exFAT, ReFS, and SMB keep the previous path.
 | Data | Tool | wall (ms) | Peak working set (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
 | 100,000 × 0 B | dskr 0.7.4 | 1,492 | 20.5 | 8.83 |
-| | dskr native | 77 | 22.3 | 0.11 |
+| | dskr 0.7.5 | 77 | 22.3 | 0.11 |
 | | gdu 6.0.0 | 92 | 29.1 | 0.22 |
 | | dua 3.1.1 | 48 | 16.3 | 0.16 |
 | 1,000,000 × 0 B | dskr 0.7.4 | 14,269 | 96.4 | 90.64 |
-| | dskr native | 409 | 99.1 | 1.02 |
+| | dskr 0.7.5 | 409 | 99.1 | 1.02 |
 | | gdu 6.0.0 | 248 | 34.1 | 1.59 |
 | | dua 3.1.1 | 125 | 70.4 | 1.03 |
 | 1,000,000 × 1 KiB | dskr 0.7.4 | 12,529 | 96.4 | 54.86 |
-| | dskr native | 442 | 122.2 | 1.05 |
+| | dskr 0.7.5 | 442 | 122.2 | 1.05 |
 | | gdu 6.0.0 | 250 | 35.1 | 1.41 |
 | | dua 3.1.1 | 125 | 70.0 | 0.88 |
 

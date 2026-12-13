@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.7.5](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.5) (2026-12-13)
+
 ### 性能
 
 - Windows のローカル NTFS 走査で、ディレクトリを
@@ -23,6 +25,10 @@
 - `--pause-on-start` を画面なし出力 (`--no-tui` / `--format` など) と併用した
   ときに走査が一時停止したまま再開されない問題を修正しました。画面なし出力
   では警告付きで無視します。
+
+### 変更
+
+- 利用者向け・開発者向けドキュメントを実装に合わせて整理しました。
 
 ## [0.7.4](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.4) (2026-12-12)
 
