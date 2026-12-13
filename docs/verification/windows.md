@@ -1,5 +1,46 @@
 # Windows
 
+## 2026-12-14 - Non-NTFS deletion and parent identity (Phase C/D)
+
+- Environment: Windows 11 Home, build 26300, x86_64
+- Privilege: elevated (VHDX setup / teardown)
+- dskr: 0.7.6, branch `feature/delete-capability-phase1-2` at `64ecb7d`
+- Command:
+  `scripts\test-windows-filesystems.ps1 -FileSystems exFAT,FAT32 -ClusterKB 0 -Force -SkipBuild -SkipTests`
+- Volumes: temporary VHDX; test root `<test-volume>:\dskr-test`
+- Result summary: `PASS: 4  FAIL: 2  SKIP: 1`
+
+  | FS | Cluster | FileId (file / dir) | Parent-aware empty dir | Wrong parent | Non-NTFS file delete | Volume tests |
+  |---|---|---:|---|---|---|---|
+  | exFAT | 32768 B | available | OK (deleted) | refused | refused | 9 / 9 PASS |
+  | FAT32 | 4096 B | available | OK (deleted) | refused | refused | 9 / 9 PASS |
+
+- Volume test details:
+  - `allocation_matches_cluster_rounding_for_non_ntfs`: PASS on both.
+  - `file_id_is_stable_when_available`: PASS on both.
+  - `empty_directory_outcome_is_consistent`: PASS (deleted) on both.
+  - `empty_directory_with_parent_identity_is_consistent`: PASS (deleted) on both.
+  - `wrong_parent_identity_is_refused_on_test_volume`: PASS on both.
+  - `normal_file_deletion_is_refused_on_non_ntfs`: PASS on both.
+  - `normal_file_deletion_with_parent_is_refused_on_non_ntfs`: PASS on both.
+  - `remove_tree_deletes_nested_directory_on_test_volume`: PASS on both.
+  - `remove_tree_read_only_file_behavior_on_test_volume`: PASS; the read-only
+    recursive delete returned `PermissionDenied` on both, as expected for
+    non-NTFS.
+- Harness summary interpretation:
+  - The two `FAIL` lines came from `test-windows.ps1` package prechecks because
+    `dist\dskr-0.7.6-windows-x86_64.zip` was absent. The run used `-SkipBuild`.
+  - Package tests were skipped. The non-NTFS deletion tests themselves passed
+    `9 / 9` on each filesystem.
+- Limitations:
+  - ReFS was not tested; this edition/environment does not provide a supported
+    ReFS test volume.
+  - The TUI-level parent check on non-NTFS was not exercised. The direct delete
+    API was tested with and without parent identity.
+  - The general Windows package harness did not run because the package zip
+    was not built.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-13 - Phase 1 native directory enumeration (v0.7.5)
 
 - Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /

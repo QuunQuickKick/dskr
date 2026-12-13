@@ -104,6 +104,8 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   検証していないため、従来の非再帰 rmdir を能力選択として維持する。
   ハンドル削除の失敗後にこの経路へ切り替えるフォールバックは行わない。
   Windows では非再帰 rmdir の成功後も新規ハンドルで状態を確認する。
+  exFAT / FAT32 の VHDX 検証では FileId が取得でき、親 ID 付き空ディレクトリ
+  削除は成功し、通常ファイル削除は拒否された。ReFS は未検証。
 - `check_target` / `remove_target` は `DeleteCapabilities` を参照し、
   ネットワーク / 未知の環境を拒否する。Unix は削除時に `classify_fs` で
   再分類し、リンクは親ディレクトリのファイルシステムで判定する。
