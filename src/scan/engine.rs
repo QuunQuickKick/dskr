@@ -468,10 +468,12 @@ pub struct EngineConfig {
 impl EngineConfig {
     /// 現在の削除能力。
     ///
-    /// ネットワーク上は検証済みプロファイルがないため、このバージョンでは
-    /// 常に削除を拒否する。ローカルは既存の検証条件を維持する。
+    /// `network` は性能プロファイルであり、削除安全性には使わない。
+    /// 実際のネットワークルートだけを未検証として拒否する。Unix の
+    /// ネストしたネットワークマウントは、走査時の `identity_scope` と
+    /// 削除時の `DeleteCapabilities::for_target` で別途拒否する。
     pub fn delete_capabilities(&self) -> crate::delete::capability::DeleteCapabilities {
-        if self.network || self.root_is_network {
+        if self.root_is_network {
             crate::delete::capability::DeleteCapabilities::network_unverified()
         } else {
             crate::delete::capability::DeleteCapabilities::local()
@@ -480,9 +482,9 @@ impl EngineConfig {
 
     /// 削除時の同一性検証用 ID を収集するか。
     ///
-    /// ネットワークプロファイルでは、追加のネットワーク往復とサーバ依存の
-    /// 不安定な ID を避けるため収集しない。Windows の UNC / ネットワーク
-    /// ドライブは `--profile local` 指定時も同様に収集しない。
+    /// ネットワークの性能プロファイルでは収集を止めない。実際のネットワーク
+    /// ルートと、Unix の `identity_scope` が不許可にしたボリュームだけを
+    /// 対象外にする。
     pub fn collect_identity(&self) -> bool {
         // 既存のブロック理由と能力モデルの両方を尊重する。能力モデルだけに
         // 一本化するのは、他のブロック理由を移行した後に行う。
@@ -492,10 +494,11 @@ impl EngineConfig {
     }
 
     /// ネットワークのために ID 収集を停止している理由。
+    ///
+    /// `network` は性能プロファイルなので含めない。実際のネットワーク
+    /// ルートだけを理由にする。
     pub fn identity_blocked_reason(&self) -> Option<crate::delete::DeleteBlockReason> {
-        if self.network {
-            Some(crate::delete::DeleteBlockReason::NetworkProfile)
-        } else if self.root_is_network {
+        if self.root_is_network {
             Some(crate::delete::DeleteBlockReason::NetworkRoot)
         } else {
             None
@@ -2561,7 +2564,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_capabilities_keep_network_denied() {
+    fn delete_capabilities_use_actual_network_root_not_profile() {
         use crate::delete::capability::{DeleteOperation, OperationPolicy};
 
         let dir = tempdir().unwrap();
@@ -2577,7 +2580,18 @@ mod tests {
         assert!(local.allows(DeleteOperation::EmptyDir));
         assert!(c.collect_identity());
 
+        // 性能プロファイルが network でも、実際のルートがローカルなら
+        // 削除能力と ID 収集はローカルのまま。
         c.network = true;
+        assert_eq!(
+            c.delete_capabilities().scope,
+            crate::delete::capability::CapabilityScope::LocalVolume
+        );
+        assert!(c.delete_capabilities().allows(DeleteOperation::File));
+        assert!(c.collect_identity());
+
+        c.network = false;
+        c.root_is_network = true;
         let network = c.delete_capabilities();
         assert_eq!(
             network.scope,
@@ -2588,11 +2602,6 @@ mod tests {
         assert!(!network.allows(DeleteOperation::File));
         assert!(!network.allows(DeleteOperation::EmptyDir));
         assert!(!c.collect_identity());
-
-        c.network = false;
-        c.root_is_network = true;
-        assert!(!c.collect_identity());
-        assert!(!c.delete_capabilities().allows(DeleteOperation::File));
     }
 
     #[cfg(windows)]

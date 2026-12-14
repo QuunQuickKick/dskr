@@ -209,9 +209,9 @@ pub enum DeleteReason {
 /// 正本 (日本語) の文言は `message()` が生成する。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteBlockReason {
-    /// ネットワークプロファイルではファイル ID を収集しない。
-    NetworkProfile,
-    /// ネットワーク上のパスではファイル ID を収集しない。
+    /// 対象の環境では削除能力を確認できない。
+    CapabilityUnavailable,
+    /// ネットワーク上のパスは削除の安全性を確認できない。
     NetworkRoot,
     /// 走査ルートに `..` を含むため、リンク判定を単純化できない。
     RootContainsParentDir,
@@ -223,7 +223,7 @@ impl DeleteBlockReason {
     /// 安定した reason code (英語のスネークケース)。
     pub fn code(&self) -> &'static str {
         match self {
-            DeleteBlockReason::NetworkProfile => "delete_blocked_network_profile",
+            DeleteBlockReason::CapabilityUnavailable => "delete_blocked_capability_unavailable",
             DeleteBlockReason::NetworkRoot => "delete_blocked_network_root",
             DeleteBlockReason::RootContainsParentDir => "delete_blocked_root_parent_dir",
             DeleteBlockReason::RootIsLink => "delete_blocked_root_link",
@@ -233,11 +233,11 @@ impl DeleteBlockReason {
     /// 正本 (日本語) の文言。Locale に依存しない固定文言。
     pub fn message(&self) -> &'static str {
         match self {
-            DeleteBlockReason::NetworkProfile => {
-                "ネットワークプロファイルではファイル ID を収集しないため削除できません"
+            DeleteBlockReason::CapabilityUnavailable => {
+                "この環境では削除能力を確認できないため削除できません"
             }
             DeleteBlockReason::NetworkRoot => {
-                "ネットワーク上のパスではファイル ID を収集しないため削除できません"
+                "ネットワーク上のパスは削除の安全性を確認できないため削除できません"
             }
             DeleteBlockReason::RootContainsParentDir => {
                 "走査ルートに `..` を含むため削除できません。正規化したパスを指定してください"
@@ -662,7 +662,7 @@ pub(crate) fn is_hidden_target(path: &Path) -> bool {
 
 /// 種別に対応する削除操作。リンク / 特殊ファイルは通常ファイルと同じ
 /// 葉ノード削除として扱う。
-fn operation_for_kind(kind: NodeKind) -> DeleteOperation {
+pub(crate) fn operation_for_kind(kind: NodeKind) -> DeleteOperation {
     match kind {
         NodeKind::File | NodeKind::Other => DeleteOperation::File,
         NodeKind::Dir | NodeKind::Blocked => DeleteOperation::EmptyDir,
@@ -2141,6 +2141,18 @@ mod tests {
         assert_eq!(
             DeleteStatusDetail::KindChanged.message(),
             "対象の種類が変わっています"
+        );
+    }
+
+    #[test]
+    fn delete_block_reason_codes_are_stable() {
+        assert_eq!(
+            DeleteBlockReason::CapabilityUnavailable.code(),
+            "delete_blocked_capability_unavailable"
+        );
+        assert_eq!(
+            DeleteBlockReason::NetworkRoot.code(),
+            "delete_blocked_network_root"
         );
     }
 

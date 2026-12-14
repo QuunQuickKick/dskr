@@ -1090,11 +1090,11 @@ pub fn delete_block_reason_message(
     match locale {
         Locale::Ja => reason.message(),
         Locale::En => match reason {
-            crate::delete::DeleteBlockReason::NetworkProfile => {
-                "File IDs are not collected for the network profile; deletion is unavailable"
+            crate::delete::DeleteBlockReason::CapabilityUnavailable => {
+                "Deletion capability cannot be verified in this environment; deletion is unavailable"
             }
             crate::delete::DeleteBlockReason::NetworkRoot => {
-                "File IDs are not collected on network paths; deletion is unavailable"
+                "Network paths cannot be verified for safe deletion; deletion is unavailable"
             }
             crate::delete::DeleteBlockReason::RootContainsParentDir => {
                 "The scan root contains `..`; deletion is unavailable. Use a normalized path"
@@ -2466,7 +2466,7 @@ mod tui_tests {
 
         // en の削除ブロック理由。
         for reason in [
-            crate::delete::DeleteBlockReason::NetworkProfile,
+            crate::delete::DeleteBlockReason::CapabilityUnavailable,
             crate::delete::DeleteBlockReason::NetworkRoot,
             crate::delete::DeleteBlockReason::RootContainsParentDir,
             crate::delete::DeleteBlockReason::RootIsLink,

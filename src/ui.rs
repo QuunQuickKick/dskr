@@ -1887,7 +1887,7 @@ mod tests {
                 app.delete_target = Some(delete_target(
                     crate::scan::node::NodeKind::File,
                     false,
-                    Some(crate::delete::DeleteBlockReason::NetworkProfile),
+                    Some(crate::delete::DeleteBlockReason::NetworkRoot),
                 ));
                 app.mode = Mode::ConfirmDelete;
             }),
@@ -2104,7 +2104,7 @@ mod tests {
             app.delete_target = Some(delete_target(
                 crate::scan::node::NodeKind::File,
                 false,
-                Some(crate::delete::DeleteBlockReason::NetworkProfile),
+                Some(crate::delete::DeleteBlockReason::NetworkRoot),
             ));
             app.mode = Mode::ConfirmDelete;
             // どのスクロール位置を連結しても理由の末尾まで読めること。
@@ -2437,7 +2437,7 @@ mod tests {
         assert!(text.contains("type delete"), "{text}");
         assert!(text.contains("OS-standard recursive deletion"), "{text}");
 
-        app.delete_blocked_reason = Some(crate::delete::DeleteBlockReason::NetworkProfile);
+        app.delete_blocked_reason = Some(crate::delete::DeleteBlockReason::NetworkRoot);
         let text = render(&mut app, 100, 40);
         assert!(
             text.contains("Deletion is unavailable for this root"),
@@ -2552,7 +2552,7 @@ mod tests {
             dirs: 0,
             truncated: false,
             hidden: false,
-            blocked_reason: Some(crate::delete::DeleteBlockReason::NetworkProfile),
+            blocked_reason: Some(crate::delete::DeleteBlockReason::NetworkRoot),
             recursive: None,
             input: String::new(),
             error: None,
@@ -2560,7 +2560,7 @@ mod tests {
 
         let text = render(&mut app, 100, 30);
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("ネットワークプロファイル"), "{text}");
+        assert!(compact.contains("ネットワーク上"), "{text}");
         assert!(compact.contains("削除できません"), "{text}");
         assert!(compact.contains("[Esc]閉じる"), "{text}");
         assert!(!compact.contains("[y]削除"), "{text}");

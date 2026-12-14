@@ -326,8 +326,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
     }
 
     let delete_blocked_reason = if cli.allow_delete {
-        cfg.identity_blocked_reason()
-            .or_else(|| root_link_delete_reason(&root))
+        root_link_delete_reason(&root)
     } else {
         None
     };
@@ -338,6 +337,17 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
             dskr::l10n::warning_prefix(locale),
             dskr::l10n::delete_block_reason_message(locale, reason)
         );
+    }
+    // ネットワークルートはセッション全体ではなく対象単位で拒否する。
+    // 起動時には警告だけ出し、削除確認ダイアログで理由を表示する。
+    if cli.allow_delete {
+        if let Some(reason) = cfg.identity_blocked_reason() {
+            eprintln!(
+                "{}{}",
+                dskr::l10n::warning_prefix(locale),
+                dskr::l10n::delete_block_reason_message(locale, &reason)
+            );
+        }
     }
 
     if headless_mode {
