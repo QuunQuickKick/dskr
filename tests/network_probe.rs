@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use dskr::scan::network_probe::probe_path;
+use dskr::scan::node::FileId;
 use dskr::scan::platform;
 
 fn probe_target() -> Option<PathBuf> {
@@ -16,6 +17,15 @@ fn probe_target() -> Option<PathBuf> {
 
 fn is_unc(path: &Path) -> bool {
     path.as_os_str().to_string_lossy().starts_with(r"\\")
+}
+
+/// 生の FileId を出力せず、再接続前後の比較に使う安定した派生値。
+fn id_fingerprint(id: FileId) -> u64 {
+    let mut value = id.volume ^ id.index.rotate_left(32);
+    value ^= value >> 33;
+    value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    value ^= value >> 33;
+    value
 }
 
 #[test]
@@ -54,12 +64,13 @@ fn probe_path_is_read_only_and_stable() {
     };
     let remote = first.remote;
     println!(
-        "probe: dir={} link={} links={} id64={} id128={} id128_low_le_matches_64={} id128_volume_matches={} fs={:?} remote={:?} server_caps={:?} share_caps={:?} share_flags={:?} remote_error={:?}",
+        "probe: dir={} link={} links={} id64={} id128={} id64_fp={:?} id128_low_le_matches_64={} id128_volume_matches={} fs={:?} remote={:?} server_caps={:?} share_caps={:?} share_flags={:?} remote_error={:?}",
         first.is_directory,
         first.is_reparse_point,
         first.link_count,
         first.file_id_64.is_some(),
         first.file_id_128.is_some(),
+        first.file_id_64.map(id_fingerprint),
         id128_low_le_matches,
         id128_volume_matches,
         first.filesystem_name.as_deref(),
