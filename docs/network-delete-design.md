@@ -214,9 +214,9 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
 
 ## 13. Phase H: SMB 通常ファイル削除プローブ
 
-- `probe` feature 限定の `remove_file_for_probe` を追加した。通常ビルドには
-  公開せず、CLI からも呼べない。専用テストフォルダ内の一意な一時ファイルだけを
-  対象にする。
+- `probe` feature と debug ビルド限定の `remove_file_for_probe` を追加した。
+  通常ビルドには公開せず、CLI からも呼べない。専用テストフォルダ内の一意な
+  一時ファイルだけを `create_new` で作成し、既存ファイルは上書きしない。
 - OpenMediaVault / Samba / Btrfs RAID1 の共有で、以下が成功した。
   - 64 ビット FileId の取得
   - `DELETE | FILE_READ_ATTRIBUTES` でのハンドルオープン

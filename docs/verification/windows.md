@@ -5,7 +5,7 @@
 - Environment: Windows 11 Home, build 26300, x86_64; OpenMediaVault / Samba
   (version unknown); Btrfs RAID1; SMB share `<smb-share>`
 - Privilege: standard user
-- dskr: 0.7.6, branch `feature/network-delete-probe` at `738c315`
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `3656ed6`
 - Command:
   `$env:DSKR_DELETE_PROBE_DIR = '<smb-share>/<delete-test-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture`
 - Result: PASS; `remove_file_for_probe` returned `Ok(())`
