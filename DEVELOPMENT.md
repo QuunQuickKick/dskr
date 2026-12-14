@@ -76,6 +76,7 @@ src/
 │   ├── engine.rs    # parallel scan, load control (pause/rate limit/priority)
 │   ├── node.rs      # arena tree and aggregation
 │   ├── platform.rs  # allocated size, hard-link detection, priority (per OS)
+│   ├── network_probe.rs # Windows read-only network probe (Phase 3)
 │   └── dir_reader.rs # Linux getdents64 / Windows native directory reader
 ├── app.rs           # TUI state
 ├── ui.rs            # TUI rendering (column headers/footer/help)

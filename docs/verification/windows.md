@@ -1,5 +1,39 @@
 # Windows
 
+## 2026-12-14 - Read-only network probe (Phase 3)
+
+- Environment: Windows 11 Home, build 26300, x86_64
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `7007143`
+- Command:
+  `$env:DSKR_PROBE_PATH = '<path>'; cargo test --test network_probe -- --nocapture`
+- Targets: `<local-path>` (local NTFS), `<smb-share>` (loopback SMB)
+- Results:
+
+  | Target | FileId64 | FileId128 | 128-bit low64 = 64-bit index | volume serial equal | remote protocol |
+  |---|---|---|---|---|---|
+  | local NTFS | available | available | yes | no | unavailable (`ERROR_NOACCESS` 998) |
+  | loopback SMB | available | available | yes | no | observed once as SMB 3.1.1; later 998 |
+
+- Details:
+  - The loopback SMB observation reported `Protocol=0x00020000`
+    (`WNNC_NET_SMB`), major 3, minor 1, revision 1, flags `0x31`, structure
+    version 4, size 116, server capabilities 111, share capabilities 0, and
+    share flags 0.
+  - The observation was not reproducible. Subsequent probes returned
+    `ERROR_NOACCESS` (998). Loopback UNC is not a reliable target for
+    `FileRemoteProtocolInfo`; a real remote SMB / Samba / NAS share is required.
+  - The probe only reads attributes and information classes. It does not
+    create, write, delete, or change attributes, and it does not enable network
+    deletion.
+- Limitations:
+  - No real remote SMB / Samba / NAS was available.
+  - Reconnect, failover, and share reconfiguration were not tested.
+  - 128-bit FileId uniqueness and stability are not established. Delete API
+    capability was not probed.
+- Test output is not committed. Host names, user names, absolute paths, and
+  FileId values are not recorded.
+
 ## 2026-12-14 - Non-NTFS deletion and parent identity (Phase C/D)
 
 - Environment: Windows 11 Home, build 26300, x86_64

@@ -150,3 +150,35 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   オープンによる束縛、`VerifiedProfile` の運用。
 - 次: Phase 3 以降は別レビュー。読み取り専用プローブ、能力スコープ、
   SMB 通常ファイル削除の順で進める。
+
+## 11. Phase 3 読み取り専用プローブ（調査）
+
+- `src/scan/network_probe.rs`（Windows のみ）を追加した。`FILE_READ_ATTRIBUTES`
+  と `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT` で開き、
+  以下を読むだけである。
+  - `GetFileInformationByHandle` の 64 ビット FileId・属性・リンク数
+  - `GetFileInformationByHandleEx(FileIdInfo)` の 128 ビット FileId
+  - `GetFileInformationByHandleEx(FileRemoteProtocolInfo)`
+  - `GetVolumeInformationByHandleW` のファイルシステム名
+- 作成・書き込み・削除・属性変更は行わない。CLI には公開せず、ネットワーク
+  削除も有効化しない。環境変数 `DSKR_PROBE_PATH` を設定したときだけ
+  `tests/network_probe.rs` が実行される。
+- ローカル NTFS:
+  - 64 ビット / 128 ビット FileId は取得できた。
+  - 128 ビット ID の下位 64 ビットは 64 ビット index と一致した。
+  - 64 ビットと 128 ビットの volume serial は一致しなかった。
+  - `FileRemoteProtocolInfo` は `ERROR_NOACCESS (998)` で取得できなかった。
+- ループバック SMB:
+  - 64 ビット / 128 ビット FileId は取得でき、2 回の呼び出しで安定した。
+  - `FileRemoteProtocolInfo` は一度だけ SMB 3.1.1
+    (`Protocol=0x00020000`, major=3, minor=1, revision=1, flags=0x31,
+    structure version=4, size=116, server capabilities=111) を返したが、
+    再実行では `ERROR_NOACCESS (998)` となり再現しなかった。
+  - ループバック UNC は実 SMB の能力判定に使えない。実リモート共有が必要。
+- 解釈:
+  - 64 ビット ID は既存スキャンと一致する。128 ビット ID は NTFS と
+    ループバック SMB で取得できた。
+  - これは一意性・再利用の不在・再接続後の安定性・削除能力を証明しない。
+  - `Protocol=0x00020000` は `WNNC_NET_SMB` であり、`1` ではない。
+- 次: 実 SMB / Samba / NAS で `FileRemoteProtocolInfo` と 128 ビット ID の
+  安定性を確認する。再接続・フェイルオーバー・共有設定変更も別途検証する。
