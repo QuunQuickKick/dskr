@@ -1,5 +1,35 @@
 # Windows
 
+## 2026-12-14 - SMB handle-based normal-file deletion probe (Phase H)
+
+- Environment: Windows 11 Home, build 26300, x86_64; OpenMediaVault / Samba
+  (version unknown); Btrfs RAID1; SMB share `<smb-share>`
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `738c315`
+- Command:
+  `$env:DSKR_DELETE_PROBE_DIR = '<smb-share>/<delete-test-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture`
+- Result: PASS; `remove_file_for_probe` returned `Ok(())`
+- Details:
+  - The test created one uniquely named file only in `<delete-test-dir>`,
+    obtained its 64-bit FileId, opened it with
+    `DELETE | FILE_READ_ATTRIBUTES`, verified FileId and attributes on the same
+    handle, set `FileDispositionInfo`, closed the handle, and confirmed absence
+    with a fresh handle.
+  - Existing fixtures in `<delete-test-dir>` (`normal-file.txt`, `empty-dir`,
+    `nested`) were unchanged.
+  - 128-bit FileId and `FileRemoteProtocolInfo` were unavailable on this share,
+    as recorded in the earlier read-only probe.
+  - The reported filesystem name was `NTFS` even though the backend is Btrfs.
+  - The `probe` feature is development-only. Normal builds still refuse
+    network-path deletion.
+- Limitations:
+  - One normal file on one SMB share; empty-directory deletion was not tested.
+  - Read-only files, sharing conflicts, pending delete, server-side Samba
+    restart, failover, and share reconfiguration were not tested.
+  - Network deletion remains disabled; no `--allow-network-delete` opt-in was
+    added.
+- Host names, user names, share paths, and FileId values are not recorded.
+
 ## 2026-12-14 - SMB read-only probe (OpenMediaVault / Samba / Btrfs RAID1)
 
 - Environment: Windows 11 Home, build 26300, x86_64; OpenMediaVault / Samba

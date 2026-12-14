@@ -211,3 +211,22 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   パスベース判定であり、ネットワークプロファイルを有効化する段階で
   Tree / Outcome にスコープを持たせる。
 - ネットワーク削除は無効のまま。確認操作で能力不足を上書きできない。
+
+## 13. Phase H: SMB 通常ファイル削除プローブ
+
+- `probe` feature 限定の `remove_file_for_probe` を追加した。通常ビルドには
+  公開せず、CLI からも呼べない。専用テストフォルダ内の一意な一時ファイルだけを
+  対象にする。
+- OpenMediaVault / Samba / Btrfs RAID1 の共有で、以下が成功した。
+  - 64 ビット FileId の取得
+  - `DELETE | FILE_READ_ATTRIBUTES` でのハンドルオープン
+  - 同一ハンドルでの FileId / 属性検証
+  - `FileDispositionInfo` の設定
+  - close 後の新規ハンドルによる不在確認
+- この共有では 128 ビット FileId と `FileRemoteProtocolInfo` は利用できない。
+  ファイルシステム名は `NTFS` と報告されるが、実体は Btrfs であり、能力判定に
+  使えない。
+- ネットワーク削除はまだ有効化していない。`--allow-network-delete` も未追加。
+  `VerifiedProfile` と opt-in は別レビューで扱う。
+- 次: SMB の空ディレクトリ削除、読み取り専用 / 共有違反 / pending delete、
+  サーバー再起動、フェイルオーバー、共有設定変更を検証する。
