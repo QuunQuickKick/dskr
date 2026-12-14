@@ -212,21 +212,26 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   Tree / Outcome にスコープを持たせる。
 - ネットワーク削除は無効のまま。確認操作で能力不足を上書きできない。
 
-## 13. Phase H: SMB 通常ファイル削除プローブ
+## 13. Phase H: SMB 通常ファイル / 空ディレクトリ削除プローブ
 
-- `probe` feature と debug ビルド限定の `remove_file_for_probe` を追加した。
-  通常ビルドには公開せず、CLI からも呼べない。専用テストフォルダ内の一意な
-  一時ファイルだけを `create_new` で作成し、既存ファイルは上書きしない。
-- OpenMediaVault / Samba / Btrfs RAID1 の共有で、以下が成功した。
-  - 64 ビット FileId の取得
-  - `DELETE | FILE_READ_ATTRIBUTES` でのハンドルオープン
-  - 同一ハンドルでの FileId / 属性検証
-  - `FileDispositionInfo` の設定
-  - close 後の新規ハンドルによる不在確認
-- この共有では 128 ビット FileId と `FileRemoteProtocolInfo` は利用できない。
-  ファイルシステム名は `NTFS` と報告されるが、実体は Btrfs であり、能力判定に
-  使えない。
+- `probe` feature と debug ビルド限定の `remove_file_for_probe` /
+  `remove_empty_dir_for_probe` を追加した。通常ビルドには公開せず、CLI からも
+  呼べない。専用テストフォルダ内の一意なファイル / ディレクトリだけを
+  `create_new` / `create_dir` で作成し、既存ファイルは上書きしない。
+- 2 つの SMB 共有で以下を確認した。
+  - OpenMediaVault / Samba / Btrfs RAID1: 64 ビット FileId、通常ファイル削除、
+    空ディレクトリ削除が成功。128 ビット FileId は利用不可。
+  - Windows 11 Pro / NTFS: 64 ビット / 128 ビット FileId、通常ファイル削除、
+    空ディレクトリ削除が成功。
+  - 両方で非空ディレクトリは `NotEmpty` で拒否された。
+  - Windows NTFS では読み取り専用ファイルが `ReadOnly` で拒否された。
+  - Samba 共有では Windows から DOS read-only 属性を設定できず
+    (`Attributes=Normal`)、読み取り専用の強制は未検証。
+- 両方で `FileRemoteProtocolInfo` は `ERROR_NOACCESS` (998) で利用できなかった。
+  ファイルシステム名は両方 `NTFS` と報告されるが、Samba の実体は Btrfs であり、
+  能力判定に使えない。
 - ネットワーク削除はまだ有効化していない。`--allow-network-delete` も未追加。
   `VerifiedProfile` と opt-in は別レビューで扱う。
-- 次: SMB の空ディレクトリ削除、読み取り専用 / 共有違反 / pending delete、
-  サーバー再起動、フェイルオーバー、共有設定変更を検証する。
+- 次: 共有違反 / pending delete、サーバー再起動、フェイルオーバー、共有設定
+  変更を検証する。`VerifiedProfile` の照合キー（remote protocol が使えない
+  場合の代替）も決める。

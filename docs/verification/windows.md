@@ -1,5 +1,48 @@
 # Windows
 
+## 2026-12-14 - SMB normal-file / empty-directory deletion matrix
+
+- Environment: Windows 11 Pro + NTFS SMB share `<ntfs-share>`;
+  OpenMediaVault / Samba + Btrfs RAID1 SMB share `<samba-share>`;
+  Windows 11 client build 26300, x86_64
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `afd0a07`
+- Commands:
+  - Delete probes:
+    `$env:DSKR_DELETE_PROBE_DIR = '<smb-share>/<delete-test-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture`
+  - Read-only probes:
+    `$env:DSKR_PROBE_PATH = '<smb-share>/<probe-dir>'; cargo test --test network_probe -- --nocapture`
+- Results:
+
+  | Share | FileId64 | FileId128 | remote protocol | normal file | empty dir | non-empty dir | read-only file |
+  |---|---|---|---|---|---|---|---|
+  | `<samba-share>` | available | unavailable | unavailable (998) | deleted | deleted | refused (`NotEmpty`) | skipped (attribute not applied) |
+  | `<ntfs-share>` | available | available | unavailable (998) | deleted | deleted | refused (`NotEmpty`) | refused (`ReadOnly`) |
+
+- Details:
+  - The delete probes created uniquely named files / directories only in the
+    designated test directory and removed them through the feature-gated probe.
+    Existing fixtures (`normal-file.txt`, `empty-dir`, `nested`) were unchanged.
+  - The probes never touched another share.
+  - On the Windows NTFS share, the 128-bit FileId was available and its lower
+    64 bits matched the 64-bit index. On the Samba share, `FileIdInfo` was
+    unavailable.
+  - `FileRemoteProtocolInfo` was unavailable with `ERROR_NOACCESS` (998) on both
+    shares.
+  - Both shares reported the filesystem name as `NTFS`; the Samba backend is
+    Btrfs, so the filesystem name is not a reliable capability signal.
+  - On the Samba share, Windows could not apply the DOS read-only attribute
+    (`Attributes=Normal` after setting it), so read-only enforcement there is
+    unverified. The Windows NTFS share reported `ReadOnly, Archive` and the
+    probe refused the deletion.
+- Limitations:
+  - One normal file / one empty directory per share.
+  - Sharing conflicts, pending delete, server-side Samba restart, failover, and
+    share reconfiguration were not tested.
+  - `VerifiedProfile` and a network-delete opt-in are not implemented; network
+    deletion remains disabled.
+- Host names, user names, share paths, and FileId values are not recorded.
+
 ## 2026-12-14 - SMB handle-based normal-file deletion probe (Phase H)
 
 - Environment: Windows 11 Home, build 26300, x86_64; OpenMediaVault / Samba
