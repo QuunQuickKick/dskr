@@ -1386,7 +1386,7 @@ fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteErro
 /// `probe` feature 専用のハンドルベース削除テスト。
 ///
 /// 通常ビルドには公開されない。専用のテスト共有での API 調査だけに使う。
-#[cfg(all(windows, feature = "probe"))]
+#[cfg(all(windows, feature = "probe", debug_assertions))]
 pub fn remove_file_for_probe(path: &Path, expected: FileId) -> Result<(), DeleteError> {
     remove_file_by_handle_impl(path, expected, true)
 }

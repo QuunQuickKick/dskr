@@ -4,9 +4,10 @@
 //! 一時ファイルを作成し、ハンドルベースの削除だけを試す。通常ビルドには
 //! 公開されず、ネットワーク削除も有効化しない。
 
-#![cfg(all(windows, feature = "probe"))]
+#![cfg(all(windows, feature = "probe", debug_assertions))]
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,7 +34,13 @@ fn handle_based_normal_file_delete_on_probe_volume() {
         return;
     };
     let file = dir.join(unique_name());
-    fs::write(&file, b"dskr").expect("create probe file");
+    let mut handle = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+        .expect("create probe file without overwriting");
+    handle.write_all(b"dskr").expect("write probe file");
+    drop(handle);
 
     let md = fs::symlink_metadata(&file).expect("metadata");
     let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
