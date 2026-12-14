@@ -704,3 +704,22 @@ deep hierarchies does not occur.
   clippy lib/bins. The non-NTFS VHDX rerun reported `PASS: 6 FAIL: 0 SKIP: 1`;
   each filesystem passed 9 / 9 volume tests and 33 / 33 non-skipped Windows
   harness checks.
+
+## 21. Capability scope and per-target UI in 0.7.6 (Phase G)
+
+- `--profile network` is a performance setting. It no longer suppresses
+  identity collection or deletion on a local root. Actual network roots
+  (Windows UNC / mapped drives) and Unix per-volume `FsClass` classification
+  determine deletion capability.
+- The app evaluates `DeleteCapabilities::for_target` at delete time and blocks
+  per target. `NetworkRoot` is used for actual network paths;
+  `CapabilityUnavailable` is used for unknown / unverified filesystems.
+- The session-level `delete_blocked_reason` remains only for root links and
+  roots containing `..`, not for network profiles.
+- The TUI displays the per-target reason; confirmation cannot override it.
+- The tree does not store per-node capability yet. The current check is
+  path-based at delete time; a Tree-side scope cache is deferred until network
+  profiles are enabled.
+- Network deletion remains disabled.
+- Verification: 354 unit tests plus integration tests; fmt and clippy
+  lib/bins.

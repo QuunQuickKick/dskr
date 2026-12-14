@@ -128,7 +128,7 @@ verification are not deleted (fail-closed).
 - On Windows exFAT / FAT32, recursive deletion can fail if the tree contains a
   read-only file; the read-only file may remain (known limitation). See
   [USAGE.md](USAGE.md) §8.
-- Normal deletion refuses protected paths, network profiles, and unknown
+- Normal deletion refuses protected paths, network paths, and unknown
   filesystems. Recursive deletion allows network / unknown targets with strong
   warnings.
 - Recursive deletion does not verify child file IDs and always rescans. Partial

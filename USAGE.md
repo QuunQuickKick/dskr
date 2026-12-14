@@ -400,9 +400,10 @@ dskr \\fileserver\share --load low --max-entries-per-sec 500
 ```
 
 - `--profile auto` (default) detects UNC / network drives.
-- In the network profile, file identities are not collected even with
-  `--allow-delete`, so normal deletion is unavailable. The same applies to UNC /
-  network drives even when `--profile local` is specified. Recursive deletion
+- On actual network paths (UNC / network filesystems), file identities are not
+  verified for deletion, so normal deletion is unavailable even when
+  `--profile local` is specified. `--profile network` is a performance setting;
+  it does not by itself disable deletion on a local root. Recursive deletion
   remains available with warnings (see §8).
 - Over the network, apparent size is the default. Switch with
   `--metric allocated` (in the Windows network profile, the `a` key cannot
@@ -431,8 +432,9 @@ dskr /mnt/nas --profile network --local-only
 - `--profile auto` normally treats paths as local. For NFS / SMB and similar
   mounts, specify `--profile network` explicitly.
 - `--local-only` avoids access to network filesystems detected by the OS.
-- In the network profile, file identities are not collected, so normal TUI
-  deletion is unavailable. Recursive deletion remains available with warnings.
+- On actual network paths / network filesystems, normal TUI deletion is
+  unavailable. `--profile network` alone does not disable deletion on a local
+  root. Recursive deletion remains available with warnings.
 - Even without `--profile network`, network mounts under a local filesystem are
   detected and identities are not collected below them.
 - Network FUSE (sshfs, rclone, etc.), 9p, and autofs whose type alone cannot
@@ -579,10 +581,11 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   deletion such as `DeleteFileW` / `RemoveDirectoryW`.
 - If the file identity cannot be obtained, or cannot be obtained during either
   the scan or the delete attempt, deletion is refused.
-- In the network profile (`--profile network`, or Windows UNC / network drives),
-  file identities are not collected during the scan, so deletion is unavailable.
-  The same applies to Windows network paths even when `--profile local` is
-  specified.
+- On actual network paths (Windows UNC / network drives, NFS / SMB, and other
+  network filesystems), file identities are not verified for deletion, so
+  deletion is unavailable even when `--profile local` is specified.
+  `--profile network` is a performance setting; it does not by itself disable
+  deletion on a local root.
 - When the root is a local filesystem, network mounts such as NFS / SMB under it
   are detected and identities are not collected below them.
 - Network FUSE (sshfs, rclone, etc.), 9p, and autofs whose type alone cannot
@@ -650,7 +653,7 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   deleted.
 - If handle acquisition, verification, or the delete request fails on a Windows
   link, dskr does not fall back to path-based deletion.
-- Normal deletion is refused on the network profile or on network filesystems.
+- Normal deletion is refused on actual network paths / network filesystems.
   Recursive deletion allows network / `Unknown` targets with a prominent
   warning.
 - Neither deletion mode can be combined with headless output such as
@@ -707,9 +710,10 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 
 - Check that dskr was started with `--allow-delete`. For non-empty folders,
   also check `--allow-recursive-delete`.
-- In the network profile or on network filesystems, normal deletion is unavailable
-  because file identities are not collected even with `--allow-delete`. Copy to
-  a local filesystem first.
+- On actual network paths / network filesystems, normal deletion is unavailable
+  because file identities are not verified for deletion even with
+  `--allow-delete`. Copy to a local filesystem first. `--profile network` is a
+  performance setting; it does not by itself disable local deletion.
 - Normal deletion refuses filesystems such as FUSE / 9p / autofs treated as
   `Unknown`. Recursive deletion allows them with warnings.
 - For normal deletion, if a file was replaced after the scan, or its identity

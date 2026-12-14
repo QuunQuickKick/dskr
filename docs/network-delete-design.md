@@ -195,3 +195,19 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   - `Protocol=0x00020000` は `WNNC_NET_SMB` であり、`1` ではない。
 - 次: サーバー側の Samba 再起動、フェイルオーバー、共有設定変更を検証し、
   Samba / OpenMediaVault のバージョンを記録する。
+
+## 12. Phase G: 能力スコープと対象単位 UI
+
+- `--profile network` を性能設定として分離した。ローカルルートでは
+  `--profile network` を指定しても ID を収集し、削除できる。実際の
+  ネットワークルートと Unix のボリューム分類だけが削除能力を下げる。
+- アプリは削除確認の前に `DeleteCapabilities::for_target` を評価し、
+  対象単位の `DeleteBlockReason` を表示する。
+  - 実際のネットワークパス: `NetworkRoot`
+  - 未知 / 未検証: `CapabilityUnavailable`
+- セッション全体の `delete_blocked_reason` はルートリンクとルートの `..`
+  だけに残した。ネットワーク理由は対象単位へ移した。
+- Tree にはノード単位の能力キャッシュをまだ保存していない。現状は削除時の
+  パスベース判定であり、ネットワークプロファイルを有効化する段階で
+  Tree / Outcome にスコープを持たせる。
+- ネットワーク削除は無効のまま。確認操作で能力不足を上書きできない。
