@@ -2269,6 +2269,12 @@ mod tests {
             .push_child_capped(0, OsStr::new("f2"), Node::file(0, 1, 0, 1, 0), 100)
             .unwrap();
         tree.aggregate();
+        let root_md = std::fs::symlink_metadata(dir.path()).unwrap();
+        tree.set_id(
+            0,
+            platform::file_id(&root_md, dir.path(), false).unwrap(),
+            false,
+        );
         for (idx, path) in [(n1, &f1), (n2, &f2)] {
             let md = std::fs::symlink_metadata(path).unwrap();
             tree.set_id(idx, platform::file_id(&md, path, false).unwrap(), false);
