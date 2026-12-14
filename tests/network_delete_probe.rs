@@ -3,6 +3,7 @@
 //! `DSKR_DELETE_PROBE_DIR` に指定した専用テストフォルダ内で、一意な
 //! 一時ファイルを作成し、ハンドルベースの削除だけを試す。通常ビルドには
 //! 公開されない。opt-in なし / ありの公開削除経路も同じフォルダで検証する。
+//! 出力には共有パスや FileId の実値を含めない。
 
 #![cfg(all(windows, feature = "probe", debug_assertions))]
 #![allow(clippy::permissions_set_readonly_false)]
@@ -43,6 +44,22 @@ fn unique_name() -> String {
     format!("dskr-delete-probe-{}-{nanos}.txt", std::process::id())
 }
 
+/// 削除エラーを状態と reason code だけで要約する。
+fn describe_error(e: &DeleteError) -> String {
+    format!("Err(state={:?}, code={})", e.state(), e.code())
+}
+
+/// ログに共有パスや FileId を出さないための要約。
+///
+/// `DeleteError` の Debug には `NotFound { path }` などで実パスが含まれ得る。
+/// 状態と reason code だけを表示する。
+fn describe(result: &Result<(), DeleteError>) -> String {
+    match result {
+        Ok(()) => "Ok(())".to_string(),
+        Err(e) => describe_error(e),
+    }
+}
+
 #[test]
 fn handle_based_normal_file_delete_on_probe_volume() {
     let Some(dir) = probe_dir() else {
@@ -61,13 +78,16 @@ fn handle_based_normal_file_delete_on_probe_volume() {
     let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
     let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
     let result = remove_file_for_probe(&file, id);
-    println!("SMB normal-file delete probe: {result:?}");
+    println!("SMB normal-file delete probe: {}", describe(&result));
 
     match result {
         Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
         Err(e) => {
             let _ = fs::remove_file(&file);
-            panic!("SMB normal-file delete probe failed: {e:?}");
+            panic!(
+                "SMB normal-file delete probe failed: {}",
+                describe_error(&e)
+            );
         }
     }
 }
@@ -84,13 +104,13 @@ fn handle_based_empty_directory_delete_on_probe_volume() {
     let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
     let id = platform::file_id(&md, &victim, link_like).unwrap_or(FileId::UNKNOWN);
     let result = remove_empty_dir_for_probe(&victim, id);
-    println!("SMB empty-dir delete probe: {result:?}");
+    println!("SMB empty-dir delete probe: {}", describe(&result));
 
     match result {
         Ok(()) => assert!(!victim.exists(), "成功したのに空ディレクトリが残っています"),
         Err(e) => {
             let _ = fs::remove_dir(&victim);
-            panic!("SMB empty-dir delete probe failed: {e:?}");
+            panic!("SMB empty-dir delete probe failed: {}", describe_error(&e));
         }
     }
 }
@@ -109,14 +129,17 @@ fn non_empty_directory_is_not_deleted_by_probe() {
     let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
     let id = platform::file_id(&md, &victim, link_like).unwrap_or(FileId::UNKNOWN);
     let result = remove_empty_dir_for_probe(&victim, id);
-    println!("SMB non-empty-dir delete probe: {result:?}");
+    println!("SMB non-empty-dir delete probe: {}", describe(&result));
 
     match result {
         Err(DeleteError::Refused(_)) => {
             assert!(victim.exists(), "拒否されたのにディレクトリが消えています");
             assert!(child.exists(), "拒否されたのに子ファイルが消えています");
         }
-        other => panic!("非空ディレクトリが拒否されませんでした: {other:?}"),
+        other => panic!(
+            "非空ディレクトリが拒否されませんでした: {}",
+            describe(&other)
+        ),
     }
 
     let _ = fs::remove_file(&child);
@@ -159,7 +182,7 @@ fn read_only_file_is_not_deleted_by_probe() {
     let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
     let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
     let result = remove_file_for_probe(&file, id);
-    println!("SMB read-only file delete probe: {result:?}");
+    println!("SMB read-only file delete probe: {}", describe(&result));
 
     match result {
         Err(DeleteError::Refused(_)) => {
@@ -168,7 +191,10 @@ fn read_only_file_is_not_deleted_by_probe() {
                 "拒否されたのに読み取り専用ファイルが消えています"
             );
         }
-        other => panic!("読み取り専用ファイルが拒否されませんでした: {other:?}"),
+        other => panic!(
+            "読み取り専用ファイルが拒否されませんでした: {}",
+            describe(&other)
+        ),
     }
 
     let mut permissions = fs::metadata(&file).expect("metadata").permissions();
@@ -186,7 +212,8 @@ fn missing_file_is_not_deleted_by_probe() {
     let result = remove_file_for_probe(&file, FileId::UNKNOWN);
     assert!(
         matches!(result, Err(DeleteError::Refused(_))),
-        "存在しないファイルは拒否される: {result:?}"
+        "存在しないファイルは拒否される: {}",
+        describe(&result)
     );
     assert!(!file.exists());
 }
@@ -211,13 +238,16 @@ fn opt_in_normal_file_delete_on_probe_volume() {
     let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
     let result =
         remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, true);
-    println!("SMB opt-in normal-file delete probe: {result:?}");
+    println!("SMB opt-in normal-file delete probe: {}", describe(&result));
 
     match result {
         Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
         Err(e) => {
             let _ = fs::remove_file(&file);
-            panic!("SMB opt-in normal-file delete probe failed: {e:?}");
+            panic!(
+                "SMB opt-in normal-file delete probe failed: {}",
+                describe_error(&e)
+            );
         }
     }
 }
@@ -236,13 +266,19 @@ fn network_delete_without_opt_in_is_refused() {
     let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
     let result =
         remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, false);
-    println!("SMB no-opt-in normal-file delete probe: {result:?}");
+    println!(
+        "SMB no-opt-in normal-file delete probe: {}",
+        describe(&result)
+    );
 
     match result {
         Err(e) if e.code() == "network_delete_disabled" => {
             assert!(file.exists(), "拒否されたのにファイルが消えています");
         }
-        other => panic!("opt-in なしのネットワーク削除が拒否されませんでした: {other:?}"),
+        other => panic!(
+            "opt-in なしのネットワーク削除が拒否されませんでした: {}",
+            describe(&other)
+        ),
     }
 
     let _ = fs::remove_file(&file);
@@ -303,13 +339,16 @@ fn scanned_identity_deletes_on_probe_volume() {
     let link_like = out.tree.id_link_like(idx);
     let result =
         remove_target_with_options(&file, kind, id, link_like, false, Some(parent_id), true);
-    println!("SMB scanned-identity delete probe: {result:?}");
+    println!("SMB scanned-identity delete probe: {}", describe(&result));
 
     match result {
         Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
         Err(e) => {
             let _ = fs::remove_file(&file);
-            panic!("SMB scanned-identity delete probe failed: {e:?}");
+            panic!(
+                "SMB scanned-identity delete probe failed: {}",
+                describe_error(&e)
+            );
         }
     }
 }
