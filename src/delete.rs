@@ -1380,10 +1380,27 @@ fn verify_deleted_status(
 /// `CreateFileW` 失敗時も、検証失敗時も、path-based 削除へはフォールバックしない。
 #[cfg(windows)]
 fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    remove_file_by_handle_impl(path, expected, false)
+}
+
+/// `probe` feature 専用のハンドルベース削除テスト。
+///
+/// 通常ビルドには公開されない。専用のテスト共有での API 調査だけに使う。
+#[cfg(all(windows, feature = "probe"))]
+pub fn remove_file_for_probe(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    remove_file_by_handle_impl(path, expected, true)
+}
+
+#[cfg(windows)]
+fn remove_file_by_handle_impl(
+    path: &Path,
+    expected: FileId,
+    allow_network: bool,
+) -> Result<(), DeleteError> {
     if !expected.is_known() {
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
-    if platform::is_network_path(path) {
+    if !allow_network && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
 
