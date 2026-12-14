@@ -174,11 +174,20 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
     (`Protocol=0x00020000`, major=3, minor=1, revision=1, flags=0x31,
     structure version=4, size=116, server capabilities=111) を返したが、
     再実行では `ERROR_NOACCESS (998)` となり再現しなかった。
-  - ループバック UNC は実 SMB の能力判定に使えない。実リモート共有が必要。
+  - ループバック UNC は実 SMB の能力判定に使えない。
+- 実 SMB（OpenMediaVault / Samba、バックエンド Btrfs RAID1）:
+  - 専用テストフォルダの root / 通常ファイル / 空ディレクトリで、
+    64 ビット FileId は取得でき、2 回の呼び出しで安定した。
+  - 128 ビット FileId (`FileIdInfo`) は取得できなかった。
+  - `FileRemoteProtocolInfo` は `ERROR_NOACCESS (998)` で取得できなかった。
+  - ファイルシステム名は `NTFS` を返したが、バックエンドは Btrfs であり、
+    FS 名を能力判定に使えないことを確認した。
 - 解釈:
-  - 64 ビット ID は既存スキャンと一致する。128 ビット ID は NTFS と
-    ループバック SMB で取得できた。
+  - この SMB 実装で利用できるのは 64 ビット FileId だけである。
+    128 ビット ID と remote protocol info は能力判定に使えない。
+  - 64 ビット ID は既存スキャンと一致し、直近 2 回の取得では安定した。
   - これは一意性・再利用の不在・再接続後の安定性・削除能力を証明しない。
   - `Protocol=0x00020000` は `WNNC_NET_SMB` であり、`1` ではない。
-- 次: 実 SMB / Samba / NAS で `FileRemoteProtocolInfo` と 128 ビット ID の
-  安定性を確認する。再接続・フェイルオーバー・共有設定変更も別途検証する。
+- 次: 同じ共有で SMB セッションを再接続し、64 ビット FileId の安定性を
+  確認する。Samba / OpenMediaVault のバージョン、フェイルオーバー、共有
+  設定変更も記録する。

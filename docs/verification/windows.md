@@ -1,5 +1,40 @@
 # Windows
 
+## 2026-12-14 - SMB read-only probe (OpenMediaVault / Samba / Btrfs RAID1)
+
+- Environment: Windows 11 Home, build 26300, x86_64; OpenMediaVault / Samba
+  (version unknown); Btrfs RAID1; SMB share `<smb-share>`
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `075097a`
+- Command:
+  `$env:DSKR_PROBE_PATH = '<smb-share>/<probe-dir>'; cargo test --test network_probe -- --nocapture`
+- Targets: `<probe-dir>` (directory), `<probe-file>` (0-byte file),
+  `<probe-subdir>` (empty directory)
+- Results:
+
+  | Target | FileId64 | FileId128 | FileId64 stable (2 calls) | remote protocol | reported FS |
+  |---|---|---|---|---|---|
+  | `<probe-dir>` | available | unavailable | yes | unavailable (`ERROR_NOACCESS` 998) | `NTFS` |
+  | `<probe-file>` | available | unavailable | yes | unavailable (`ERROR_NOACCESS` 998) | `NTFS` |
+  | `<probe-subdir>` | available | unavailable | yes | unavailable (`ERROR_NOACCESS` 998) | `NTFS` |
+
+- Details:
+  - 64-bit FileId matched the scan helper and was stable across two immediate
+    calls on all three targets.
+  - `FileIdInfo` (128-bit) was unavailable on this Samba implementation.
+  - `FileRemoteProtocolInfo` was unavailable with `ERROR_NOACCESS` (998).
+  - The filesystem name was reported as `NTFS` even though the backend is
+    Btrfs. Filesystem names are not a reliable capability signal.
+  - The probe only read attributes. No file was created, written, deleted, or
+    changed.
+- Limitations:
+  - SMB session reconnect and FileId stability across reconnect were not
+    tested.
+  - Samba / OpenMediaVault versions were not recorded.
+  - Failover and share reconfiguration were not tested.
+  - Delete API capability was not probed; network deletion remains disabled.
+- Host names, user names, share paths, and FileId values are not recorded.
+
 ## 2026-12-14 - Read-only network probe (Phase 3)
 
 - Environment: Windows 11 Home, build 26300, x86_64
