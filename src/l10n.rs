@@ -292,7 +292,11 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
                 .into()
         }
         DeleteReason::NetworkDeleteDisabled => {
-            "Network deletion is disabled in this version".into()
+            "Network deletion is disabled (on Windows, network shares can be enabled with --allow-network-delete)"
+                .into()
+        }
+        DeleteReason::NetworkLinkUnsupported => {
+            "Deleting links / reparse points on network shares is not supported".into()
         }
         DeleteReason::CapabilityUnavailable => {
             "Deletion capability cannot be verified in this environment; deletion was aborted"
@@ -584,6 +588,18 @@ pub fn warning_prefix(locale: Locale) -> &'static str {
     }
 }
 
+/// ネットワーク削除を明示 opt-in で有効化したときの警告。
+pub fn network_delete_enabled_message(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Ja => {
+            "ネットワーク削除が有効です。読み取り専用属性を確認できない共有では、サーバーの権限に従います"
+        }
+        Locale::En => {
+            "network deletion is enabled; on shares where read-only attributes are not observable, server permissions apply"
+        }
+    }
+}
+
 /// Ctrl-C による中止のメッセージ。
 pub fn aborted_message(locale: Locale) -> &'static str {
     match locale {
@@ -621,6 +637,9 @@ fn en_startup_warning(warning: &StartupWarning) -> String {
         StartupWarning::NiceUnsupportedOnWindows => "--nice is not supported on Windows".into(),
         StartupWarning::SkipCloudPlaceholdersUnsupported => {
             "--skip-cloud-placeholders is only supported on Windows".into()
+        }
+        StartupWarning::NetworkDeleteUnsupported => {
+            "--allow-network-delete is only supported on Windows and was ignored".into()
         }
         StartupWarning::FollowLinksDisabledByLocalOnly => {
             "--local-only: symbolic links are not followed".into()
@@ -948,6 +967,10 @@ mod tests {
             (DeleteReason::ThroughLink, "through a link"),
             (DeleteReason::ScanFileIdMissing, "file identity"),
             (DeleteReason::NetworkDeleteDisabled, "Network deletion"),
+            (
+                DeleteReason::NetworkLinkUnsupported,
+                "reparse points on network shares",
+            ),
             (DeleteReason::CapabilityUnavailable, "capability"),
             (DeleteReason::Replaced, "replaced"),
             (DeleteReason::NotEmpty, "not empty"),
@@ -1094,7 +1117,7 @@ pub fn delete_block_reason_message(
                 "Deletion capability cannot be verified in this environment; deletion is unavailable"
             }
             crate::delete::DeleteBlockReason::NetworkRoot => {
-                "Network paths cannot be verified for safe deletion; deletion is unavailable"
+                "Network paths cannot be deleted (on Windows, network shares can be enabled with --allow-network-delete)"
             }
             crate::delete::DeleteBlockReason::RootContainsParentDir => {
                 "The scan root contains `..`; deletion is unavailable. Use a normalized path"
@@ -1216,6 +1239,7 @@ pub mod tui {
         pub blocked_delete_note: &'static str,
         pub network_item: &'static str,
         pub hidden_target_note: &'static str,
+        pub server_enforced_note: &'static str,
         pub confirm_yes: &'static str,
         pub confirm_delete: &'static str,
         pub enter_delete_esc_cancel: &'static str,
@@ -1330,6 +1354,9 @@ pub mod tui {
                 blocked_delete_note: " 走査していない項目です。空のフォルダしか削除できません。",
                 network_item: " ネットワーク上の項目です。",
                 hidden_target_note: " 隠しファイル、隠しフォルダ、またはシステムファイルです。",
+                server_enforced_note: {
+                    " ネットワーク共有では読み取り専用属性を確認できない場合があります。サーバーの権限に従います。"
+                },
                 confirm_yes: " 確認のため yes と入力: ",
                 confirm_delete: " 確認のため delete と入力: ",
                 enter_delete_esc_cancel: " [Enter] 削除   [Esc] キャンセル",
@@ -1435,6 +1462,9 @@ pub mod tui {
                 blocked_delete_note: " This item was not scanned. Only empty folders can be deleted.",
                 network_item: " This item is on a network.",
                 hidden_target_note: " Hidden file, folder, or system item.",
+                server_enforced_note: {
+                    " On network shares, read-only attributes may not be observable. Server permissions apply."
+                },
                 confirm_yes: " Type yes to confirm: ",
                 confirm_delete: " Type delete to confirm: ",
                 enter_delete_esc_cancel: " [Enter] Delete   [Esc] Cancel",
@@ -2111,6 +2141,7 @@ mod tui_tests {
             labels.link_target_kept,
             labels.blocked_delete_note,
             labels.network_item,
+            labels.server_enforced_note,
             labels.confirm_yes,
             labels.confirm_delete,
             labels.enter_delete_esc_cancel,

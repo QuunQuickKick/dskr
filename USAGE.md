@@ -118,6 +118,7 @@ snapshots outside the scan are not included.
 |---|---|:---:|:---:|:---:|---|
 | `--pause-on-start` | Start paused | ○ | ○ | ○ | TUI only (ignored with a warning in headless output) |
 | `--allow-delete` | Allow deletion in the TUI | ○ | ○ | ○ | Confirmed, permanent deletion. Files / empty folders. TUI only |
+| `--allow-network-delete` | Allow normal file / empty-folder deletion on Windows network shares | ○ | — | — | Requires `--allow-delete`. TUI only. Server-enforced read-only policy |
 | `--allow-recursive-delete` | Allow recursive deletion of non-empty folders | ○ | ○ | ○ | Requires `--allow-delete`. TUI only. OS-standard recursive delete; dangerous |
 | `--lang` | Display language | ○ | ○ | ○ | `en` / `ja` |
 | `-h`, `--help` | Help | ○ | ○ | ○ | OS-specific content |
@@ -400,10 +401,11 @@ dskr \\fileserver\share --load low --max-entries-per-sec 500
 ```
 
 - `--profile auto` (default) detects UNC / network drives.
-- On actual network paths (UNC / network filesystems), file identities are not
-  verified for deletion, so normal deletion is unavailable even when
-  `--profile local` is specified. `--profile network` is a performance setting;
-  it does not by itself disable deletion on a local root. Recursive deletion
+- On actual network paths (UNC / network shares), normal deletion is disabled by
+  default. With `--allow-delete` and `--allow-network-delete`, dskr collects
+  file identities and deletes normal files / empty folders through the
+  handle-based path (see §8). `--profile network` is a performance setting; it
+  does not by itself disable deletion on a local root. Recursive deletion
   remains available with warnings (see §8).
 - Over the network, apparent size is the default. Switch with
   `--metric allocated` (in the Windows network profile, the `a` key cannot
@@ -511,6 +513,44 @@ dskr /data --allow-delete
 - Empty folders are confirmed by typing `yes` and pressing `Enter`.
 - `Esc` cancels.
 
+### Network deletion (`--allow-network-delete`)
+
+On Windows network shares (UNC paths / mapped network drives), normal file /
+empty-folder deletion is disabled by default even with `--allow-delete`.
+`--allow-network-delete` (which requires `--allow-delete`) enables it as an
+explicit opt-in.
+
+```sh
+dskr \\server\share --allow-delete --allow-network-delete
+```
+
+When enabled, dskr still opens the target with a deletion handle and re-verifies
+FileId, kind, attributes, hard-link count, and filesystem on the same handle,
+then sets the delete disposition and confirms the target is gone after closing
+the handle. If verification fails, deletion is refused. dskr does not fall back
+to path-based deletion for network targets.
+
+The safety model is server-enforced. When the share exposes the read-only
+attribute, read-only files and folders are refused. When it does not (for
+example Samba with DOS attribute support disabled), the confirmation dialog
+shows a warning and dskr follows the share's server-side ACL / permissions.
+The "read-only items are never deleted" guarantee is therefore weaker on network
+shares than on local NTFS.
+
+- Only Windows UNC paths and network drives are supported. Other network
+  filesystems (NFS, SMB mounts on Unix, and so on) remain refused for deletion.
+- The share must report a filesystem that passes dskr's existing NTFS check.
+  Otherwise deletion is refused (a share reporting another filesystem name is
+  not treated as NTFS just because it is SMB).
+- With `--allow-network-delete`, the scan also collects file identities on the
+  share, which adds network round trips. `--profile network`/`--load` still
+  control the scan performance.
+- Verification covered SMB shares. Other network redirectors on Windows use the
+  same handle-based checks and server-enforced policy, but are not verified.
+- Symbolic links, junctions, and other reparse points are not deleted on network
+  shares.
+- `--allow-network-delete` is TUI-only and does not affect headless output.
+
 ### Recursive deletion (`--allow-recursive-delete`)
 
 `--allow-recursive-delete` requires `--allow-delete` and is TUI-only. The safety
@@ -581,9 +621,10 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   deletion such as `DeleteFileW` / `RemoveDirectoryW`.
 - If the file identity cannot be obtained, or cannot be obtained during either
   the scan or the delete attempt, deletion is refused.
-- On actual network paths (Windows UNC / network drives, NFS / SMB, and other
-  network filesystems), file identities are not verified for deletion, so
-  deletion is unavailable even when `--profile local` is specified.
+- On actual network paths, identity collection and normal deletion depend on the
+  platform. Windows network shares require `--allow-network-delete`; without it
+  deletion is unavailable even when `--profile local` is specified. Other
+  network filesystems (NFS, SMB mounts on Unix, and so on) are still refused.
   `--profile network` is a performance setting; it does not by itself disable
   deletion on a local root.
 - When the root is a local filesystem, network mounts such as NFS / SMB under it
@@ -711,9 +752,10 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 - Check that dskr was started with `--allow-delete`. For non-empty folders,
   also check `--allow-recursive-delete`.
 - On actual network paths / network filesystems, normal deletion is unavailable
-  because file identities are not verified for deletion even with
-  `--allow-delete`. Copy to a local filesystem first. `--profile network` is a
-  performance setting; it does not by itself disable local deletion.
+  unless the target is a Windows network path and dskr was started with
+  `--allow-network-delete`. Unix network mounts are still refused; copy to a
+  local filesystem first. `--profile network` is a performance setting; it does
+  not by itself disable local deletion.
 - Normal deletion refuses filesystems such as FUSE / 9p / autofs treated as
   `Unknown`. Recursive deletion allows them with warnings.
 - For normal deletion, if a file was replaced after the scan, or its identity
@@ -804,6 +846,7 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 | `--no-tui` | disabled |
 | `--pause-on-start` | disabled |
 | `--allow-delete` | disabled |
+| `--allow-network-delete` | disabled (requires `--allow-delete`) |
 | `--allow-recursive-delete` | disabled (requires `--allow-delete`) |
 | `--lang` | resolved from the environment / OS (English if unresolved) |
 

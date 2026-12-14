@@ -102,7 +102,7 @@ enables headless output. Formats are `report` (default), `tree`, `flat`,
 `markdown`, `html`, `json`, and `csv`.
 See [USAGE.md](USAGE.md) §5 and [ACCURACY.md](ACCURACY.md) §11.
 
-### Deletion safety (`--allow-delete` / `--allow-recursive-delete`)
+### Deletion safety (`--allow-delete` / `--allow-network-delete` / `--allow-recursive-delete`)
 
 Deletion is disabled by default and is TUI-only. `--allow-delete` only expresses
 the intent to delete; it does not guarantee deletion. Targets that fail safety
@@ -122,15 +122,21 @@ verification are not deleted (fail-closed).
   filesystems and filtered scans are allowed with warnings.
 - Symbolic links and junctions are not followed. Only the link itself can be
   deleted; descendants reached through a link are not deleted.
-- Windows handle-based deletion (normal files / links) is verified only on
-  Windows 11 / local NTFS. Windows 10, ReFS, FAT / exFAT, and UNC / network
-  drives are out of scope for that path.
+- Windows handle-based deletion (normal files / links) is verified on
+  Windows 11 / local NTFS. Windows 10, ReFS, and FAT / exFAT are out of scope
+  for that path. UNC / network shares use the same handle path only with
+  `--allow-network-delete`.
+- `--allow-network-delete` (which requires `--allow-delete`) enables normal file
+  / empty-folder deletion on Windows network shares (UNC paths / network drives).
+  Read-only items are refused when the share exposes the attribute; otherwise the
+  server ACL applies (server-enforced). Links on network shares are not deleted.
+  Verification covered SMB shares; other Windows redirectors are unverified.
 - On Windows exFAT / FAT32, recursive deletion can fail if the tree contains a
   read-only file; the read-only file may remain (known limitation). See
   [USAGE.md](USAGE.md) §8.
-- Normal deletion refuses protected paths, network paths, and unknown
-  filesystems. Recursive deletion allows network / unknown targets with strong
-  warnings.
+- Normal deletion refuses protected paths, network paths without
+  `--allow-network-delete`, and unknown filesystems. Recursive deletion allows
+  network / unknown targets with strong warnings.
 - Recursive deletion does not verify child file IDs and always rescans. Partial
   deletion is possible.
 - Results distinguish success / refused / failed (partial deletion is possible) /
@@ -155,6 +161,7 @@ See [USAGE.md](USAGE.md) §8 for the full rules.
 | `-t, --top N` | Number of items to show (0 = unlimited) |
 | `-s, --sort <field>[:asc\|desc]` | Sort order (default `size:desc`) |
 | `--allow-delete` | Allow confirmed, permanent deletion in the TUI only |
+| `--allow-network-delete` | Allow normal-file / empty-folder deletion on Windows network shares (requires `--allow-delete`) |
 | `--lang en\|ja` | Display language |
 
 See [USAGE.md](USAGE.md) §2 for the full option matrix and per-OS support.

@@ -1032,6 +1032,7 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
     let input = target.input.clone();
     let error = target.error.clone();
     let blocked_reason = target.blocked_reason;
+    let server_enforced = target.server_enforced;
     let bytes = target.bytes;
     let files = target.files;
     let dirs = target.dirs;
@@ -1098,6 +1099,10 @@ fn draw_confirm_delete(f: &mut Frame, app: &mut App, area: Rect) {
 
     if hidden {
         push_wrapped(&mut body, labels.hidden_target_note, yellow, inner_w);
+    }
+
+    if server_enforced {
+        push_wrapped(&mut body, labels.server_enforced_note, yellow, inner_w);
     }
 
     if let Some(reason) = blocked_reason {
@@ -1762,6 +1767,7 @@ mod tests {
             truncated,
             hidden: false,
             blocked_reason: blocked,
+            server_enforced: false,
             recursive: None,
             input: String::new(),
             error: None,
@@ -2096,7 +2102,7 @@ mod tests {
     fn delete_dialog_blocked_reason_fully_visible() {
         let tails = [
             (crate::locale::Locale::Ja, "削除できません"),
-            (crate::locale::Locale::En, "unavailable"),
+            (crate::locale::Locale::En, "cannotbedeleted"),
         ];
         for (locale, tail) in tails {
             let mut app = en_app();
@@ -2233,6 +2239,7 @@ mod tests {
             truncated: false,
             hidden: false,
             blocked_reason: None,
+            server_enforced: false,
             recursive: None,
             input: String::new(),
             error: None,
@@ -2465,6 +2472,7 @@ mod tests {
             truncated: true,
             hidden: false,
             blocked_reason: None,
+            server_enforced: false,
             recursive: None,
             input: "ye".to_string(),
             error: Some("確認のため yes と入力してください".to_string()),
@@ -2553,6 +2561,7 @@ mod tests {
             truncated: false,
             hidden: false,
             blocked_reason: Some(crate::delete::DeleteBlockReason::NetworkRoot),
+            server_enforced: false,
             recursive: None,
             input: String::new(),
             error: None,
@@ -2565,6 +2574,40 @@ mod tests {
         assert!(compact.contains("[Esc]閉じる"), "{text}");
         assert!(!compact.contains("[y]削除"), "{text}");
         assert!(!compact.contains("取り消せません"), "{text}");
+    }
+
+    #[test]
+    fn delete_dialog_warns_server_enforced_network_delete() {
+        for (locale, needle) in [
+            (
+                crate::locale::Locale::Ja,
+                "読み取り専用属性を確認できない場合があります",
+            ),
+            (
+                crate::locale::Locale::En,
+                "read-onlyattributesmaynotbeobservable",
+            ),
+        ] {
+            let mut app = if locale == crate::locale::Locale::En {
+                en_app()
+            } else {
+                test_app()
+            };
+            app.allow_delete = true;
+            app.scanning = false;
+            app.mode = Mode::ConfirmDelete;
+            let mut target = delete_target(NodeKind::File, false, None);
+            target.server_enforced = true;
+            app.delete_target = Some(target);
+
+            let text = render(&mut app, 100, 30);
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(compact.contains(needle), "{text}");
+            assert!(
+                compact.contains("[y]削除") || compact.contains("[y]Delete"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

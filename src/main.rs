@@ -201,6 +201,10 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
     if cli.skip_cloud_placeholders {
         startup_warn(locale, &StartupWarning::SkipCloudPlaceholdersUnsupported);
     }
+    #[cfg(not(windows))]
+    if cli.allow_network_delete {
+        startup_warn(locale, &StartupWarning::NetworkDeleteUnsupported);
+    }
 
     let network_profile = match cli.profile {
         ProfileOpt::Auto => kind.is_network(),
@@ -290,6 +294,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
         skip_pseudo,
         network: network_profile,
         root_is_network: kind.is_network(),
+        allow_network_delete: cli.allow_network_delete,
         local_only: cli.local_only,
     };
 
@@ -341,6 +346,13 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
     // ネットワークルートはセッション全体ではなく対象単位で拒否する。
     // 起動時には警告だけ出し、削除確認ダイアログで理由を表示する。
     if cli.allow_delete {
+        if cli.allow_network_delete && cfg.root_is_network {
+            eprintln!(
+                "{}{}",
+                dskr::l10n::warning_prefix(locale),
+                dskr::l10n::network_delete_enabled_message(locale)
+            );
+        }
         if let Some(reason) = cfg.identity_blocked_reason() {
             eprintln!(
                 "{}{}",
@@ -387,6 +399,7 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
             threads,
             metric: initial_metric,
             allow_delete: cli.allow_delete,
+            allow_network_delete: cli.allow_network_delete,
             allow_recursive_delete: cli.allow_recursive_delete,
             recursive_options,
             delete_blocked_reason,
@@ -691,6 +704,7 @@ struct TuiParams {
     threads: usize,
     metric: Metric,
     allow_delete: bool,
+    allow_network_delete: bool,
     allow_recursive_delete: bool,
     recursive_options: RecursiveDeleteOptions,
     delete_blocked_reason: Option<dskr::delete::DeleteBlockReason>,
@@ -744,6 +758,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
         threads,
         metric,
         allow_delete,
+        allow_network_delete,
         allow_recursive_delete,
         recursive_options,
         delete_blocked_reason,
@@ -783,6 +798,7 @@ fn run_tui(p: TuiParams) -> Result<(u32, bool), String> {
     );
     app.sort_field = sort_spec.field;
     app.sort_dir = sort_spec.dir;
+    app.allow_network_delete = allow_network_delete;
     app.size_format = size_format;
     app.delete_blocked_reason = delete_blocked_reason;
     app.set_recursive_delete(allow_recursive_delete, recursive_options);

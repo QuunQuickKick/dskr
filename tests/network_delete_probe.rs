@@ -2,7 +2,7 @@
 //!
 //! `DSKR_DELETE_PROBE_DIR` に指定した専用テストフォルダ内で、一意な
 //! 一時ファイルを作成し、ハンドルベースの削除だけを試す。通常ビルドには
-//! 公開されず、ネットワーク削除も有効化しない。
+//! 公開されない。opt-in なし / ありの公開削除経路も同じフォルダで検証する。
 
 #![cfg(all(windows, feature = "probe", debug_assertions))]
 #![allow(clippy::permissions_set_readonly_false)]
@@ -11,15 +11,28 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dskr::delete::{remove_empty_dir_for_probe, remove_file_for_probe, DeleteError};
-use dskr::scan::node::FileId;
-use dskr::scan::platform;
+use dskr::delete::{
+    remove_empty_dir_for_probe, remove_file_for_probe, remove_target_with_options, DeleteError,
+};
+use dskr::scan::engine::{Control, EngineConfig, Progress};
+use dskr::scan::node::{FileId, NodeKind};
+use dskr::scan::{platform, run, MAX_NODES_DEFAULT};
 
 fn probe_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("DSKR_DELETE_PROBE_DIR").map(PathBuf::from)?;
-    dir.is_dir().then_some(dir)
+    if !dir.is_dir() {
+        return None;
+    }
+    // ローカルパスを指定した場合、opt-in なしの削除テストがローカルファイルを
+    // 消してしまう。ネットワークパスだけを対象にする。
+    if !platform::is_network_path(&dir) {
+        println!("skip: DSKR_DELETE_PROBE_DIR is not a network path");
+        return None;
+    }
+    Some(dir)
 }
 
 fn unique_name() -> String {
@@ -176,4 +189,127 @@ fn missing_file_is_not_deleted_by_probe() {
         "存在しないファイルは拒否される: {result:?}"
     );
     assert!(!file.exists());
+}
+
+/// 公開削除経路 (`--allow-network-delete` 相当) が SMB 共有で動くことを確認する。
+#[test]
+fn opt_in_normal_file_delete_on_probe_volume() {
+    let Some(dir) = probe_dir() else {
+        return;
+    };
+    let file = dir.join(unique_name());
+    let mut handle = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+        .expect("create probe file without overwriting");
+    handle.write_all(b"dskr").expect("write probe file");
+    drop(handle);
+
+    let md = fs::symlink_metadata(&file).expect("metadata");
+    let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+    let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
+    let result =
+        remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, true);
+    println!("SMB opt-in normal-file delete probe: {result:?}");
+
+    match result {
+        Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
+        Err(e) => {
+            let _ = fs::remove_file(&file);
+            panic!("SMB opt-in normal-file delete probe failed: {e:?}");
+        }
+    }
+}
+
+/// opt-in がない公開削除経路が、ネットワークアクセスより前に拒否することを確認する。
+#[test]
+fn network_delete_without_opt_in_is_refused() {
+    let Some(dir) = probe_dir() else {
+        return;
+    };
+    let file = dir.join(unique_name());
+    fs::write(&file, b"dskr").expect("create probe file");
+
+    let md = fs::symlink_metadata(&file).expect("metadata");
+    let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+    let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
+    let result =
+        remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, false);
+    println!("SMB no-opt-in normal-file delete probe: {result:?}");
+
+    match result {
+        Err(e) if e.code() == "network_delete_disabled" => {
+            assert!(file.exists(), "拒否されたのにファイルが消えています");
+        }
+        other => panic!("opt-in なしのネットワーク削除が拒否されませんでした: {other:?}"),
+    }
+
+    let _ = fs::remove_file(&file);
+}
+
+/// 走査で収集した FileId と親 FileId を使って公開削除経路を実行する。
+///
+/// TUI と同じ「走査 → ID 収集 → 削除時の照合」を通す。ネットワークルートで
+/// ID が収集できなければ削除できないため、その回帰を防ぐ。
+#[test]
+fn scanned_identity_deletes_on_probe_volume() {
+    let Some(dir) = probe_dir() else {
+        return;
+    };
+    let file = dir.join(unique_name());
+    fs::write(&file, b"dskr").expect("create probe file");
+    let name = file.file_name().expect("file name").to_os_string();
+
+    let cfg = EngineConfig {
+        root: dir.clone(),
+        follow_links: false,
+        one_file_system: false,
+        excludes: Vec::new(),
+        skip_hidden: false,
+        min_size: 0,
+        max_depth: None,
+        max_nodes: MAX_NODES_DEFAULT,
+        threads: 2,
+        rate_limit: 0,
+        skip_cloud_placeholders: false,
+        want_allocated: false,
+        shared_blocks: false,
+        want_identity: true,
+        skip_pseudo: false,
+        network: false,
+        root_is_network: true,
+        allow_network_delete: true,
+        local_only: false,
+    };
+    let out = run(cfg, Arc::new(Progress::new()), Arc::new(Control::new()));
+    let idx = out
+        .tree
+        .children(out.tree.root)
+        .iter()
+        .copied()
+        .find(|&i| out.tree.name(i) == name)
+        .expect("probe file in the scan tree");
+    let id = out.tree.id(idx);
+    assert!(id.is_known(), "走査で FileId を収集できませんでした");
+    let parent = out.tree.node(idx).parent;
+    let parent_id = out.tree.id(parent);
+    assert!(
+        parent_id.is_known(),
+        "走査で親ディレクトリの FileId を収集できませんでした"
+    );
+
+    let kind = out.tree.node(idx).kind;
+    let link_like = out.tree.id_link_like(idx);
+    let result =
+        remove_target_with_options(&file, kind, id, link_like, false, Some(parent_id), true);
+    println!("SMB scanned-identity delete probe: {result:?}");
+
+    match result {
+        Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
+        Err(e) => {
+            let _ = fs::remove_file(&file);
+            panic!("SMB scanned-identity delete probe failed: {e:?}");
+        }
+    }
 }

@@ -457,6 +457,8 @@ pub struct EngineConfig {
     /// ルートが Windows の UNC / ネットワークドライブか。
     /// `--profile local` を明示してもネットワーク上の ID 収集を避ける。
     pub root_is_network: bool,
+    /// `--allow-network-delete` によるネットワーク削除の明示 opt-in。
+    pub allow_network_delete: bool,
     /// --local-only: ネットワークFSへの走査を一切行わない。
     pub local_only: bool,
     /// テスト用のファイルシステム判定モック。
@@ -474,7 +476,11 @@ impl EngineConfig {
     /// 削除時の `DeleteCapabilities::for_target` で別途拒否する。
     pub fn delete_capabilities(&self) -> crate::delete::capability::DeleteCapabilities {
         if self.root_is_network {
-            crate::delete::capability::DeleteCapabilities::network_unverified()
+            if self.allow_network_delete {
+                crate::delete::capability::DeleteCapabilities::network_server_enforced()
+            } else {
+                crate::delete::capability::DeleteCapabilities::network_unverified()
+            }
         } else {
             crate::delete::capability::DeleteCapabilities::local()
         }
@@ -498,7 +504,7 @@ impl EngineConfig {
     /// `network` は性能プロファイルなので含めない。実際のネットワーク
     /// ルートだけを理由にする。
     pub fn identity_blocked_reason(&self) -> Option<crate::delete::DeleteBlockReason> {
-        if self.root_is_network {
+        if self.root_is_network && !self.allow_network_delete {
             Some(crate::delete::DeleteBlockReason::NetworkRoot)
         } else {
             None
@@ -2532,6 +2538,7 @@ mod tests {
             skip_pseudo: false,
             network: false,
             root_is_network: false,
+            allow_network_delete: false,
             local_only: false,
             fs_mock: None,
         }
@@ -2602,6 +2609,17 @@ mod tests {
         assert!(!network.allows(DeleteOperation::File));
         assert!(!network.allows(DeleteOperation::EmptyDir));
         assert!(!c.collect_identity());
+
+        // 明示 opt-in 時だけサーバー権限に委ねる能力になり、ID を収集する。
+        c.allow_network_delete = true;
+        let network = c.delete_capabilities();
+        assert_eq!(
+            network.identity_trust,
+            crate::delete::capability::IdentityTrust::ServerEnforced
+        );
+        assert!(network.allows(DeleteOperation::File));
+        assert!(network.allows(DeleteOperation::EmptyDir));
+        assert!(c.collect_identity());
     }
 
     #[cfg(windows)]

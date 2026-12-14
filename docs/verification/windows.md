@@ -1,5 +1,44 @@
 # Windows
 
+## 2026-12-15 - SMB public network-delete path probe (Phase I)
+
+- Environment: Windows 11 client build 26300, x86_64; Windows 11 Pro + NTFS SMB
+  share `<ntfs-share>`; OpenMediaVault / Samba + Btrfs RAID1 SMB shares
+  `<samba-share>` and `<samba-dos-share>` (the latter with SMB DOS attribute
+  writing enabled)
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` with the Phase I changes
+- Command:
+  `$env:DSKR_DELETE_PROBE_DIR = '<share>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+- Result: PASS on all three shares; 8 tests each, 0 failed
+- Details:
+  - The public deletion path (`remove_target_with_options`) was exercised with
+    the `--allow-network-delete` equivalent enabled. It verified the FileId on
+    the same handle, set the delete disposition, closed the handle, and
+    confirmed the target was gone. Normal files and empty directories were
+    deleted.
+  - The scan engine was run over the share root with identity collection and
+    `root_is_network = true` / `allow_network_delete = true`. The scan collected
+    the file and parent-directory FileIds, and the same public path deleted the
+    target using those IDs. This covers the TUI "scan → identity → delete"
+    sequence.
+  - Without the opt-in, the public path returned `network_delete_disabled`
+    before any network access, and the target remained.
+  - Non-empty directories were refused with `NotEmpty`.
+  - Read-only files were refused with `ReadOnly` on `<samba-dos-share>` and
+    `<ntfs-share>`. On `<samba-share>` the attribute was not applied, so the
+    test skipped (`skip: read-only attribute was not applied on this share`).
+  - All probes created only uniquely named items in the target directory and
+    removed them; existing fixtures were unchanged.
+- Limitations:
+  - One normal file / one empty directory per share and one run per share.
+  - Sharing conflicts, pending delete, server-side Samba restart, failover, and
+    share reconfiguration were not tested.
+  - The TUI confirmation flow and rescan after deletion were not exercised
+    against a UNC root in this run; unit tests cover the capability gate and
+    the delete path.
+- Host names, user names, share paths, and FileId values are not recorded.
+
 ## 2026-12-14 - SMB normal-file / empty-directory deletion matrix
 
 - Environment: Windows 11 Pro + NTFS SMB share `<ntfs-share>`;

@@ -42,6 +42,7 @@ fn scan(root: &std::path::Path) -> ScanOutcome {
         skip_pseudo: false,
         network: false,
         root_is_network: false,
+        allow_network_delete: false,
         local_only: false,
     };
     run(cfg, Arc::new(Progress::new()), Arc::new(Control::new()))

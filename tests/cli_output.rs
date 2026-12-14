@@ -281,6 +281,7 @@ fn help_is_os_specific() {
         assert!(text.contains("OneDrive"), "{text}");
         assert!(!text.contains("--nice"), "{text}");
         assert!(!text.contains("ioprio"), "{text}");
+        assert!(text.contains("--allow-network-delete"), "{text}");
     }
     #[cfg(target_os = "macos")]
     {
@@ -289,6 +290,7 @@ fn help_is_os_specific() {
         assert!(text.contains("macOS は未対応"), "{text}");
         assert!(text.contains("--nice"), "{text}");
         assert!(!text.contains("--skip-cloud-placeholders"), "{text}");
+        assert!(!text.contains("--allow-network-delete"), "{text}");
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -296,6 +298,7 @@ fn help_is_os_specific() {
         assert!(text.contains("ioprio"), "{text}");
         assert!(text.contains("--nice"), "{text}");
         assert!(!text.contains("--skip-cloud-placeholders"), "{text}");
+        assert!(!text.contains("--allow-network-delete"), "{text}");
     }
 }
 
@@ -315,6 +318,7 @@ fn english_help_is_os_specific() {
         assert!(text.contains("EcoQoS"), "{text}");
         assert!(text.contains("OneDrive"), "{text}");
         assert!(!text.contains("--nice"), "{text}");
+        assert!(text.contains("--allow-network-delete"), "{text}");
     }
     #[cfg(target_os = "macos")]
     {
@@ -322,6 +326,7 @@ fn english_help_is_os_specific() {
         assert!(text.contains("network mounts"), "{text}");
         assert!(text.contains("not supported on macOS"), "{text}");
         assert!(text.contains("--nice"), "{text}");
+        assert!(!text.contains("--allow-network-delete"), "{text}");
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -329,6 +334,7 @@ fn english_help_is_os_specific() {
         assert!(text.contains("ioprio"), "{text}");
         assert!(text.contains("nice"), "{text}");
         assert!(!text.contains("--skip-cloud-placeholders"), "{text}");
+        assert!(!text.contains("--allow-network-delete"), "{text}");
     }
 }
 

@@ -105,7 +105,7 @@ dskr /var --no-tui --json out.json --csv out.csv
 `html` / `json` / `csv` です。詳細は [USAGE.ja.md](USAGE.ja.md) §5 と
 [ACCURACY.ja.md](ACCURACY.ja.md) §11 を参照してください。
 
-### 削除の安全性 (`--allow-delete` / `--allow-recursive-delete`)
+### 削除の安全性 (`--allow-delete` / `--allow-network-delete` / `--allow-recursive-delete`)
 
 既定では削除できず、TUI 専用です。`--allow-delete` は削除の意思を示すだけで、
 削除を保証するものではありません。安全性の検証に失敗した対象は削除しません
@@ -126,12 +126,19 @@ dskr /var --no-tui --json out.json --csv out.csv
 - シンボリックリンク / ジャンクションはリンク先を辿りません。削除できるのは
   リンク自体だけで、リンク経由で到達した子孫は削除しません
 - Windows のハンドルベース削除（通常ファイル / リンク）は Windows 11 /
-  ローカル NTFS でのみ検証済みです。Windows 10、ReFS、FAT / exFAT、
-  UNC / ネットワークドライブはこの経路の対象外です
+  ローカル NTFS で検証済みです。Windows 10、ReFS、FAT / exFAT はこの経路の
+  対象外です。UNC / ネットワーク共有は `--allow-network-delete` 指定時だけ
+  同じハンドル経路を使います
+- `--allow-network-delete`（`--allow-delete` が必要）は、Windows の
+  ネットワーク共有（UNC パス / ネットワークドライブ）で通常ファイル /
+  空フォルダ削除を有効にします。共有が読み取り専用属性を返す場合は拒否し、
+  返さない場合はサーバーの ACL に従います（サーバー委任）。ネットワーク共有の
+  リンクは削除しません。検証は SMB 共有で行い、その他のリダイレクタは未検証です
 - Windows の exFAT / FAT32 では、読み取り専用ファイルを含む再帰削除が失敗し、
   読み取り専用ファイルが残ることがあります（既知の制限）。詳細は
   [USAGE.ja.md](USAGE.ja.md) §8 を参照してください
-- 通常削除は保護パス、ネットワークパス、`Unknown` を拒否し、再帰削除は警告付きで許可します
+- 通常削除は保護パス、`--allow-network-delete` なしのネットワークパス、
+  `Unknown` を拒否し、再帰削除は警告付きで許可します
 - 再帰削除は FileId を照合せず、再スキャンし、一部削除の可能性があります
 - 削除結果は成功 / 拒否 / 失敗（一部削除の可能性を含む） / 状態不明を区別します。
   状態不明を成功として表示しません
@@ -155,6 +162,7 @@ dskr /var --no-tui --json out.json --csv out.csv
 | `-t, --top N` | 表示する件数 (0 で無制限) |
 | `-s, --sort <field>[:asc\|desc]` | 並び順 (既定 `size:desc`) |
 | `--allow-delete` | TUI で確認付きの完全削除を許可 |
+| `--allow-network-delete` | Windows のネットワーク共有で通常ファイル / 空フォルダ削除を許可 (`--allow-delete` が必要) |
 | `--lang en\|ja` | 表示言語 |
 
 OS ごとの対応状況を含む全オプションは [USAGE.ja.md](USAGE.ja.md) §2 を参照して
