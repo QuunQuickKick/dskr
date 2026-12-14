@@ -1458,10 +1458,25 @@ fn remove_file_by_handle_impl(
 /// しない。
 #[cfg(windows)]
 fn remove_empty_dir_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    remove_empty_dir_by_handle_impl(path, expected, false)
+}
+
+/// `probe` feature と debug ビルド限定の空ディレクトリ削除テスト。
+#[cfg(all(windows, feature = "probe", debug_assertions))]
+pub fn remove_empty_dir_for_probe(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    remove_empty_dir_by_handle_impl(path, expected, true)
+}
+
+#[cfg(windows)]
+fn remove_empty_dir_by_handle_impl(
+    path: &Path,
+    expected: FileId,
+    allow_network: bool,
+) -> Result<(), DeleteError> {
     if !expected.is_known() {
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
-    if platform::is_network_path(path) {
+    if !allow_network && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
 
