@@ -18,13 +18,6 @@ fn is_unc(path: &Path) -> bool {
     path.as_os_str().to_string_lossy().starts_with(r"\\")
 }
 
-fn is_loopback_unc(path: &Path) -> bool {
-    let text = path.as_os_str().to_string_lossy().to_ascii_lowercase();
-    text.starts_with(r"\\localhost\")
-        || text.starts_with(r"\\127.0.0.1\")
-        || text.starts_with(r"\\[::1]\")
-}
-
 #[test]
 fn probe_path_is_read_only_and_stable() {
     let Some(path) = probe_target() else {
@@ -90,29 +83,31 @@ fn probe_path_is_read_only_and_stable() {
 }
 
 #[test]
-fn unc_probe_reports_remote_protocol() {
+fn unc_probe_records_remote_protocol_availability() {
     let Some(path) = probe_target() else {
         return;
     };
     if !is_unc(&path) {
         return;
     }
-    if is_loopback_unc(&path) {
-        println!("remote probe skipped: loopback UNC is not reliable for FileRemoteProtocolInfo");
-        return;
-    }
-    // リモート SMB では最初の FileRemoteProtocolInfo が一時的に失敗する
-    // ことがあるため、短い間隔で数回試す。
-    let mut last_remote = None;
-    for attempt in 0..3 {
-        let probe = probe_path(&path).expect("probe UNC path");
-        if probe.remote.is_some() {
-            return;
-        }
-        last_remote = Some(probe.remote);
-        if attempt < 2 {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    }
-    panic!("FileRemoteProtocolInfo is unavailable after retries: {last_remote:?}");
+    // FileRemoteProtocolInfo は SMB サーバー / Samba の実装によって
+    // 利用できないことがある。取得できないこと自体を調査結果として残す。
+    let probe = probe_path(&path).expect("probe UNC path");
+    println!(
+        "UNC remote protocol: available={} protocol={:?} error={:?}",
+        probe.remote.is_some(),
+        probe.remote.map(|r| {
+            (
+                r.label(),
+                r.protocol,
+                r.major,
+                r.minor,
+                r.revision,
+                r.flags,
+                r.structure_version,
+                r.structure_size,
+            )
+        }),
+        probe.remote_error,
+    );
 }
