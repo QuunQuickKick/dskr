@@ -218,18 +218,21 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   `remove_empty_dir_for_probe` を追加した。通常ビルドには公開せず、CLI からも
   呼べない。専用テストフォルダ内の一意なファイル / ディレクトリだけを
   `create_new` / `create_dir` で作成し、既存ファイルは上書きしない。
-- 2 つの SMB 共有で以下を確認した。
-  - OpenMediaVault / Samba / Btrfs RAID1: 64 ビット FileId、通常ファイル削除、
-    空ディレクトリ削除が成功。128 ビット FileId は利用不可。
+- 3 つの SMB 共有で以下を確認した。
+  - OpenMediaVault / Samba / Btrfs RAID1（通常共有）: 64 ビット FileId、
+    通常ファイル削除、空ディレクトリ削除が成功。128 ビット FileId は利用不可。
+    読み取り専用属性は Windows から設定できず未検証。
+  - OpenMediaVault / Samba / Btrfs RAID1（DOS 属性書き込み有効）:
+    64 ビット FileId、通常ファイル削除、空ディレクトリ削除が成功。
+    読み取り専用ファイルは `ReadOnly` で拒否された。
   - Windows 11 Pro / NTFS: 64 ビット / 128 ビット FileId、通常ファイル削除、
-    空ディレクトリ削除が成功。
-  - 両方で非空ディレクトリは `NotEmpty` で拒否された。
-  - Windows NTFS では読み取り専用ファイルが `ReadOnly` で拒否された。
-  - Samba 共有では Windows から DOS read-only 属性を設定できず
-    (`Attributes=Normal`)、読み取り専用の強制は未検証。
-- 両方で `FileRemoteProtocolInfo` は `ERROR_NOACCESS` (998) で利用できなかった。
-  ファイルシステム名は両方 `NTFS` と報告されるが、Samba の実体は Btrfs であり、
-  能力判定に使えない。
+    空ディレクトリ削除が成功。読み取り専用ファイルは `ReadOnly` で拒否。
+  - すべての共有で非空ディレクトリは `NotEmpty` で拒否された。
+- すべての共有で `FileRemoteProtocolInfo` は `ERROR_NOACCESS` (998) で
+  利用できなかった。ファイルシステム名はすべて `NTFS` と報告されるが、
+  Samba の実体は Btrfs であり、能力判定に使えない。
+- Samba の読み取り専用保証には、共有設定の「DOS 属性を書き込む」が必要である。
+  これが無効な共有は `VerifiedProfile` の対象にしない。
 - ネットワーク削除はまだ有効化していない。`--allow-network-delete` も未追加。
   `VerifiedProfile` と opt-in は別レビューで扱う。
 - 次: 共有違反 / pending delete、サーバー再起動、フェイルオーバー、共有設定

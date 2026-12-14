@@ -3,7 +3,8 @@
 ## 2026-12-14 - SMB normal-file / empty-directory deletion matrix
 
 - Environment: Windows 11 Pro + NTFS SMB share `<ntfs-share>`;
-  OpenMediaVault / Samba + Btrfs RAID1 SMB share `<samba-share>`;
+  OpenMediaVault / Samba + Btrfs RAID1 SMB shares `<samba-share>` and
+  `<samba-dos-share>` (the latter with SMB DOS attribute writing enabled);
   Windows 11 client build 26300, x86_64
 - Privilege: standard user
 - dskr: 0.7.6, branch `feature/network-delete-probe` at `afd0a07`
@@ -17,28 +18,34 @@
   | Share | FileId64 | FileId128 | remote protocol | normal file | empty dir | non-empty dir | read-only file |
   |---|---|---|---|---|---|---|---|
   | `<samba-share>` | available | unavailable | unavailable (998) | deleted | deleted | refused (`NotEmpty`) | skipped (attribute not applied) |
+  | `<samba-dos-share>` | available | unavailable | unavailable (998) | deleted | deleted | refused (`NotEmpty`) | refused (`ReadOnly`) |
   | `<ntfs-share>` | available | available | unavailable (998) | deleted | deleted | refused (`NotEmpty`) | refused (`ReadOnly`) |
 
 - Details:
   - The delete probes created uniquely named files / directories only in the
     designated test directory and removed them through the feature-gated probe.
-    Existing fixtures (`normal-file.txt`, `empty-dir`, `nested`) were unchanged.
+    Existing fixtures in the two prepared shares were unchanged. The
+    DOS-attribute share was empty, so a dedicated test directory was created.
   - The probes never touched another share.
   - On the Windows NTFS share, the 128-bit FileId was available and its lower
-    64 bits matched the 64-bit index. On the Samba share, `FileIdInfo` was
+    64 bits matched the 64-bit index. On both Samba shares, `FileIdInfo` was
     unavailable.
-  - `FileRemoteProtocolInfo` was unavailable with `ERROR_NOACCESS` (998) on both
-    shares.
-  - Both shares reported the filesystem name as `NTFS`; the Samba backend is
+  - `FileRemoteProtocolInfo` was unavailable with `ERROR_NOACCESS` (998) on all
+    three shares.
+  - All shares reported the filesystem name as `NTFS`; the Samba backend is
     Btrfs, so the filesystem name is not a reliable capability signal.
-  - On the Samba share, Windows could not apply the DOS read-only attribute
-    (`Attributes=Normal` after setting it), so read-only enforcement there is
-    unverified. The Windows NTFS share reported `ReadOnly, Archive` and the
-    probe refused the deletion.
+  - On the Samba share without DOS attribute writing, Windows could not apply
+    the DOS read-only attribute (`Attributes=Normal` after setting it), so
+    read-only enforcement was skipped. On the Samba share with DOS attribute
+    writing enabled, the attribute was applied and the probe refused the
+    deletion with `ReadOnly`. The Windows NTFS share also refused with
+    `ReadOnly`.
 - Limitations:
   - One normal file / one empty directory per share.
   - Sharing conflicts, pending delete, server-side Samba restart, failover, and
     share reconfiguration were not tested.
+  - A Samba `VerifiedProfile` must require DOS attribute writing for read-only
+    enforcement; the non-DOS share is not sufficient.
   - `VerifiedProfile` and a network-delete opt-in are not implemented; network
     deletion remains disabled.
 - Host names, user names, share paths, and FileId values are not recorded.
