@@ -161,6 +161,15 @@ form is lowercase). There are no quotes or inline comments. Unknown keys,
 duplicate keys, invalid values and malformed lines are startup errors (exit
 code 1).
 
+Keys before the first `[path ...]` section are global defaults. A section starts
+with `[path <absolute path>]` and applies to scans whose root is that path or a
+descendant of it. The path must be absolute. Matching uses a lexical absolute
+path with `.` / `..` removed and does not resolve symbolic links; Windows
+comparison is case-insensitive and normalizes `/`, `\` and `\\?\` prefixes,
+while Unix comparison is case-sensitive. Duplicate sections for the same
+normalized path are errors. Mapped drive letters, aliases and symbolic links are
+not resolved, so write the path in the same form as the scan target.
+
 ```text
 # ~/.config/dskr/config
 load = low
@@ -170,6 +179,14 @@ lang = en
 units = iec
 color = auto
 sort = size:desc
+
+[path /mnt/nas]
+profile = network
+metric = auto
+
+[path C:\Users\<user>\projects]
+load = normal
+color = always
 ```
 
 | Key | Values | Notes |
@@ -183,15 +200,17 @@ sort = size:desc
 | `color` | `auto` / `always` / `never` | Same as `--color` |
 | `sort` | `size` / `name` / `count` / `mtime` with optional `:asc` or `:desc` | Same as `--sort` |
 
-Precedence is **CLI > configuration file > built-in default**. Only values
-explicitly passed on the command line override the file; for `lang`, the
-precedence is CLI > configuration file > `DSKR_LANG` / `LC_ALL` /
+Precedence is **CLI > matching path sections > global config > built-in
+default**. Only values explicitly passed on the command line override the file.
+When multiple path sections match the scan root, broader sections apply first
+and the most specific section wins for each key. For `lang`, precedence is
+CLI > matching path sections > global config > `DSKR_LANG` / `LC_ALL` /
 `LC_MESSAGES` / `LANG` / OS settings.
 
 Safety-related options (`allow-delete`, `allow-network-delete`,
-`allow-recursive-delete`) cannot be set in the configuration file and are
-rejected as errors. The file cannot enable deletion or bypass any safety
-check. Path-specific settings are not supported yet.
+`allow-recursive-delete`) cannot be set in the configuration file, including
+inside path sections, and are rejected as errors. The file cannot enable
+deletion or bypass any safety check.
 
 ### 2.4 OS-specific features and paths
 
