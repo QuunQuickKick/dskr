@@ -66,6 +66,8 @@ pub struct DeleteTarget {
     pub expected: FileId,
     /// 走査時にリンク / リパースポイントだったか。
     pub expected_link_like: bool,
+    /// 走査時に記録した親ディレクトリの FileId。`None` は親の照合を行わない。
+    pub parent_expected: Option<FileId>,
     pub bytes: u64,
     pub files: u64,
     pub dirs: u64,
@@ -861,6 +863,11 @@ impl App {
         let path = self.path_of(idx);
         let expected = t.id(idx);
         let expected_link_like = t.id_link_like(idx);
+        let parent_expected = if n.parent == u32::MAX {
+            None
+        } else {
+            Some(t.id(n.parent))
+        };
         #[cfg(not(windows))]
         let has_children = !t.children(idx).is_empty();
 
@@ -957,6 +964,7 @@ impl App {
                 kind: recorded_kind,
                 expected,
                 expected_link_like,
+                parent_expected,
                 bytes,
                 files,
                 dirs,
@@ -984,6 +992,7 @@ impl App {
                 kind: recorded_kind,
                 expected,
                 expected_link_like,
+                parent_expected,
                 bytes,
                 files,
                 dirs,
@@ -1000,12 +1009,13 @@ impl App {
             self.mode = Mode::ConfirmDelete;
             return;
         }
-        let kind = match delete::check_target(
+        let kind = match delete::check_target_with_parent(
             &path,
             recorded_kind,
             expected,
             expected_link_like,
             through_link,
+            parent_expected,
         ) {
             Ok(kind) => kind,
             Err(e) => {
@@ -1029,6 +1039,7 @@ impl App {
             kind,
             expected,
             expected_link_like,
+            parent_expected,
             bytes,
             files,
             dirs,
@@ -1232,12 +1243,13 @@ impl App {
             ));
             return;
         }
-        match delete::remove_target(
+        match delete::remove_target_with_parent(
             &target.path,
             target.kind,
             target.expected,
             target.expected_link_like,
             through_link,
+            target.parent_expected,
         ) {
             Ok(()) => {
                 let needs_shared_rescan = self.outcome.as_ref().is_some_and(|out| {
@@ -2116,6 +2128,12 @@ mod tests {
             .expect("ディレクトリシンボリックリンクを作成できる");
 
         let mut tree = Tree::with_root(dir.path().as_os_str(), 0);
+        let root_md = std::fs::symlink_metadata(dir.path()).unwrap();
+        tree.set_id(
+            0,
+            platform::file_id(&root_md, dir.path(), false).unwrap(),
+            false,
+        );
         let link_idx = tree
             .push_child_capped(0, OsStr::new("link"), Node::dir(0, 1, 0), 100)
             .unwrap();
@@ -2176,6 +2194,12 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
         let mut tree = Tree::with_root(dir.path().as_os_str(), 0);
+        let root_md = std::fs::symlink_metadata(dir.path()).unwrap();
+        tree.set_id(
+            0,
+            platform::file_id(&root_md, dir.path(), false).unwrap(),
+            false,
+        );
         let link_idx = tree
             .push_child_capped(0, OsStr::new("link"), Node::dir(0, 1, 0), 100)
             .unwrap();
@@ -2245,6 +2269,12 @@ mod tests {
             .push_child_capped(0, OsStr::new("f2"), Node::file(0, 1, 0, 1, 0), 100)
             .unwrap();
         tree.aggregate();
+        let root_md = std::fs::symlink_metadata(dir.path()).unwrap();
+        tree.set_id(
+            0,
+            platform::file_id(&root_md, dir.path(), false).unwrap(),
+            false,
+        );
         for (idx, path) in [(n1, &f1), (n2, &f2)] {
             let md = std::fs::symlink_metadata(path).unwrap();
             tree.set_id(idx, platform::file_id(&md, path, false).unwrap(), false);
@@ -2347,6 +2377,7 @@ mod tests {
             kind: NodeKind::File,
             expected: app.tree().unwrap().id(inside_idx),
             expected_link_like: false,
+            parent_expected: None,
             bytes: 100,
             files: 1,
             dirs: 0,
@@ -2805,6 +2836,7 @@ mod tests {
             kind: NodeKind::Dir,
             expected: FileId::UNKNOWN,
             expected_link_like: false,
+            parent_expected: None,
             bytes: 100,
             files: 0,
             dirs: 0,

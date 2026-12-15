@@ -1,5 +1,55 @@
 # Windows
 
+## 2026-12-14 - Non-NTFS deletion and parent identity (Phase C/D)
+
+- Environment: Windows 11 Home, build 26300, x86_64
+- Privilege: elevated (VHDX setup / teardown)
+- dskr: 0.7.6, branch `feature/delete-capability-phase1-2` at `14fa811`
+- Command:
+  `scripts\test-windows-filesystems.ps1 -FileSystems exFAT,FAT32 -ClusterKB 0 -Force -SkipBuild -SkipTests`
+- Volumes: temporary VHDX; test root `<test-volume>:\dskr-test`
+- Result summary: `PASS: 6  FAIL: 0  SKIP: 1`
+
+  | FS | Cluster | FileId (file / dir) | Parent-aware empty dir | Wrong parent | Non-NTFS file delete | Volume tests | Windows harness |
+  |---|---|---:|---|---|---|---|---|
+  | exFAT | 32768 B | available | OK (deleted) | refused | refused | 9 / 9 PASS | 33 PASS / 0 FAIL / 4 SKIP |
+  | FAT32 | 4096 B | available | OK (deleted) | refused | refused | 9 / 9 PASS | 33 PASS / 0 FAIL / 4 SKIP |
+
+- Volume test details:
+  - `allocation_matches_cluster_rounding_for_non_ntfs`: PASS on both.
+  - `file_id_is_stable_when_available`: PASS on both.
+  - `empty_directory_outcome_is_consistent`: PASS (deleted) on both. FileId was
+    available, so success was required.
+  - `empty_directory_with_parent_identity_is_consistent`: PASS (deleted) on
+    both. FileId and parent identity were available, so success was required.
+  - `wrong_parent_identity_is_refused_on_test_volume`: PASS on both.
+  - `normal_file_deletion_is_refused_on_non_ntfs`: PASS on both.
+  - `normal_file_deletion_with_parent_is_refused_on_non_ntfs`: PASS on both.
+  - `remove_tree_deletes_nested_directory_on_test_volume`: PASS on both.
+  - `remove_tree_read_only_file_behavior_on_test_volume`: PASS; the read-only
+    recursive delete returned `PermissionDenied` on both, as expected for
+    non-NTFS.
+- Windows harness details:
+  - The package zip was present and passed content, SHA-256, version, and
+    documentation checks.
+  - Locale, JSON schema, CSV, Markdown, HTML, long-path, and headless
+    `--allow-delete` checks passed on both filesystems.
+  - Four harness checks were skipped per filesystem: cargo test (`-SkipTests`),
+    package build (`-SkipBuild`), junction creation (not supported on non-NTFS),
+    and UNC (`-SkipUnc`).
+  - The earlier run without the package zip reported two package-precheck
+    failures. After building `dist\dskr-0.7.6-windows-x86_64.zip`, the rerun
+    completed with 0 failures.
+- Limitations:
+  - ReFS was not tested; this edition/environment does not provide a supported
+    ReFS test volume.
+  - The TUI-level parent check on non-NTFS was not exercised. The direct delete
+    API and the non-interactive Windows harness were tested.
+  - Junction creation was skipped because the test volumes were non-NTFS.
+- Logs are under `%TEMP%\dskr-harness` and are not committed. Drive letters,
+  volume serials, FileIds, host names, user names, and absolute paths are not
+  recorded in this document.
+
 ## 2026-12-13 - Phase 1 native directory enumeration (v0.7.5)
 
 - Environment: Windows 11 Home, build 26300, x86_64 / 12 logical processors /

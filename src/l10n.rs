@@ -50,6 +50,14 @@ pub fn delete_error_message(locale: Locale, path: &Path, error: &DeleteError) ->
                 format!("Deletion failed (the item was not deleted): {target}: {reason}")
             }
         },
+        DeleteState::PendingDelete => match locale {
+            Locale::Ja => {
+                format!("削除は保留中です。再走査してください: {target}: {reason}")
+            }
+            Locale::En => {
+                format!("Deletion is pending. Rescan: {target}: {reason}")
+            }
+        },
         DeleteState::Partial => match locale {
             Locale::Ja => format!("一部のみ削除されました。再走査してください: {target}: {reason}"),
             Locale::En => format!("Only part was deleted. Rescan: {target}: {reason}"),
@@ -283,6 +291,13 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
             "The file identity was not captured during the scan (including network filesystems); deletion was aborted"
                 .into()
         }
+        DeleteReason::NetworkDeleteDisabled => {
+            "Network deletion is disabled in this version".into()
+        }
+        DeleteReason::CapabilityUnavailable => {
+            "Deletion capability cannot be verified in this environment; deletion was aborted"
+                .into()
+        }
         DeleteReason::FileIdUnavailable => {
             "The file identity of the target cannot be obtained; deletion was aborted".into()
         }
@@ -318,6 +333,20 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
             format!("Cannot make the path absolute: {}", source.message())
         }
         DeleteReason::ProtectedNormalizeFailed => "Cannot normalize the path".into(),
+        DeleteReason::ParentIdentityMissing => {
+            "The parent directory identity was not captured; deletion was aborted".into()
+        }
+        DeleteReason::ParentIdentityMismatch => {
+            "The parent directory has been replaced since the scan (deletion was aborted)".into()
+        }
+        DeleteReason::ParentHandleUnavailable { source } => format!(
+            "Cannot obtain a handle for the parent directory; deletion was aborted: {}",
+            source.message()
+        ),
+        DeleteReason::ParentInfoUnavailable { source } => format!(
+            "Cannot obtain information for the parent directory; deletion was aborted: {}",
+            source.message()
+        ),
         DeleteReason::KindNotDir => "The target is no longer a directory".into(),
         DeleteReason::KindNotFile => {
             "The target has become a directory (deletion was aborted)".into()
@@ -455,6 +484,9 @@ fn en_status_detail(detail: DeleteStatusDetail) -> &'static str {
         DeleteStatusDetail::KindChanged => "The target's kind has changed",
         DeleteStatusDetail::SameFileId => {
             "The same FileId is still present (another handle may be open)"
+        }
+        DeleteStatusDetail::PendingDelete => {
+            "The deletion is pending, or another handle may be open"
         }
         DeleteStatusDetail::ReplacedFileId => "It has been replaced with a different FileId",
         DeleteStatusDetail::FileIdUnavailable => "The FileId cannot be obtained",
@@ -915,6 +947,8 @@ mod tests {
         let cases = vec![
             (DeleteReason::ThroughLink, "through a link"),
             (DeleteReason::ScanFileIdMissing, "file identity"),
+            (DeleteReason::NetworkDeleteDisabled, "Network deletion"),
+            (DeleteReason::CapabilityUnavailable, "capability"),
             (DeleteReason::Replaced, "replaced"),
             (DeleteReason::NotEmpty, "not empty"),
             (
@@ -932,6 +966,8 @@ mod tests {
             (DeleteReason::ReadOnly, "Read-only"),
             (DeleteReason::ReadOnlyFilesystem, "read-only filesystem"),
             (DeleteReason::ReparseInDirPath, "reparse points"),
+            (DeleteReason::ParentIdentityMissing, "parent directory"),
+            (DeleteReason::ParentIdentityMismatch, "parent directory"),
             (
                 DeleteReason::DeleteStatusUnknown {
                     detail: DeleteStatusDetail::SameFileId,
@@ -975,6 +1011,13 @@ mod tests {
         let unknown = DeleteError::Unknown(DeleteReason::ThroughLink);
         let message = delete_error_message(Locale::En, path, &unknown);
         assert!(message.contains("Rescan"), "{message}");
+
+        let pending = DeleteError::Unknown(DeleteReason::DeleteStatusUnknown {
+            detail: DeleteStatusDetail::PendingDelete,
+        });
+        let message = delete_error_message(Locale::En, path, &pending);
+        assert!(message.contains("Deletion is pending"), "{message}");
+        assert!(message.contains("another handle"), "{message}");
     }
 
     #[test]

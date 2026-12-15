@@ -61,7 +61,7 @@ src/
 ├── main.rs          # エントリ、CLI と TUI/ヘッドレスの振り分け
 ├── lib.rs           # 統合テスト用の公開モジュール
 ├── cli.rs           # clap による引数定義
-├── delete.rs        # 削除前の ID 検証 (Windows 11 は通常ファイル/リンクを同一ハンドルで検証)
+├── delete.rs        # 削除前の検証。delete/capability.rs に能力モデル
 ├── path.rs          # パス種別判定 (UNC)、glob、表示短縮
 ├── format.rs        # サイズ単位 (IEC/SI・自動/固定)・件数の表記
 ├── sort.rs          # ソート種類/方向の共通ロジック
@@ -561,4 +561,6 @@ Linux のジョブでは、musl ターゲットの依存グラフ、MSRV 1.85 �
 - [AGENTS.md](AGENTS.md): コントリビューターとエージェント向けのリポジトリ規約
 - [docs/recursive-delete.md](docs/recursive-delete.md): 再帰削除の安全設計
   (0.7.0 / R1)
+- [docs/network-delete-design.md](docs/network-delete-design.md): ネットワーク
+  削除の脅威モデルと Phase 0 の保証条件
 - [CHANGELOG.md](CHANGELOG.md): 変更履歴

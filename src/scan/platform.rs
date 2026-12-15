@@ -1337,6 +1337,68 @@ pub fn drive_is_remote(_drive: u8) -> bool {
     false
 }
 
+/// パスがネットワーク上 (UNC / ネットワークドライブ) を指すか。
+///
+/// 実際の共有へアクセスせず、パスの形とドライブ種別だけで判定する。
+/// `\\?\UNC\...` と `\\?\C:\...` を区別する。
+#[cfg(windows)]
+pub fn is_network_path(path: &Path) -> bool {
+    let text = path.as_os_str().to_string_lossy();
+    let text = text.as_ref();
+    if text.starts_with(r"\\?\UNC\") || text.starts_with(r"\\.\") {
+        return true;
+    }
+    if text.starts_with(r"\\") && !text.starts_with(r"\\?\") {
+        return true;
+    }
+    let text = text.strip_prefix(r"\\?\").unwrap_or(text);
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' {
+        return drive_is_remote(bytes[0]);
+    }
+    false
+}
+
+/// パスが属するファイルシステム名を取得する (Windows)。
+///
+/// ローカルの能力選択にだけ使う。ネットワーク上では呼び出さない。
+/// 取得できない場合は `None` を返し、呼び出し側が既存の経路を維持する。
+#[cfg(windows)]
+pub fn filesystem_name(path: &Path) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+
+    const VOLUME_PATH_MAX: usize = 1024;
+    let wide = to_wide(path);
+    let mut root = [0u16; VOLUME_PATH_MAX];
+    let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
+    if ok == 0 {
+        return None;
+    }
+
+    let mut flags = 0u32;
+    let mut fs_name = [0u16; 64];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            fs_name.as_mut_ptr(),
+            fs_name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = fs_name
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(fs_name.len());
+    Some(String::from_utf16_lossy(&fs_name[..len]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1347,6 +1409,14 @@ mod tests {
         assert!(is_hidden_name(OsStr::new(".git")));
         assert!(!is_hidden_name(OsStr::new("env")));
         assert!(!is_hidden_name(OsStr::new("a.env")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_paths_are_recognized_without_access() {
+        assert!(is_network_path(Path::new(r"\\server\share\file")));
+        assert!(is_network_path(Path::new(r"\\?\UNC\server\share\file")));
+        assert!(!is_network_path(Path::new("relative")));
     }
 
     #[cfg(unix)]

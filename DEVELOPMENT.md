@@ -61,7 +61,7 @@ src/
 ├── main.rs          # entry point, CLI and TUI/headless dispatch
 ├── lib.rs           # public modules for integration tests
 ├── cli.rs           # clap argument definitions
-├── delete.rs        # pre-deletion identity verification (Windows 11 verifies regular files/links on the same handle)
+├── delete.rs        # pre-deletion verification; delete/capability.rs holds the capability model
 ├── path.rs          # path-kind detection (UNC), glob, display shortening
 ├── format.rs        # size units (IEC/SI, auto/fixed) and count formatting
 ├── sort.rs          # shared sort field/direction logic
@@ -571,4 +571,6 @@ musl binary (`sendto` / `recvfrom` from musl libc are allowed).
 - [AGENTS.md](AGENTS.md): repository rules for contributors and agents
 - [docs/recursive-delete.md](docs/recursive-delete.md): recursive deletion
   safety design (0.7.0, R1, Japanese)
+- [docs/network-delete-design.md](docs/network-delete-design.md): network
+  deletion threat model and Phase 0 guarantees (Japanese)
 - [CHANGELOG.md](CHANGELOG.md): release history (Japanese)
