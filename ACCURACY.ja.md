@@ -6,7 +6,7 @@
 > English: [ACCURACY.md](ACCURACY.md) · 概要: [README.ja.md](README.ja.md) ·
 > 使い方: [USAGE.ja.md](USAGE.ja.md)
 
-対象バージョン: 0.7.6
+対象バージョン: 0.7.7
 
 ## 1. 2つのサイズ
 
@@ -193,7 +193,7 @@ JSON の例:
 ```json
 {
   "schema_version": 4,
-  "dskr_version": "0.7.6",
+  "dskr_version": "0.7.7",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
   "root_kind": "unc",
@@ -632,7 +632,7 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
 - CI: Run `46108609825` 成功 (Linux / macOS / Windows、MSRV、パッケージ、
   Linux マウントテスト)。Windows の pending delete テストも成功しました。
 
-## 20. 0.7.6 の削除安全性（Phase 0〜2）
+## 20. 0.7.7 の削除安全性（Phase 0〜2）
 
 - 識別情報の「取得可能性」（API が値を返したか）と「信頼」（同一性の根拠に
   使ってよいか）を分離しました。値を取得できただけでは削除を許可しません。
@@ -661,7 +661,7 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   非 NTFS の VHDX 再実行は `PASS: 6 FAIL: 0 SKIP: 1` で、各ファイルシステムの
   ボリュームテスト 9 / 9、Windows ハーネスの非 SKIP 33 / 33 が成功しました。
 
-## 21. 0.7.6 の能力スコープと対象単位 UI（Phase G）
+## 21. 0.7.7 の能力スコープと対象単位 UI（Phase G）
 
 - `--profile network` は性能設定です。ローカルルートの ID 収集や削除を
   それだけで無効にしません。実際のネットワークルート（Windows の UNC /
@@ -680,7 +680,7 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   ください。
 - 検証: 単体 354 件 + 統合テスト、fmt、clippy lib/bins。
 
-## 22. 0.7.6 のサーバー委任ネットワーク削除（Phase I）
+## 22. 0.7.7 のサーバー委任ネットワーク削除（Phase I）
 
 - `--allow-network-delete`（`--allow-delete` が必要）は、Windows の UNC /
   ネットワークドライブで通常ファイル / 空フォルダ削除を明示的に許可する
