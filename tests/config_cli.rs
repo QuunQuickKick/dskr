@@ -132,6 +132,41 @@ fn explicit_missing_config_file_is_an_error() {
 }
 
 #[test]
+fn path_section_applies_to_scan_root_and_cli_overrides() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let config = write_config(
+        dir.path(),
+        &format!("lang = en\n[path {}]\nlang = ja\n", dir.path().display()),
+    );
+    let config_arg = config.to_string_lossy().into_owned();
+    let missing_arg = missing.to_string_lossy().into_owned();
+
+    let out = run_raw(
+        &[("DSKR_LANG", "en")],
+        &["--config", &config_arg, "--no-tui", &missing_arg],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", dump(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("パスを参照できません"), "{stderr}");
+
+    let out = run_raw(
+        &[("DSKR_LANG", "ja")],
+        &[
+            "--config",
+            &config_arg,
+            "--lang",
+            "en",
+            "--no-tui",
+            &missing_arg,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", dump(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Cannot inspect the path"), "{stderr}");
+}
+
+#[test]
 fn config_and_no_config_conflict() {
     let dir = tempdir().unwrap();
     let root_arg = dir.path().to_string_lossy().into_owned();

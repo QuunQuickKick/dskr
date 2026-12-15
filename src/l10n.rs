@@ -609,6 +609,15 @@ fn en_config_error(error: &crate::config::ConfigError) -> String {
             source.message()
         ),
         ConfigErrorKind::InvalidLine => format!("Invalid config syntax at {location}"),
+        ConfigErrorKind::InvalidSection { value } => {
+            format!("Invalid config section at {location} ({value})")
+        }
+        ConfigErrorKind::InvalidPath { value } => {
+            format!("Config path is not absolute at {location} ({value})")
+        }
+        ConfigErrorKind::DuplicateSection { path } => {
+            format!("Duplicate config path section at {location} ({path})")
+        }
         ConfigErrorKind::MissingValue { key } => {
             format!("Missing config value at {location} ({key})")
         }
