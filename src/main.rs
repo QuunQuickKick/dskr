@@ -136,8 +136,8 @@ fn main() -> ExitCode {
     // 通常の引数解釈の唯一の正は clap であり、pre-scan はここでしか使わない。
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let (help_locale, pre_scan_invalid) = locale::locale_for_help(&args);
-    let cli = match cli::try_parse_with(help_locale) {
-        Ok(cli) => cli,
+    let (mut cli, matches) = match cli::try_parse_with_matches(help_locale) {
+        Ok(parsed) => parsed,
         Err(e) => {
             // help / version を表示する場合に限り、pre-scan の DSKR_LANG 警告を出す。
             // 警告は stderr、help / version は stdout。順序は保証しない。
@@ -150,7 +150,25 @@ fn main() -> ExitCode {
         }
     };
 
-    // 通常実行の Locale。`--lang` が指定されている場合は下位候補を評価しないため、
+    // 設定ファイルのエラー表示に使う Locale。設定の lang はまだ適用していない。
+    let pre_config_locale = match cli.lang {
+        Some(lang) => Locale::from(lang),
+        None => locale::resolve_from_env(locale::os_locale()).locale,
+    };
+    let config = match dskr::config::load_for_cli(&cli) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!(
+                "dskr: {}",
+                dskr::l10n::config_error_message(pre_config_locale, &error)
+            );
+            return ExitCode::from(1);
+        }
+    };
+    dskr::config::apply_to_cli(&mut cli, &matches, &config);
+
+    // 通常実行の Locale。CLI > 設定ファイル > 環境 / OS。
+    // `--lang` が指定されている場合は下位候補を評価しないため、
     // DSKR_LANG の警告も出さない。
     let (locale, invalid_dskr_lang) = match cli.lang {
         Some(lang) => (Locale::from(lang), None),

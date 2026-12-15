@@ -21,6 +21,10 @@
   警告を表示します。
 - Windows のネットワーク調査用プローブ（読み取り専用 / 削除）を `probe`
   feature と debug ビルド限定で追加しました。通常ビルド・CLI には公開しません。
+- `--config FILE` / `--no-config` とユーザー既定値の設定ファイルを追加しました。
+  `load` / `profile` / `metric` / `lang` / `units` / `unit` / `color` / `sort` を
+  `key = value` 形式で記述し、CLI > 設定ファイル > 組み込み既定値の順で適用します。
+  削除の許可など安全系オプションは設定ファイルで指定できません。
 
 ### 変更
 

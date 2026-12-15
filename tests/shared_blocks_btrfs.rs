@@ -239,6 +239,7 @@ fn btrfs_cli_shared_once_metric_is_exact() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_dskr"))
         .arg(dir.path())
         .args([
+            "--no-config",
             "--no-tui",
             "--shared-blocks",
             "--metric",

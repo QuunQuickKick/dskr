@@ -26,6 +26,8 @@ fn run(args: &[&str]) -> Output {
 
 fn run_with(env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(dskr());
+    // 利用者の既定設定ファイルでテスト結果が変わらないようにする。
+    command.arg("--no-config");
     command.args(args);
     for (key, value) in env {
         command.env(key, value);
@@ -37,7 +39,7 @@ fn run_with(env: &[(&str, &str)], args: &[&str]) -> Output {
 /// 明示して設定する (テストプロセス全体の環境変数は書き換えない)。
 fn run_locale(env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(dskr());
-    command.args(args).env_clear();
+    command.arg("--no-config").args(args).env_clear();
     if cfg!(windows) {
         // Windows では子プロセスの起動に必要な最小限の変数を明示する。
         command.env(

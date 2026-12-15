@@ -164,6 +164,8 @@ dskr /var --no-tui --json out.json --csv out.csv
 | `--allow-delete` | TUI で確認付きの完全削除を許可 |
 | `--allow-network-delete` | Windows のネットワーク共有で通常ファイル / 空フォルダ削除を許可 (`--allow-delete` が必要) |
 | `--lang en\|ja` | 表示言語 |
+| `--config FILE` | 設定ファイルからユーザー既定値を読み込む |
+| `--no-config` | 設定ファイルを読み込まない |
 
 OS ごとの対応状況を含む全オプションは [USAGE.ja.md](USAGE.ja.md) §2 を参照して
 ください。

@@ -163,6 +163,8 @@ See [USAGE.md](USAGE.md) §8 for the full rules.
 | `--allow-delete` | Allow confirmed, permanent deletion in the TUI only |
 | `--allow-network-delete` | Allow normal-file / empty-folder deletion on Windows network shares (requires `--allow-delete`) |
 | `--lang en\|ja` | Display language |
+| `--config FILE` | Load user defaults from a configuration file |
+| `--no-config` | Do not load any configuration file |
 
 See [USAGE.md](USAGE.md) §2 for the full option matrix and per-OS support.
 
