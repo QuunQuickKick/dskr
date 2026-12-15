@@ -3,6 +3,7 @@
 //! `DSKR_DELETE_PROBE_DIR` に指定した専用テストフォルダ内で、一意な
 //! 一時ファイルを作成し、ハンドルベースの削除だけを試す。通常ビルドには
 //! 公開されない。opt-in なし / ありの公開削除経路も同じフォルダで検証する。
+//! 共有違反と pending delete（別ハンドルが開いている状態）も確認する。
 //! 出力には共有パスや FileId の実値を含めない。
 
 #![cfg(all(windows, feature = "probe", debug_assertions))]
@@ -10,17 +11,22 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dskr::delete::{
     remove_empty_dir_for_probe, remove_file_for_probe, remove_target_with_options, DeleteError,
+    DeleteState,
 };
 use dskr::scan::engine::{Control, EngineConfig, Progress};
 use dskr::scan::node::{FileId, NodeKind};
 use dskr::scan::{platform, run, MAX_NODES_DEFAULT};
+
+const FILE_SHARE_READ: u32 = 0x1;
+const FILE_SHARE_WRITE: u32 = 0x2;
+const FILE_SHARE_DELETE: u32 = 0x4;
 
 fn probe_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("DSKR_DELETE_PROBE_DIR").map(PathBuf::from)?;
@@ -351,4 +357,96 @@ fn scanned_identity_deletes_on_probe_volume() {
             );
         }
     }
+}
+
+/// 別ハンドルが削除を許可しない共有モードで開いているとき、削除を拒否する。
+#[test]
+fn sharing_violation_refuses_delete_and_keeps_file() {
+    let Some(dir) = probe_dir() else {
+        return;
+    };
+    let file = dir.join(unique_name());
+    fs::write(&file, b"dskr").expect("create probe file");
+
+    let holder = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&file)
+        .expect("open probe file without delete sharing");
+
+    let md = fs::symlink_metadata(&file).expect("metadata");
+    let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+    let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
+    let result =
+        remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, true);
+    println!("SMB sharing-violation delete probe: {}", describe(&result));
+
+    match &result {
+        Err(e) => assert_eq!(
+            e.state(),
+            DeleteState::Refused,
+            "共有違反は拒否される: {}",
+            describe(&result)
+        ),
+        Ok(()) => panic!("共有違反のファイルが削除されました"),
+    }
+    assert!(file.exists(), "拒否されたのにファイルが消えています");
+
+    drop(holder);
+    let _ = fs::remove_file(&file);
+}
+
+/// 別ハンドルが削除を許可して開いているとき、パスが残っているのに成功と
+/// 扱わない。ハンドルを閉じた後に削除が完了することを確認する。
+///
+/// サーバーが名前を即時に外すセマンティクスでは、成功かつパス不在になる。
+/// どちらの場合も「成功なのにパスが残る」状態を許さない。
+#[test]
+fn pending_delete_is_not_reported_while_path_remains() {
+    let Some(dir) = probe_dir() else {
+        return;
+    };
+    let file = dir.join(unique_name());
+    fs::write(&file, b"dskr").expect("create probe file");
+
+    let holder = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(&file)
+        .expect("open probe file with delete sharing");
+
+    let md = fs::symlink_metadata(&file).expect("metadata");
+    let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+    let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
+    let result =
+        remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, true);
+    println!("SMB pending-delete probe: {}", describe(&result));
+
+    match &result {
+        Ok(()) => assert!(
+            !file.exists(),
+            "成功を返したのに削除保留中のパスが残っています"
+        ),
+        Err(e) => assert!(
+            matches!(e.state(), DeleteState::PendingDelete | DeleteState::Unknown),
+            "pending delete は成功扱いせず Unknown 側にする: {}",
+            describe(&result)
+        ),
+    }
+
+    drop(holder);
+    let mut gone = false;
+    for _ in 0..100 {
+        if !file.exists() {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !gone {
+        let _ = fs::remove_file(&file);
+    }
+    assert!(gone, "ハンドル解放後に pending delete が完了しませんでした");
 }
