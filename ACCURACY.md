@@ -455,9 +455,10 @@ This is a best-effort check so that pending delete is not treated as success; it
 does not completely eliminate TOCTOU.
 
 The regular-file path excludes hard links, read-only files, links / reparse
-points, directories, and non-NTFS filesystems. Windows 10, ReFS, FAT / exFAT,
-and UNC / network filesystems are not verified. Normal Windows directories and
-non-Windows links keep the existing path-based path.
+points, directories, and non-NTFS filesystems. Windows 10, ReFS, and FAT / exFAT
+are not verified. UNC / network shares are verified with the same handle path
+only when `--allow-network-delete` is specified (see §22). Normal Windows
+directories and non-Windows links keep the existing path-based path.
 
 ### Windows 11 handle-based deletion of links / junctions
 
@@ -510,8 +511,9 @@ TOCTOU.
 attribute. Volume mount points are not individually verified. Only the reparse
 point itself is deleted; the target volume and contents are not deleted.
 
-Windows 10, ReFS, FAT / exFAT, and UNC / network filesystems are not verified.
-Special files not recorded as Windows links keep the existing path-based path.
+Windows 10, ReFS, and FAT / exFAT are not verified. UNC / network shares are not
+deleted as link nodes. Special files not recorded as Windows links keep the
+existing path-based path.
 
 ### Scope of normal directory deletion
 
@@ -704,3 +706,53 @@ deep hierarchies does not occur.
   clippy lib/bins. The non-NTFS VHDX rerun reported `PASS: 6 FAIL: 0 SKIP: 1`;
   each filesystem passed 9 / 9 volume tests and 33 / 33 non-skipped Windows
   harness checks.
+
+## 21. Capability scope and per-target UI in 0.7.6 (Phase G)
+
+- `--profile network` is a performance setting. It no longer suppresses
+  identity collection or deletion on a local root. Actual network roots
+  (Windows UNC / mapped drives) and Unix per-volume `FsClass` classification
+  determine deletion capability.
+- The app evaluates `DeleteCapabilities::for_target` at delete time and blocks
+  per target. `NetworkRoot` is used for actual network paths;
+  `CapabilityUnavailable` is used for unknown / unverified filesystems.
+- The session-level `delete_blocked_reason` remains only for root links and
+  roots containing `..`, not for network profiles.
+- The TUI displays the per-target reason; confirmation cannot override it.
+- The tree does not store per-node capability yet. The current check is
+  path-based at delete time; a Tree-side scope cache is deferred until network
+  profiles are enabled.
+- Network deletion remains disabled by default; see §22 for the explicit
+  `--allow-network-delete` opt-in.
+- Verification: 354 unit tests plus integration tests; fmt and clippy
+  lib/bins.
+
+## 22. Server-enforced network deletion in 0.7.6 (Phase I)
+
+- `--allow-network-delete` (requires `--allow-delete`) is the explicit opt-in
+  for normal file / empty-directory deletion on Windows UNC paths and network
+  drives. Without it, network deletion stays refused and identity collection is
+  skipped for the network root.
+- The trust state is `IdentityTrust::ServerEnforced`. The existing NTFS /
+  read-only / hard-link checks are still applied on the opened handle. The
+  difference from `LocalVerified` is that a share which does not expose the
+  read-only attribute is allowed to proceed under the server-side ACLs.
+- Before deletion, the target is opened with a deletion handle and re-verified
+  on the same handle (FileId, kind, attributes, hard-link count, filesystem).
+  The delete disposition is set on that handle, and after `CloseHandle` a new
+  lookup confirms the target is gone. Path-based fallback is not used.
+- Link / reparse-point nodes are not deleted on network shares.
+- Unix network filesystems (NFS, SMB mounts, and so on) remain refused; the
+  opt-in applies to Windows network paths only. Verification covered SMB
+  shares; other Windows redirectors use the same checks but are unverified.
+- The confirmation dialog shows a warning that read-only attributes may not be
+  observable and that server permissions apply.
+- The tree does not store per-node capability yet; the check is path-based at
+  delete time.
+- Verification: 360 unit tests plus integration tests; fmt; clippy lib/bins.
+  The SMB deletion probe (see `docs/verification/windows.md`) covered scan-time
+  identity collection (file and parent), the public opt-in path, opt-out
+  refusal, normal files, empty directories, non-empty refusal, and read-only
+  handling on OMV / Samba / Btrfs and Windows NTFS shares. The shares exposing
+  DOS attributes refused read-only files; the Samba share without them did not
+  expose the attribute and was treated as server-enforced.

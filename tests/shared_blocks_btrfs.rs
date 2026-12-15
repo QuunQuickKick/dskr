@@ -24,6 +24,7 @@ fn cfg(root: &Path) -> EngineConfig {
         skip_pseudo: false,
         network: false,
         root_is_network: false,
+        allow_network_delete: false,
         local_only: false,
     }
 }

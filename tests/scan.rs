@@ -28,6 +28,7 @@ fn cfg(root: &Path) -> EngineConfig {
         skip_pseudo: false,
         network: false,
         root_is_network: false,
+        allow_network_delete: false,
         local_only: false,
     }
 }
@@ -721,7 +722,24 @@ fn identity_is_collected_only_when_requested() {
 }
 
 #[test]
-fn network_identity_is_suppressed_for_all_node_kinds() {
+fn network_profile_on_local_root_collects_identity() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), b"x").unwrap();
+
+    let mut c = cfg(dir.path());
+    c.want_identity = true;
+    c.network = true;
+    c.root_is_network = false;
+    let out = scan(dir.path(), c);
+
+    assert!(
+        out.tree.id(0).is_known(),
+        "性能プロファイルだけではローカル ID 収集を止めない"
+    );
+}
+
+#[test]
+fn network_root_identity_is_suppressed_for_all_node_kinds() {
     use dskr::scan::node::FileId;
 
     let dir = tempdir().unwrap();
@@ -738,28 +756,23 @@ fn network_identity_is_suppressed_for_all_node_kinds() {
         link
     };
 
-    let mut last = None;
-    // ネットワークプロファイルと、Windows のネットワークルート検出の
-    // どちらでも ID を収集しない。
-    for (network, root_is_network) in [(true, false), (false, true)] {
-        let mut c = cfg(dir.path());
-        c.want_identity = true;
-        c.network = network;
-        c.root_is_network = root_is_network;
-        let out = scan(dir.path(), c);
+    // 実際のネットワークルートでは ID を収集しない。性能プロファイルの
+    // `network` は削除安全性に使わない。
+    let mut c = cfg(dir.path());
+    c.want_identity = true;
+    c.network = false;
+    c.root_is_network = true;
+    let out = scan(dir.path(), c);
 
-        assert!(out.tree.nodes.len() >= 4);
-        for i in 0..out.tree.nodes.len() {
-            assert_eq!(
-                out.tree.id(i as u32),
-                FileId::UNKNOWN,
-                "ネットワーク時は全ノードで ID を保持しない (node {i})"
-            );
-            assert!(!out.tree.id_link_like(i as u32));
-        }
-        last = Some(out);
+    assert!(out.tree.nodes.len() >= 4);
+    for i in 0..out.tree.nodes.len() {
+        assert_eq!(
+            out.tree.id(i as u32),
+            FileId::UNKNOWN,
+            "ネットワークルートでは全ノードで ID を保持しない (node {i})"
+        );
+        assert!(!out.tree.id_link_like(i as u32));
     }
-    let out = last.unwrap();
 
     // ルート・ディレクトリ・ファイル・リンクのすべてで削除を拒否する。
     let root_kind = dskr::scan::node::NodeKind::Dir;

@@ -143,6 +143,8 @@ pub enum StartupWarning {
     NiceUnsupportedOnWindows,
     /// `--skip-cloud-placeholders` は Windows のみ対応。
     SkipCloudPlaceholdersUnsupported,
+    /// `--allow-network-delete` は Windows のみ対応。
+    NetworkDeleteUnsupported,
     /// `--local-only` 指定のためシンボリックリンクを辿らない。
     FollowLinksDisabledByLocalOnly,
     /// `-x` 指定のためシンボリックリンクを辿らない。
@@ -163,6 +165,7 @@ impl StartupWarning {
             StartupWarning::SkipCloudPlaceholdersUnsupported => {
                 "skip_cloud_placeholders_unsupported"
             }
+            StartupWarning::NetworkDeleteUnsupported => "network_delete_unsupported",
             StartupWarning::FollowLinksDisabledByLocalOnly => "follow_links_disabled_by_local_only",
             StartupWarning::FollowLinksDisabledByOneFileSystem => {
                 "follow_links_disabled_by_one_file_system"
@@ -181,6 +184,9 @@ impl StartupWarning {
             }
             StartupWarning::SkipCloudPlaceholdersUnsupported => {
                 "--skip-cloud-placeholders は Windows のみ対応です".into()
+            }
+            StartupWarning::NetworkDeleteUnsupported => {
+                "--allow-network-delete は Windows のみ対応のため無視します".into()
             }
             StartupWarning::FollowLinksDisabledByLocalOnly => {
                 "--local-only 指定のためシンボリックリンクは辿りません".into()

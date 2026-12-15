@@ -1,5 +1,7 @@
 mod dir_reader;
 pub mod engine;
+#[cfg(windows)]
+pub mod network_probe;
 pub mod node;
 pub mod platform;
 pub mod shared;

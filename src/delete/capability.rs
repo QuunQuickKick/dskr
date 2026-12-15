@@ -1,9 +1,11 @@
 //! 削除能力のモデル。
 //!
 //! 「API から識別情報を取得できるか」と「その識別情報を同一性の根拠として
-//! 信頼できるか」を分離する。ネットワーク上の削除は検証済みプロファイルが
-//! ない限り許可しない。このモジュールは判定の材料だけを持ち、実際の
-//! プラットフォーム別削除は `crate::delete` 側で行う。
+//! 信頼できるか」を分離する。ネットワーク上の削除は、明示 opt-in 時の
+//! `ServerEnforced` か、検証済みプロファイルに一致する場合だけ許可する。
+//! 製品名やファイルシステム名ではなく、その共有で実際に使える検証条件で
+//! 判定する。このモジュールは判定の材料だけを持ち、実際のプラットフォーム別
+//! 削除は `crate::delete` 側で行う。
 
 use std::path::Path;
 
@@ -42,6 +44,9 @@ pub enum IdentityTrust {
     LocalVerified,
     /// ネットワーク用の検証済みプロファイルに一致する。
     VerifiedProfile,
+    /// ネットワーク上で、削除時の同一ハンドル検証とサーバー権限に委ねる。
+    /// 読み取り専用属性が観測できない共有では、サーバーの ACL が強制する。
+    ServerEnforced,
     /// 同一セッション内で同じ値が返っただけ。削除には使わない。
     SessionConsistentOnly,
     /// 信頼の根拠がない。
@@ -51,7 +56,10 @@ pub enum IdentityTrust {
 impl IdentityTrust {
     /// この信頼状態で削除を許可してよいか。
     pub const fn allows_delete(self) -> bool {
-        matches!(self, Self::LocalVerified | Self::VerifiedProfile)
+        matches!(
+            self,
+            Self::LocalVerified | Self::VerifiedProfile | Self::ServerEnforced
+        )
     }
 }
 
@@ -122,6 +130,20 @@ impl DeleteCapabilities {
         }
     }
 
+    /// サーバー権限に委ねるネットワーク共有。明示 opt-in 時だけ使う。
+    ///
+    /// 同一ハンドルでの FileId 検証と disposition は必須だが、読み取り専用
+    /// 属性が観測できない場合はサーバーの ACL / パーミッションに従う。
+    pub const fn network_server_enforced() -> Self {
+        Self {
+            identity_source: IdentitySource::WindowsFileIndex64,
+            identity_trust: IdentityTrust::ServerEnforced,
+            file_delete: OperationPolicy::Approved,
+            empty_dir_delete: OperationPolicy::Approved,
+            scope: CapabilityScope::NetworkShare,
+        }
+    }
+
     /// 識別方式も信頼根拠も特定できない環境。削除は拒否する。
     pub const fn unknown_unverified() -> Self {
         Self {
@@ -133,15 +155,28 @@ impl DeleteCapabilities {
         }
     }
 
-    /// 対象パスの現在の能力。
+    /// 対象パスの現在の能力。ネットワーク削除は拒否する。
     ///
     /// Windows は UNC / ネットワークドライブを拒否する。Unix は削除時に
     /// ファイルシステムを再分類し、ローカルと確認できた場合だけ許可する。
     /// リンクはリンク自身が属する親ディレクトリのファイルシステムで判定する。
     #[cfg(windows)]
-    pub fn for_target(path: &Path, _link_like: bool) -> Self {
+    pub fn for_target(path: &Path, link_like: bool) -> Self {
+        Self::for_target_with_policy(path, link_like, false)
+    }
+
+    /// 対象パスの現在の能力。`allow_network` は Windows のネットワークパスに
+    /// 対する明示 opt-in (`--allow-network-delete`)。
+    ///
+    /// Unix のネットワーク FS は `allow_network` に関係なく拒否する。
+    #[cfg(windows)]
+    pub fn for_target_with_policy(path: &Path, _link_like: bool, allow_network: bool) -> Self {
         if platform::is_network_path(path) {
-            Self::network_unverified()
+            if allow_network {
+                Self::network_server_enforced()
+            } else {
+                Self::network_unverified()
+            }
         } else {
             Self::local()
         }
@@ -149,6 +184,11 @@ impl DeleteCapabilities {
 
     #[cfg(unix)]
     pub fn for_target(path: &Path, link_like: bool) -> Self {
+        Self::for_target_with_policy(path, link_like, false)
+    }
+
+    #[cfg(unix)]
+    pub fn for_target_with_policy(path: &Path, link_like: bool, _allow_network: bool) -> Self {
         let check = if link_like {
             path.parent().unwrap_or(path)
         } else {
@@ -163,6 +203,11 @@ impl DeleteCapabilities {
 
     #[cfg(not(any(unix, windows)))]
     pub fn for_target(_path: &Path, _link_like: bool) -> Self {
+        Self::unknown_unverified()
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn for_target_with_policy(_path: &Path, _link_like: bool, _allow_network: bool) -> Self {
         Self::unknown_unverified()
     }
 
@@ -240,8 +285,19 @@ mod tests {
     fn only_verified_trust_allows_delete() {
         assert!(IdentityTrust::LocalVerified.allows_delete());
         assert!(IdentityTrust::VerifiedProfile.allows_delete());
+        assert!(IdentityTrust::ServerEnforced.allows_delete());
         assert!(!IdentityTrust::SessionConsistentOnly.allows_delete());
         assert!(!IdentityTrust::Unverified.allows_delete());
+    }
+
+    #[test]
+    fn server_enforced_network_capability_allows_delete() {
+        let caps = DeleteCapabilities::network_server_enforced();
+        assert_eq!(caps.scope, CapabilityScope::NetworkShare);
+        assert_eq!(caps.identity_trust, IdentityTrust::ServerEnforced);
+        assert_eq!(caps.identity_source, IdentitySource::WindowsFileIndex64);
+        assert!(caps.allows(DeleteOperation::File));
+        assert!(caps.allows(DeleteOperation::EmptyDir));
     }
 
     #[test]
@@ -269,6 +325,17 @@ mod tests {
         assert_eq!(caps.scope, CapabilityScope::NetworkShare);
         assert!(!caps.allows(DeleteOperation::File));
         assert!(!caps.allows(DeleteOperation::EmptyDir));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_opt_in_uses_server_enforced_capability() {
+        let caps =
+            DeleteCapabilities::for_target_with_policy(Path::new(r"\\server\share"), false, true);
+        assert_eq!(caps.scope, CapabilityScope::NetworkShare);
+        assert_eq!(caps.identity_trust, IdentityTrust::ServerEnforced);
+        assert!(caps.allows(DeleteOperation::File));
+        assert!(caps.allows(DeleteOperation::EmptyDir));
     }
 
     #[cfg(unix)]

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::delete;
+use crate::delete::capability::{CapabilityScope, DeleteCapabilities, IdentityTrust};
 use crate::format::SizeFormat;
 use crate::l10n::{app_message, AppMsg};
 use crate::locale::Locale;
@@ -74,8 +75,10 @@ pub struct DeleteTarget {
     pub truncated: bool,
     /// 削除確認で「隠しファイル / フォルダ」と注記するか。
     pub hidden: bool,
-    /// ネットワーク等の理由で該当項目を削除できない (`DeleteBlockReason`)。
+    /// この対象を削除できない理由。
     pub blocked_reason: Option<crate::delete::DeleteBlockReason>,
+    /// ネットワーク上でサーバー権限に委ねる削除か。
+    pub server_enforced: bool,
     /// 再帰削除の場合のリスク情報。通常削除では `None`。
     pub recursive: Option<RecursiveDeleteInfo>,
     /// フォルダ削除時に「yes」/「delete」と入力させるためのバッファ。
@@ -104,13 +107,16 @@ pub struct App {
     /// Windows のネットワークプロファイルでは取得しないことがある。
     pub alloc_collected: bool,
     pub allow_delete: bool,
+    /// ネットワーク削除の明示 opt-in (`--allow-network-delete`)。
+    pub allow_network_delete: bool,
     /// 再帰削除を許可するか (`--allow-recursive-delete`)。
     pub allow_recursive_delete: bool,
     /// 再帰削除の走査条件。
     pub recursive_options: RecursiveDeleteOptions,
     /// 人間向け表示 (エラーメッセージ、export) の言語。判定ロジックには使わない。
     pub locale: Locale,
-    /// ネットワーク等の理由で削除処理全体を使用できない (`DeleteBlockReason`)。
+    /// ルートリンクやルートの `..` など、セッション全体で削除を
+    /// 使用できない理由。ネットワーク / 能力不足は対象単位で扱う。
     pub delete_blocked_reason: Option<crate::delete::DeleteBlockReason>,
     pub delete_target: Option<DeleteTarget>,
     pub outcome: Option<ScanOutcome>,
@@ -227,6 +233,39 @@ fn has_current_link_ancestor(root: &Path, path: &Path) -> Result<bool, crate::l1
         }
     }
     Ok(false)
+}
+
+/// 現在のパス能力。存在しないパスは `None` にして `check_target` に任せる。
+fn target_capabilities(
+    path: &Path,
+    link_like: bool,
+    allow_network: bool,
+) -> Option<DeleteCapabilities> {
+    // Unix の classify_fs は存在しないパスを Unknown にする。存在しない
+    // 場合は check_target に NotFound を報告させる。
+    #[cfg(unix)]
+    if std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return None;
+    }
+    Some(DeleteCapabilities::for_target_with_policy(
+        path,
+        link_like,
+        allow_network,
+    ))
+}
+
+/// 能力不足の場合の対象単位の理由。
+fn capability_block_reason(
+    capabilities: &DeleteCapabilities,
+    kind: NodeKind,
+) -> Option<crate::delete::DeleteBlockReason> {
+    if capabilities.allows(delete::operation_for_kind(kind)) {
+        return None;
+    }
+    Some(match capabilities.scope {
+        CapabilityScope::NetworkShare => crate::delete::DeleteBlockReason::NetworkRoot,
+        _ => crate::delete::DeleteBlockReason::CapabilityUnavailable,
+    })
 }
 
 /// 削除結果のメッセージ。l10n (`crate::l10n`) の表示変換へ委譲する。
@@ -410,6 +449,7 @@ impl App {
             metric,
             alloc_collected,
             allow_delete,
+            allow_network_delete: false,
             allow_recursive_delete: false,
             recursive_options: RecursiveDeleteOptions::default(),
             locale,
@@ -971,6 +1011,7 @@ impl App {
                 truncated,
                 hidden,
                 blocked_reason: None,
+                server_enforced: false,
                 recursive: Some(RecursiveDeleteInfo {
                     risks: assessment.risks,
                 }),
@@ -984,7 +1025,7 @@ impl App {
         }
 
         if let Some(reason) = self.delete_blocked_reason {
-            // ネットワーク等では走査時に ID を収集していない。削除確認を開いて
+            // ルートリンク / `..` など、セッション全体の理由。削除確認を開いて
             // 理由を示し、確定操作は受け付けない。
             self.delete_target = Some(DeleteTarget {
                 node: idx,
@@ -1000,6 +1041,7 @@ impl App {
                 // ネットワーク等では削除確認を開くだけで追加の stat を行わない。
                 hidden: false,
                 blocked_reason: Some(reason),
+                server_enforced: false,
                 recursive: None,
                 input: String::new(),
                 error: None,
@@ -1009,13 +1051,46 @@ impl App {
             self.mode = Mode::ConfirmDelete;
             return;
         }
-        let kind = match delete::check_target_with_parent(
+        // ルートリンク / `..` 以外の拒否理由は、対象の現在の能力で決める。
+        // `--profile network` などの性能設定は使わない。
+        let capabilities =
+            target_capabilities(&path, expected_link_like, self.allow_network_delete);
+        if let Some(caps) = capabilities {
+            if let Some(reason) = capability_block_reason(&caps, recorded_kind) {
+                self.delete_target = Some(DeleteTarget {
+                    node: idx,
+                    path,
+                    kind: recorded_kind,
+                    expected,
+                    expected_link_like,
+                    parent_expected,
+                    bytes,
+                    files,
+                    dirs,
+                    truncated,
+                    hidden: false,
+                    blocked_reason: Some(reason),
+                    server_enforced: false,
+                    recursive: None,
+                    input: String::new(),
+                    error: None,
+                });
+                self.delete_scroll = 0;
+                self.delete_scroll_max = 0;
+                self.mode = Mode::ConfirmDelete;
+                return;
+            }
+        }
+        let server_enforced =
+            capabilities.is_some_and(|caps| caps.identity_trust == IdentityTrust::ServerEnforced);
+        let kind = match delete::check_target_with_options(
             &path,
             recorded_kind,
             expected,
             expected_link_like,
             through_link,
             parent_expected,
+            self.allow_network_delete,
         ) {
             Ok(kind) => kind,
             Err(e) => {
@@ -1046,6 +1121,7 @@ impl App {
             truncated,
             hidden,
             blocked_reason: None,
+            server_enforced,
             recursive: None,
             input: String::new(),
             error: None,
@@ -1243,13 +1319,14 @@ impl App {
             ));
             return;
         }
-        match delete::remove_target_with_parent(
+        match delete::remove_target_with_options(
             &target.path,
             target.kind,
             target.expected,
             target.expected_link_like,
             through_link,
             target.parent_expected,
+            self.allow_network_delete,
         ) {
             Ok(()) => {
                 let needs_shared_rescan = self.outcome.as_ref().is_some_and(|out| {
@@ -2384,6 +2461,7 @@ mod tests {
             truncated: false,
             hidden: false,
             blocked_reason: None,
+            server_enforced: false,
             recursive: None,
             input: String::new(),
             error: None,
@@ -2843,6 +2921,7 @@ mod tests {
             truncated: false,
             hidden: false,
             blocked_reason: None,
+            server_enforced: false,
             recursive: None,
             input: "yes".into(),
             error: None,
@@ -2882,7 +2961,7 @@ mod tests {
         let mut app = test_app_at(dir.path(), true);
         finish_real_scan(&mut app, dir.path());
         select_name(&mut app, "victim.txt");
-        app.delete_blocked_reason = Some(crate::delete::DeleteBlockReason::NetworkProfile);
+        app.delete_blocked_reason = Some(crate::delete::DeleteBlockReason::NetworkRoot);
 
         app.begin_delete();
         assert_eq!(app.mode, Mode::ConfirmDelete);
@@ -2897,7 +2976,7 @@ mod tests {
                 .as_ref()
                 .and_then(|t| t.error.as_deref())
                 .unwrap_or("")
-                .contains("ネットワークプロファイル"),
+                .contains("ネットワーク"),
             "{:?}",
             app.delete_target.as_ref().and_then(|t| t.error.as_deref())
         );
@@ -2905,6 +2984,55 @@ mod tests {
         app.on_key_confirm_delete(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.delete_target.is_none());
         assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn network_profile_does_not_block_local_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("victim.txt"), b"x").unwrap();
+        let mut app = test_app_at(dir.path(), true);
+        app.profile_label = "network".to_string();
+        finish_real_scan(&mut app, dir.path());
+        select_name(&mut app, "victim.txt");
+
+        app.begin_delete();
+        assert_eq!(app.mode, Mode::ConfirmDelete);
+        let target = app.delete_target.as_ref().expect("確認画面が開く");
+        assert!(
+            target.blocked_reason.is_none(),
+            "性能プロファイルだけでローカル削除を拒否してはいけない"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn capability_block_reason_detects_network_path() {
+        let caps = target_capabilities(Path::new(r"\\server\share"), false, false)
+            .expect("network capability");
+        assert_eq!(
+            capability_block_reason(&caps, NodeKind::File),
+            Some(crate::delete::DeleteBlockReason::NetworkRoot)
+        );
+
+        // 明示 opt-in 時はサーバー権限に委ねる能力へ切り替わり、対象単位で
+        // ブロックしない。
+        let caps =
+            target_capabilities(Path::new(r"\\server\share"), false, true).expect("network opt-in");
+        assert_eq!(capability_block_reason(&caps, NodeKind::File), None);
+        assert_eq!(capability_block_reason(&caps, NodeKind::Dir), None);
+    }
+
+    #[test]
+    fn capability_block_reason_ignores_missing_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.txt");
+        let blocked = target_capabilities(&missing, false, false)
+            .as_ref()
+            .and_then(|caps| capability_block_reason(caps, NodeKind::File));
+        assert_eq!(
+            blocked, None,
+            "存在しないパスは check_target に NotFound を報告させる"
+        );
     }
 
     #[test]

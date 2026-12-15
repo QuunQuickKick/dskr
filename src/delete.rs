@@ -93,8 +93,10 @@ pub enum DeleteReason {
     StatFailed { source: OsError },
     /// 走査時にファイル識別情報を取得できていない (ネットワーク FS 上を含む)。
     ScanFileIdMissing,
-    /// ネットワーク上の削除はこのバージョンでは有効化されていない。
+    /// ネットワーク上の削除が明示 opt-in されていない。
     NetworkDeleteDisabled,
+    /// ネットワーク共有上のリンク / 再解析ポイント削除は未対応。
+    NetworkLinkUnsupported,
     /// この環境では削除能力を確認できない。
     CapabilityUnavailable,
     /// 現在のファイル識別情報を取得できない。
@@ -209,9 +211,9 @@ pub enum DeleteReason {
 /// 正本 (日本語) の文言は `message()` が生成する。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteBlockReason {
-    /// ネットワークプロファイルではファイル ID を収集しない。
-    NetworkProfile,
-    /// ネットワーク上のパスではファイル ID を収集しない。
+    /// 対象の環境では削除能力を確認できない。
+    CapabilityUnavailable,
+    /// ネットワーク上のパスで、削除の明示 opt-in がない。
     NetworkRoot,
     /// 走査ルートに `..` を含むため、リンク判定を単純化できない。
     RootContainsParentDir,
@@ -223,7 +225,7 @@ impl DeleteBlockReason {
     /// 安定した reason code (英語のスネークケース)。
     pub fn code(&self) -> &'static str {
         match self {
-            DeleteBlockReason::NetworkProfile => "delete_blocked_network_profile",
+            DeleteBlockReason::CapabilityUnavailable => "delete_blocked_capability_unavailable",
             DeleteBlockReason::NetworkRoot => "delete_blocked_network_root",
             DeleteBlockReason::RootContainsParentDir => "delete_blocked_root_parent_dir",
             DeleteBlockReason::RootIsLink => "delete_blocked_root_link",
@@ -233,11 +235,11 @@ impl DeleteBlockReason {
     /// 正本 (日本語) の文言。Locale に依存しない固定文言。
     pub fn message(&self) -> &'static str {
         match self {
-            DeleteBlockReason::NetworkProfile => {
-                "ネットワークプロファイルではファイル ID を収集しないため削除できません"
+            DeleteBlockReason::CapabilityUnavailable => {
+                "この環境では削除能力を確認できないため削除できません"
             }
             DeleteBlockReason::NetworkRoot => {
-                "ネットワーク上のパスではファイル ID を収集しないため削除できません"
+                "ネットワーク上のパスは削除できません (Windows のネットワーク共有のみ --allow-network-delete で有効化できます)"
             }
             DeleteBlockReason::RootContainsParentDir => {
                 "走査ルートに `..` を含むため削除できません。正規化したパスを指定してください"
@@ -293,6 +295,7 @@ impl DeleteReason {
             DeleteReason::StatFailed { .. } => "stat_failed",
             DeleteReason::ScanFileIdMissing => "scan_file_id_missing",
             DeleteReason::NetworkDeleteDisabled => "network_delete_disabled",
+            DeleteReason::NetworkLinkUnsupported => "network_link_unsupported",
             DeleteReason::CapabilityUnavailable => "capability_unavailable",
             DeleteReason::FileIdUnavailable => "file_id_unavailable",
             DeleteReason::Replaced => "replaced",
@@ -365,7 +368,11 @@ impl DeleteReason {
                     .into()
             }
             DeleteReason::NetworkDeleteDisabled => {
-                "ネットワーク上の削除はこのバージョンでは無効化されています".into()
+                "ネットワーク上の削除は無効です (Windows のネットワーク共有のみ --allow-network-delete で有効化できます)"
+                    .into()
+            }
+            DeleteReason::NetworkLinkUnsupported => {
+                "ネットワーク共有上のリンク / 再解析ポイントの削除は未対応です".into()
             }
             DeleteReason::CapabilityUnavailable => {
                 "この環境では削除能力を確認できないため、削除を中止しました".into()
@@ -662,7 +669,7 @@ pub(crate) fn is_hidden_target(path: &Path) -> bool {
 
 /// 種別に対応する削除操作。リンク / 特殊ファイルは通常ファイルと同じ
 /// 葉ノード削除として扱う。
-fn operation_for_kind(kind: NodeKind) -> DeleteOperation {
+pub(crate) fn operation_for_kind(kind: NodeKind) -> DeleteOperation {
     match kind {
         NodeKind::File | NodeKind::Other => DeleteOperation::File,
         NodeKind::Dir | NodeKind::Blocked => DeleteOperation::EmptyDir,
@@ -672,8 +679,13 @@ fn operation_for_kind(kind: NodeKind) -> DeleteOperation {
 /// 現在の能力で指定操作を許可してよいか確認する。
 ///
 /// ネットワーク / 未知の環境は、対象が存在し ID が一致していても拒否する。
-fn ensure_capability(path: &Path, kind: NodeKind, link_like: bool) -> Result<(), DeleteError> {
-    let capabilities = DeleteCapabilities::for_target(path, link_like);
+fn ensure_capability(
+    path: &Path,
+    kind: NodeKind,
+    link_like: bool,
+    allow_network: bool,
+) -> Result<(), DeleteError> {
+    let capabilities = DeleteCapabilities::for_target_with_policy(path, link_like, allow_network);
     if capabilities.allows(operation_for_kind(kind)) {
         return Ok(());
     }
@@ -803,16 +815,46 @@ pub fn check_target_with_parent(
     through_link: bool,
     parent_expected: Option<FileId>,
 ) -> Result<NodeKind, DeleteError> {
+    check_target_with_options(
+        path,
+        kind,
+        expected,
+        expected_link_like,
+        through_link,
+        parent_expected,
+        false,
+    )
+}
+
+/// 親ディレクトリとネットワーク削除ポリシーを含めて削除前の検証を行う。
+///
+/// `allow_network` は `--allow-network-delete` の明示 opt-in に対応する。
+pub fn check_target_with_options(
+    path: &Path,
+    kind: NodeKind,
+    expected: FileId,
+    expected_link_like: bool,
+    through_link: bool,
+    parent_expected: Option<FileId>,
+    allow_network: bool,
+) -> Result<NodeKind, DeleteError> {
     if through_link {
         return Err(DeleteError::refused(DeleteReason::ThroughLink));
     }
-    // ネットワーク上の削除は無効。確認ダイアログを開く前の stat も行わない。
+    // ネットワーク上の削除は opt-in がない限り無効。確認ダイアログを開く前の
+    // stat も行わない。
     #[cfg(windows)]
-    if platform::is_network_path(path) {
+    if !allow_network && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
+    // ネットワーク上のリンク / 再解析ポイント削除は未対応。確認画面を開く前に
+    // 拒否し、path-based 削除へ流れないようにする。
+    #[cfg(windows)]
+    if allow_network && expected_link_like && platform::is_network_path(path) {
+        return Err(DeleteError::refused(DeleteReason::NetworkLinkUnsupported));
+    }
     let (effective, _) = verify_target(path, kind, expected, expected_link_like)?;
-    ensure_capability(path, effective, expected_link_like)?;
+    ensure_capability(path, effective, expected_link_like, allow_network)?;
     if let Some(parent) = parent_expected {
         verify_parent_identity(path, parent)?;
     }
@@ -934,19 +976,49 @@ pub fn remove_target_with_parent(
     through_link: bool,
     parent_expected: Option<FileId>,
 ) -> Result<(), DeleteError> {
+    remove_target_with_options(
+        path,
+        kind,
+        expected,
+        expected_link_like,
+        through_link,
+        parent_expected,
+        false,
+    )
+}
+
+/// 親ディレクトリとネットワーク削除ポリシーを含めて対象を削除する。
+///
+/// `allow_network` は `--allow-network-delete` の明示 opt-in に対応する。
+/// リンク / 特殊ファイル / 非 NTFS のパスベース経路はネットワークで許可しない。
+pub fn remove_target_with_options(
+    path: &Path,
+    kind: NodeKind,
+    expected: FileId,
+    expected_link_like: bool,
+    through_link: bool,
+    parent_expected: Option<FileId>,
+    allow_network: bool,
+) -> Result<(), DeleteError> {
     #[cfg(windows)]
     let recorded_kind = kind;
     if through_link {
         return Err(DeleteError::refused(DeleteReason::ThroughLink));
     }
-    // ネットワーク上の削除は無効。対象種別にかかわらず、パス解決より前に
-    // 拒否して不要なネットワークアクセスを行わない。
+    // ネットワーク上の削除は opt-in がない限り無効。対象種別にかかわらず、
+    // パス解決より前に拒否して不要なネットワークアクセスを行わない。
     #[cfg(windows)]
-    if platform::is_network_path(path) {
+    if !allow_network && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
+    // ネットワーク上のリンク / 再解析ポイント削除は未対応。path-based 削除へ
+    // フォールバックしないよう、対象を開く前に拒否する。
+    #[cfg(windows)]
+    if allow_network && expected_link_like && platform::is_network_path(path) {
+        return Err(DeleteError::refused(DeleteReason::NetworkLinkUnsupported));
+    }
     let (kind, md) = verify_target(path, kind, expected, expected_link_like)?;
-    ensure_capability(path, kind, expected_link_like)?;
+    ensure_capability(path, kind, expected_link_like, allow_network)?;
     if let Some(parent) = parent_expected {
         verify_parent_identity(path, parent)?;
     }
@@ -962,7 +1034,7 @@ pub fn remove_target_with_parent(
     // 対象外の種別は従来の削除経路を維持する。
     #[cfg(windows)]
     if kind == NodeKind::File && !expected_link_like {
-        return remove_file_by_handle(path, expected);
+        return remove_file_by_handle_impl(path, expected, allow_network);
     }
 
     // Phase 2: Windows のローカル NTFS 空ディレクトリは、同一ハンドルで
@@ -974,7 +1046,14 @@ pub fn remove_target_with_parent(
     if matches!(kind, NodeKind::Dir | NodeKind::Blocked)
         && platform::filesystem_name(path).is_some_and(|name| name.eq_ignore_ascii_case("NTFS"))
     {
-        return remove_empty_dir_by_handle(path, expected);
+        return remove_empty_dir_by_handle_impl(path, expected, allow_network);
+    }
+
+    // ネットワーク上でハンドルベース削除の対象外になった種別は、
+    // path-based 削除へフォールバックしない。
+    #[cfg(windows)]
+    if allow_network && platform::is_network_path(path) {
+        return Err(DeleteError::refused(DeleteReason::CapabilityUnavailable));
     }
 
     // 再解析ポイントが通常のディレクトリ経路に流れ込んだ場合は削除しない。
@@ -1375,15 +1454,29 @@ fn verify_deleted_status(
     }
 }
 
-/// Windows ローカル NTFS の通常ファイルを、同一ハンドルで検証して削除する。
+/// `probe` feature 専用のハンドルベース通常ファイル削除テスト。
+///
+/// 通常ビルドには公開されない。専用のテスト共有での API 調査だけに使う。
+#[cfg(all(windows, feature = "probe", debug_assertions))]
+pub fn remove_file_for_probe(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    remove_file_by_handle_impl(path, expected, true)
+}
+
+/// Windows の通常ファイルを、同一ハンドルで検証して削除する。
 ///
 /// `CreateFileW` 失敗時も、検証失敗時も、path-based 削除へはフォールバックしない。
+/// ネットワークでは読み取り専用属性が観測できた場合だけ拒否し、観測できない
+/// 場合はサーバーの ACL / パーミッションに従う (`allow_network` 時)。
 #[cfg(windows)]
-fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+fn remove_file_by_handle_impl(
+    path: &Path,
+    expected: FileId,
+    allow_network: bool,
+) -> Result<(), DeleteError> {
     if !expected.is_known() {
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
-    if platform::is_network_path(path) {
+    if !allow_network && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
 
@@ -1432,19 +1525,29 @@ fn remove_file_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteErro
     }
 }
 
-/// Windows ローカル NTFS の空ディレクトリを、同一ハンドルで検証して削除する。
+/// `probe` feature と debug ビルド限定の空ディレクトリ削除テスト。
+#[cfg(all(windows, feature = "probe", debug_assertions))]
+pub fn remove_empty_dir_for_probe(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+    remove_empty_dir_by_handle_impl(path, expected, true)
+}
+
+/// Windows の空ディレクトリを、同一ハンドルで検証して削除する。
 ///
 /// `FILE_FLAG_BACKUP_SEMANTICS` でディレクトリを開き、
 /// `FILE_FLAG_OPEN_REPARSE_POINT` でリンク先を辿らない。非空ディレクトリは
 /// OS が `ERROR_DIR_NOT_EMPTY` で拒否する。ハンドル取得失敗時も検証失敗時も、
 /// `RemoveDirectoryW` / `fs::remove_dir` のパスベース削除へはフォールバック
-/// しない。
+/// しない。ネットワークでは読み取り専用属性が観測できた場合だけ拒否する。
 #[cfg(windows)]
-fn remove_empty_dir_by_handle(path: &Path, expected: FileId) -> Result<(), DeleteError> {
+fn remove_empty_dir_by_handle_impl(
+    path: &Path,
+    expected: FileId,
+    allow_network: bool,
+) -> Result<(), DeleteError> {
     if !expected.is_known() {
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
-    if platform::is_network_path(path) {
+    if !allow_network && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
 
@@ -1610,7 +1713,7 @@ fn remove_link_by_handle(
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
     if platform::is_network_path(path) {
-        return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
+        return Err(DeleteError::refused(DeleteReason::NetworkLinkUnsupported));
     }
 
     let fs_path = deletable_path(path);
@@ -1882,7 +1985,7 @@ mod tests {
         fs::create_dir_all(&victim).unwrap();
         let (id, _) = id_of(&victim);
 
-        remove_empty_dir_by_handle(&victim, id).unwrap();
+        remove_empty_dir_by_handle_impl(&victim, id, false).unwrap();
         assert!(!victim.exists());
     }
 
@@ -1985,6 +2088,48 @@ mod tests {
         assert_eq!(err.code(), "network_delete_disabled");
         let err = remove_target(path, NodeKind::File, FileId::UNKNOWN, false, false).unwrap_err();
         assert_eq!(err.code(), "network_delete_disabled");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_capability_requires_explicit_opt_in() {
+        let path = Path::new(r"\\server\share\file.bin");
+        let err = ensure_capability(path, NodeKind::File, false, false).unwrap_err();
+        assert_eq!(err.code(), "network_delete_disabled");
+        let err = ensure_capability(path, NodeKind::Dir, false, false).unwrap_err();
+        assert_eq!(err.code(), "network_delete_disabled");
+
+        ensure_capability(path, NodeKind::File, false, true).unwrap();
+        ensure_capability(path, NodeKind::Dir, false, true).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_link_delete_is_refused_without_access() {
+        let path = Path::new(r"\\server\share\link");
+        let err = check_target_with_options(
+            path,
+            NodeKind::File,
+            FileId::UNKNOWN,
+            true,
+            false,
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "network_link_unsupported");
+
+        let err = remove_target_with_options(
+            path,
+            NodeKind::File,
+            FileId::UNKNOWN,
+            true,
+            false,
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "network_link_unsupported");
     }
 
     #[cfg(unix)]
@@ -2100,6 +2245,10 @@ mod tests {
             "network_delete_disabled"
         );
         assert_eq!(
+            DeleteReason::NetworkLinkUnsupported.code(),
+            "network_link_unsupported"
+        );
+        assert_eq!(
             DeleteReason::CapabilityUnavailable.code(),
             "capability_unavailable"
         );
@@ -2141,6 +2290,18 @@ mod tests {
         assert_eq!(
             DeleteStatusDetail::KindChanged.message(),
             "対象の種類が変わっています"
+        );
+    }
+
+    #[test]
+    fn delete_block_reason_codes_are_stable() {
+        assert_eq!(
+            DeleteBlockReason::CapabilityUnavailable.code(),
+            "delete_blocked_capability_unavailable"
+        );
+        assert_eq!(
+            DeleteBlockReason::NetworkRoot.code(),
+            "delete_blocked_network_root"
         );
     }
 

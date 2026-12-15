@@ -1,5 +1,197 @@
 # Windows
 
+## 2026-12-15 - SMB public network-delete path probe (Phase I)
+
+- Environment: Windows 11 client build 26300, x86_64; Windows 11 Pro + NTFS SMB
+  share `<ntfs-share>`; OpenMediaVault / Samba + Btrfs RAID1 SMB shares
+  `<samba-share>` and `<samba-dos-share>` (the latter with SMB DOS attribute
+  writing enabled)
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` with the Phase I changes
+- Command:
+  `$env:DSKR_DELETE_PROBE_DIR = '<share>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+- Result: PASS on all three shares; 8 tests each, 0 failed
+- Details:
+  - The public deletion path (`remove_target_with_options`) was exercised with
+    the `--allow-network-delete` equivalent enabled. It verified the FileId on
+    the same handle, set the delete disposition, closed the handle, and
+    confirmed the target was gone. Normal files and empty directories were
+    deleted.
+  - The scan engine was run over the share root with identity collection and
+    `root_is_network = true` / `allow_network_delete = true`. The scan collected
+    the file and parent-directory FileIds, and the same public path deleted the
+    target using those IDs. This covers the TUI "scan → identity → delete"
+    sequence.
+  - Without the opt-in, the public path returned `network_delete_disabled`
+    before any network access, and the target remained.
+  - Non-empty directories were refused with `NotEmpty`.
+  - Read-only files were refused with `ReadOnly` on `<samba-dos-share>` and
+    `<ntfs-share>`. On `<samba-share>` the attribute was not applied, so the
+    test skipped (`skip: read-only attribute was not applied on this share`).
+  - All probes created only uniquely named items in the target directory and
+    removed them; existing fixtures were unchanged.
+- Limitations:
+  - One normal file / one empty directory per share and one run per share.
+  - Sharing conflicts, pending delete, server-side Samba restart, failover, and
+    share reconfiguration were not tested.
+  - The TUI confirmation flow and rescan after deletion were not exercised
+    against a UNC root in this run; unit tests cover the capability gate and
+    the delete path.
+- Host names, user names, share paths, and FileId values are not recorded.
+
+## 2026-12-14 - SMB normal-file / empty-directory deletion matrix
+
+- Environment: Windows 11 Pro + NTFS SMB share `<ntfs-share>`;
+  OpenMediaVault / Samba + Btrfs RAID1 SMB shares `<samba-share>` and
+  `<samba-dos-share>` (the latter with SMB DOS attribute writing enabled);
+  Windows 11 client build 26300, x86_64
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `afd0a07`
+- Commands:
+  - Delete probes:
+    `$env:DSKR_DELETE_PROBE_DIR = '<smb-share>/<delete-test-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture`
+  - Read-only probes:
+    `$env:DSKR_PROBE_PATH = '<smb-share>/<probe-dir>'; cargo test --test network_probe -- --nocapture`
+- Results:
+
+  | Share | FileId64 | FileId128 | remote protocol | normal file | empty dir | non-empty dir | read-only file |
+  |---|---|---|---|---|---|---|---|
+  | `<samba-share>` | available | unavailable | unavailable (998) | deleted | deleted | refused (`NotEmpty`) | skipped (attribute not applied) |
+  | `<samba-dos-share>` | available | unavailable | unavailable (998) | deleted | deleted | refused (`NotEmpty`) | refused (`ReadOnly`) |
+  | `<ntfs-share>` | available | available | unavailable (998) | deleted | deleted | refused (`NotEmpty`) | refused (`ReadOnly`) |
+
+- Details:
+  - The delete probes created uniquely named files / directories only in the
+    designated test directory and removed them through the feature-gated probe.
+    Existing fixtures in the two prepared shares were unchanged. The
+    DOS-attribute share was empty, so a dedicated test directory was created.
+  - The probes never touched another share.
+  - On the Windows NTFS share, the 128-bit FileId was available and its lower
+    64 bits matched the 64-bit index. On both Samba shares, `FileIdInfo` was
+    unavailable.
+  - `FileRemoteProtocolInfo` was unavailable with `ERROR_NOACCESS` (998) on all
+    three shares.
+  - All shares reported the filesystem name as `NTFS`; the Samba backend is
+    Btrfs, so the filesystem name is not a reliable capability signal.
+  - On the Samba share without DOS attribute writing, Windows could not apply
+    the DOS read-only attribute (`Attributes=Normal` after setting it), so
+    read-only enforcement was skipped. On the Samba share with DOS attribute
+    writing enabled, the attribute was applied and the probe refused the
+    deletion with `ReadOnly`. The Windows NTFS share also refused with
+    `ReadOnly`.
+- Limitations:
+  - One normal file / one empty directory per share.
+  - Sharing conflicts, pending delete, server-side Samba restart, failover, and
+    share reconfiguration were not tested.
+  - A Samba `VerifiedProfile` must require DOS attribute writing for read-only
+    enforcement; the non-DOS share is not sufficient.
+  - `VerifiedProfile` and a network-delete opt-in are not implemented; network
+    deletion remains disabled.
+- Host names, user names, share paths, and FileId values are not recorded.
+
+## 2026-12-14 - SMB handle-based normal-file deletion probe (Phase H)
+
+- Environment: Windows 11 Home, build 26300, x86_64; OpenMediaVault / Samba
+  (version unknown); Btrfs RAID1; SMB share `<smb-share>`
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `3656ed6`
+- Command:
+  `$env:DSKR_DELETE_PROBE_DIR = '<smb-share>/<delete-test-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture`
+- Result: PASS; `remove_file_for_probe` returned `Ok(())`
+- Details:
+  - The test created one uniquely named file only in `<delete-test-dir>`,
+    obtained its 64-bit FileId, opened it with
+    `DELETE | FILE_READ_ATTRIBUTES`, verified FileId and attributes on the same
+    handle, set `FileDispositionInfo`, closed the handle, and confirmed absence
+    with a fresh handle.
+  - Existing fixtures in `<delete-test-dir>` (`normal-file.txt`, `empty-dir`,
+    `nested`) were unchanged.
+  - 128-bit FileId and `FileRemoteProtocolInfo` were unavailable on this share,
+    as recorded in the earlier read-only probe.
+  - The reported filesystem name was `NTFS` even though the backend is Btrfs.
+  - The `probe` feature is development-only. Normal builds still refuse
+    network-path deletion.
+- Limitations:
+  - One normal file on one SMB share; empty-directory deletion was not tested.
+  - Read-only files, sharing conflicts, pending delete, server-side Samba
+    restart, failover, and share reconfiguration were not tested.
+  - Network deletion remains disabled; no `--allow-network-delete` opt-in was
+    added.
+- Host names, user names, share paths, and FileId values are not recorded.
+
+## 2026-12-14 - SMB read-only probe (OpenMediaVault / Samba / Btrfs RAID1)
+
+- Environment: Windows 11 Home, build 26300, x86_64; OpenMediaVault / Samba
+  (version unknown); Btrfs RAID1; SMB share `<smb-share>`
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `ce668bb`
+- Command:
+  `$env:DSKR_PROBE_PATH = '<smb-share>/<probe-dir>'; cargo test --test network_probe -- --nocapture`
+- Targets: `<probe-dir>` (directory), `<probe-file>` (0-byte file),
+  `<probe-subdir>` (empty directory)
+- Results:
+
+  | Target | FileId64 | FileId128 | FileId64 stable (2 calls + reconnect) | remote protocol | reported FS |
+  |---|---|---|---|---|---|
+  | `<probe-dir>` | available | unavailable | yes | unavailable (`ERROR_NOACCESS` 998) | `NTFS` |
+  | `<probe-file>` | available | unavailable | yes | unavailable (`ERROR_NOACCESS` 998) | `NTFS` |
+  | `<probe-subdir>` | available | unavailable | yes | unavailable (`ERROR_NOACCESS` 998) | `NTFS` |
+
+- Details:
+  - 64-bit FileId matched the scan helper and was stable across two immediate
+    calls on all three targets.
+  - The SMB session for `<smb-share>` was deleted with `net use ... /delete`
+    and re-established by accessing only that share. The 64-bit fingerprint
+    matched before and after reconnect on all three targets.
+  - `FileIdInfo` (128-bit) was unavailable on this Samba implementation.
+  - `FileRemoteProtocolInfo` was unavailable with `ERROR_NOACCESS` (998).
+  - The filesystem name was reported as `NTFS` even though the backend is
+    Btrfs. Filesystem names are not a reliable capability signal.
+  - The probe only read attributes. No file was created, written, deleted, or
+    changed. No other share was accessed.
+- Limitations:
+  - Server-side Samba restart, failover, and share reconfiguration were not
+    tested.
+  - Samba / OpenMediaVault versions were not recorded.
+  - FileId uniqueness, reuse behavior, and identity stability under server-side
+    restart were not established.
+  - Delete API capability was not probed; network deletion remains disabled.
+- Host names, user names, share paths, and FileId values are not recorded.
+
+## 2026-12-14 - Read-only network probe (Phase 3)
+
+- Environment: Windows 11 Home, build 26300, x86_64
+- Privilege: standard user
+- dskr: 0.7.6, branch `feature/network-delete-probe` at `7007143`
+- Command:
+  `$env:DSKR_PROBE_PATH = '<path>'; cargo test --test network_probe -- --nocapture`
+- Targets: `<local-path>` (local NTFS), `<smb-share>` (loopback SMB)
+- Results:
+
+  | Target | FileId64 | FileId128 | 128-bit low64 = 64-bit index | volume serial equal | remote protocol |
+  |---|---|---|---|---|---|
+  | local NTFS | available | available | yes | no | unavailable (`ERROR_NOACCESS` 998) |
+  | loopback SMB | available | available | yes | no | observed once as SMB 3.1.1; later 998 |
+
+- Details:
+  - The loopback SMB observation reported `Protocol=0x00020000`
+    (`WNNC_NET_SMB`), major 3, minor 1, revision 1, flags `0x31`, structure
+    version 4, size 116, server capabilities 111, share capabilities 0, and
+    share flags 0.
+  - The observation was not reproducible. Subsequent probes returned
+    `ERROR_NOACCESS` (998). Loopback UNC is not a reliable target for
+    `FileRemoteProtocolInfo`; a real remote SMB / Samba / NAS share is required.
+  - The probe only reads attributes and information classes. It does not
+    create, write, delete, or change attributes, and it does not enable network
+    deletion.
+- Limitations:
+  - No real remote SMB / Samba / NAS was available.
+  - Reconnect, failover, and share reconfiguration were not tested.
+  - 128-bit FileId uniqueness and stability are not established. Delete API
+    capability was not probed.
+- Test output is not committed. Host names, user names, absolute paths, and
+  FileId values are not recorded.
+
 ## 2026-12-14 - Non-NTFS deletion and parent identity (Phase C/D)
 
 - Environment: Windows 11 Home, build 26300, x86_64

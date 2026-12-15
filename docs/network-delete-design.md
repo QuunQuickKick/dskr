@@ -2,7 +2,7 @@
 
 - 文書種別: 設計メモ（Phase 0 成果物）
 - 対象: 通常ファイル削除 / 空ディレクトリ削除
-- ステータス: Phase 0〜2 完了（ネットワーク削除は無効のまま）
+- ステータス: Phase 0〜2、G、H、I 完了（ネットワーク削除は明示 opt-in で有効）
 - 更新日: 2026-12-14
 
 ## 1. 目的と範囲
@@ -119,8 +119,8 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
 - パス文字列とドライブ種別によるネットワーク判定は、フォルダにマウント
   されたネットワークボリュームなどを検出できない可能性がある。Phase 3 で
   `FileRemoteProtocolInfo` などのハンドルベースの判定を検討する。
-- ネットワーク削除の有効化、`--allow-network-delete`、`VerifiedProfile` の
-  運用は別レビューで扱う。
+- ネットワーク削除の有効化は Phase I で `--allow-network-delete` と
+  `ServerEnforced` として実装した。`VerifiedProfile` の運用は別レビューで扱う。
 
 ## 8. 別レビューに必要な未解決事項
 
@@ -145,8 +145,125 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
 - 完了: 能力・信頼モデル、削除入口の能力ゲート、`PendingDelete` 状態、
   Windows の新規ハンドルによる削除確認、親ディレクトリ FileId の照合、
   exFAT / FAT32 の VHDX 検証、検証記録。
-- ネットワーク削除は無効のまま。`--allow-network-delete` も未追加。
+- 当時ネットワーク削除は無効だった。Phase I で `--allow-network-delete` による
+  明示 opt-in を追加した。
 - 未完了: ReFS、非 NTFS の TUI 削除、SMB / NFS、親ディレクトリの相対
   オープンによる束縛、`VerifiedProfile` の運用。
 - 次: Phase 3 以降は別レビュー。読み取り専用プローブ、能力スコープ、
   SMB 通常ファイル削除の順で進める。
+
+## 11. Phase 3 読み取り専用プローブ（調査）
+
+- `src/scan/network_probe.rs`（Windows のみ）を追加した。`FILE_READ_ATTRIBUTES`
+  と `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT` で開き、
+  以下を読むだけである。
+  - `GetFileInformationByHandle` の 64 ビット FileId・属性・リンク数
+  - `GetFileInformationByHandleEx(FileIdInfo)` の 128 ビット FileId
+  - `GetFileInformationByHandleEx(FileRemoteProtocolInfo)`
+  - `GetVolumeInformationByHandleW` のファイルシステム名
+- 作成・書き込み・削除・属性変更は行わない。CLI には公開せず、ネットワーク
+  削除も有効化しない。環境変数 `DSKR_PROBE_PATH` を設定したときだけ
+  `tests/network_probe.rs` が実行される。
+- ローカル NTFS:
+  - 64 ビット / 128 ビット FileId は取得できた。
+  - 128 ビット ID の下位 64 ビットは 64 ビット index と一致した。
+  - 64 ビットと 128 ビットの volume serial は一致しなかった。
+  - `FileRemoteProtocolInfo` は `ERROR_NOACCESS (998)` で取得できなかった。
+- ループバック SMB:
+  - 64 ビット / 128 ビット FileId は取得でき、2 回の呼び出しで安定した。
+  - `FileRemoteProtocolInfo` は一度だけ SMB 3.1.1
+    (`Protocol=0x00020000`, major=3, minor=1, revision=1, flags=0x31,
+    structure version=4, size=116, server capabilities=111) を返したが、
+    再実行では `ERROR_NOACCESS (998)` となり再現しなかった。
+  - ループバック UNC は実 SMB の能力判定に使えない。
+- 実 SMB（OpenMediaVault / Samba、バックエンド Btrfs RAID1）:
+  - 専用テストフォルダの root / 通常ファイル / 空ディレクトリで、
+    64 ビット FileId は取得でき、2 回の呼び出しで安定した。
+  - 同じ共有の SMB セッションを `net use` で削除し、その共有だけに再アクセス
+    して再接続した。64 ビット FileId の派生フィンガープリントは、3 対象とも
+    再接続前後で一致した。
+  - 128 ビット FileId (`FileIdInfo`) は取得できなかった。
+  - `FileRemoteProtocolInfo` は `ERROR_NOACCESS (998)` で取得できなかった。
+  - ファイルシステム名は `NTFS` を返したが、バックエンドは Btrfs であり、
+    FS 名を能力判定に使えないことを確認した。
+- 解釈:
+  - この SMB 実装で利用できるのは 64 ビット FileId だけである。
+    128 ビット ID と remote protocol info は能力判定に使えない。
+  - 64 ビット ID は既存スキャンと一致し、即時 2 回とクライアント側の
+    セッション再接続では安定した。
+  - これは一意性・再利用の不在・サーバー再起動後の安定性・削除能力を
+    証明しない。
+  - `Protocol=0x00020000` は `WNNC_NET_SMB` であり、`1` ではない。
+- 次: サーバー側の Samba 再起動、フェイルオーバー、共有設定変更を検証し、
+  Samba / OpenMediaVault のバージョンを記録する。
+
+## 12. Phase G: 能力スコープと対象単位 UI
+
+- `--profile network` を性能設定として分離した。ローカルルートでは
+  `--profile network` を指定しても ID を収集し、削除できる。実際の
+  ネットワークルートと Unix のボリューム分類だけが削除能力を下げる。
+- アプリは削除確認の前に `DeleteCapabilities::for_target` を評価し、
+  対象単位の `DeleteBlockReason` を表示する。
+  - 実際のネットワークパス: `NetworkRoot`
+  - 未知 / 未検証: `CapabilityUnavailable`
+- セッション全体の `delete_blocked_reason` はルートリンクとルートの `..`
+  だけに残した。ネットワーク理由は対象単位へ移した。
+- Tree にはノード単位の能力キャッシュをまだ保存していない。現状は削除時の
+  パスベース判定であり、ネットワークプロファイルを有効化する段階で
+  Tree / Outcome にスコープを持たせる。
+- ネットワーク削除は既定では無効。確認操作で能力不足を上書きできない。
+  Phase I の明示 opt-in でのみ有効になる。
+
+## 13. Phase H: SMB 通常ファイル / 空ディレクトリ削除プローブ
+
+- `probe` feature と debug ビルド限定の `remove_file_for_probe` /
+  `remove_empty_dir_for_probe` を追加した。通常ビルドには公開せず、CLI からも
+  呼べない。専用テストフォルダ内の一意なファイル / ディレクトリだけを
+  `create_new` / `create_dir` で作成し、既存ファイルは上書きしない。
+- 3 つの SMB 共有で以下を確認した。
+  - OpenMediaVault / Samba / Btrfs RAID1（通常共有）: 64 ビット FileId、
+    通常ファイル削除、空ディレクトリ削除が成功。128 ビット FileId は利用不可。
+    読み取り専用属性は Windows から設定できず未検証。
+  - OpenMediaVault / Samba / Btrfs RAID1（DOS 属性書き込み有効）:
+    64 ビット FileId、通常ファイル削除、空ディレクトリ削除が成功。
+    読み取り専用ファイルは `ReadOnly` で拒否された。
+  - Windows 11 Pro / NTFS: 64 ビット / 128 ビット FileId、通常ファイル削除、
+    空ディレクトリ削除が成功。読み取り専用ファイルは `ReadOnly` で拒否。
+  - すべての共有で非空ディレクトリは `NotEmpty` で拒否された。
+- すべての共有で `FileRemoteProtocolInfo` は `ERROR_NOACCESS` (998) で
+  利用できなかった。ファイルシステム名はすべて `NTFS` と報告されるが、
+  Samba の実体は Btrfs であり、能力判定に使えない。
+- Samba の読み取り専用保証には、共有設定の「DOS 属性を書き込む」が必要である。
+  これが無効な共有は `VerifiedProfile` の対象にしない。
+- 次: 共有違反 / pending delete、サーバー再起動、フェイルオーバー、共有設定
+  変更を検証する。`VerifiedProfile` の照合キー（remote protocol が使えない
+  場合の代替）も決める。
+
+## 14. Phase I: ServerEnforced と `--allow-network-delete`
+
+- 読み取り専用ポリシーは `ServerEnforced` を採用した。共有が読み取り専用
+  属性を返す場合は拒否し、返さない場合はサーバーの ACL / パーミッションに
+  従う。DOS 属性を無効にした Samba 共有も、通常ファイル / 空ディレクトリ
+  削除の対象にできる。
+- `--allow-network-delete` は `--allow-delete` を要求する TUI 専用の明示
+  opt-in。Windows の UNC / ネットワークドライブだけに適用し、Unix の
+  ネットワーク FS は引き続き拒否する。opt-in がない場合、ネットワーク
+  ルートの ID 収集も行わない。
+- 信頼状態は `IdentityTrust::ServerEnforced`。同一ハンドルでの FileId・種別・
+  属性・ハードリンク数・ファイルシステム検証、disposition、close 後の不在
+  確認は `LocalVerified` と同じく必須。読み取り専用属性が観測できない共有だけ
+  サーバー権限に委ねる。
+- ネットワークではリンク / reparse point を削除しない
+  (`NetworkLinkUnsupported`)。path-based 削除へのフォールバックもしない。
+- 確認画面には読み取り専用属性が観測できない場合があることと、サーバー権限に
+  従うことを警告として表示する。起動時にも警告を出す。
+- 共有単位の `VerifiedProfile` とプロファイル設定ファイルは今回の範囲外。
+  `--profile network` は性能設定のままで、削除安全性には使わない。
+- 検証: `cargo test`（単体 360 件 + 統合テスト）、fmt、clippy lib/bins。
+  SMB の公開削除経路は 3 共有で、走査による FileId / 親 FileId の収集、
+  opt-in あり / なし、通常ファイル、空ディレクトリ、非空拒否、読み取り専用を
+  確認した (`docs/verification/windows.md`)。
+- 残課題: 共有違反 / pending delete、サーバー再起動 / フェイルオーバー、
+  共有設定変更、ReFS、非 NTFS の SMB 共有、Unix の SMB マウント。
+- 次: 設定ファイル（既定値・パスごとの設定）は別ブランチで実装する。
+  安全性チェックを設定で迂回できない構造にする。

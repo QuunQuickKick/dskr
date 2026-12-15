@@ -397,6 +397,13 @@ pub struct Cli {
     #[arg(long)]
     pub allow_delete: bool,
 
+    /// TUI でネットワーク上の通常ファイル / 空フォルダ削除を許可する
+    /// (--allow-delete が必要。読み取り専用属性が観測できない場合は
+    /// サーバーの権限に従う)
+    #[arg(long, requires = "allow_delete")]
+    #[cfg_attr(not(windows), arg(hide = true))]
+    pub allow_network_delete: bool,
+
     /// TUI で非空フォルダの再帰削除を許可する (--allow-delete が必要)
     ///
     /// OS 標準の再帰削除を使う。Unix ではマウント先の内容も削除され得る。
@@ -542,6 +549,9 @@ fn en_arg_help(id: &str) -> Option<&'static str> {
         // 安全情報は翻訳で弱めない。「TUI 専用」「空ディレクトリのみ」を必ず含める。
         "allow_delete" => Some(
             "Allow deleting selected items in the TUI only (confirmed, permanent deletion; empty directories only; disabled by default)",
+        ),
+        "allow_network_delete" => Some(
+            "Allow normal-file / empty-directory deletion on network shares in the TUI only (requires --allow-delete; if read-only attributes are not observable, server permissions apply)",
         ),
         "allow_recursive_delete" => Some(
             "Allow recursive deletion of non-empty folders in the TUI only (requires --allow-delete; OS-standard recursive delete; dangerous)",
@@ -743,6 +753,11 @@ mod tests {
         assert!(help.contains("TUI only"), "{help}");
         assert!(help.contains("recursive"), "{help}");
         assert!(help.contains("dangerous"), "{help}");
+        #[cfg(windows)]
+        {
+            assert!(help.contains("--allow-network-delete"), "{help}");
+            assert!(help.contains("observable"), "{help}");
+        }
     }
 
     #[test]
@@ -1008,5 +1023,14 @@ mod tests {
             .unwrap();
         assert!(cli.allow_delete);
         assert!(cli.allow_recursive_delete);
+    }
+
+    #[test]
+    fn network_delete_requires_allow_delete() {
+        assert!(Cli::try_parse_from(["dskr", ".", "--allow-network-delete"]).is_err());
+        let cli =
+            Cli::try_parse_from(["dskr", ".", "--allow-delete", "--allow-network-delete"]).unwrap();
+        assert!(cli.allow_delete);
+        assert!(cli.allow_network_delete);
     }
 }
