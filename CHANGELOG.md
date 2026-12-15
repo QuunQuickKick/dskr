@@ -43,9 +43,14 @@
   `handle_unavailable` で拒否され、pending delete は
   `PendingDelete` (`delete_status_unknown`) となり成功扱いされず、別ハンドルを
   閉じた後に完了しました。
+- Samba / Btrfs 共有と Windows NTFS 共有で、ローカル確認スクリプトによる TUI
+  手動確認を実施しました。opt-in なしでフィクスチャが残ること、opt-in ありで
+  通常ファイルと空フォルダが削除され非空フォルダと読み取り専用ファイルが残る
+  こと、起動時警告を確認しました。既定設定ファイル
+  (`%APPDATA%\dskr\config`) の `[path ...]` セクション、CLI `--lang` 上書き、
+  `--no-config` も確認しました。
 - 未検証: サーバー再起動 / フェイルオーバー、共有設定変更、DFS 紹介、ReFS、
-  非 NTFS の SMB 共有、Windows のその他のネットワークリダイレクタ、UNC ルート
-  での TUI 確認フロー。
+  非 NTFS の SMB 共有、Windows のその他のネットワークリダイレクタ。
 
 ## [0.7.6](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.6) (2026-12-13)
 

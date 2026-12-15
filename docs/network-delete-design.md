@@ -266,7 +266,10 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   共有違反は `Refused(handle_unavailable)`、pending delete は
   `PendingDelete(delete_status_unknown)` となり成功扱いしないことを SMB 3 共有で
   確認した。ハンドル解放後に pending delete が完了することも確認した。
+  Samba / Btrfs と Windows NTFS の共有で TUI の手動確認（opt-in なし拒否、
+  通常ファイル / 空ディレクトリ削除、非空拒否、読み取り専用拒否）と、既定設定
+  ファイルの `[path ...]` セクション・CLI 上書き・`--no-config` を確認した。
 - 残課題: サーバー再起動 / フェイルオーバー、共有設定変更、ReFS、
-  非 NTFS の SMB 共有、Unix の SMB マウント、UNC ルートでの TUI 確認フロー。
-- 次: 設定ファイル（既定値・パスごとの設定）は別ブランチで実装する。
-  安全性チェックを設定で迂回できない構造にする。
+  非 NTFS の SMB 共有、Unix の SMB マウント。
+- 次: 設定ファイル（`--config` / `--no-config` と `[path ...]` セクション）は
+  別 PR で追加した。安全系オプションは設定ファイルで指定できない。

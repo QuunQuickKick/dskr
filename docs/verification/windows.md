@@ -1,5 +1,40 @@
 # Windows
 
+## 2026-12-15 - TUI network-delete walkthrough and config default path
+
+- Environment: Windows 11 client build 26300, x86_64; OpenMediaVault / Samba +
+  Btrfs RAID1 SMB share `<samba-share>`; Windows 11 Pro + NTFS SMB share
+  `<ntfs-share>`
+- Privilege: standard user
+- dskr: 0.7.6, main at `a5e53c3`, with a local verification script (not
+  committed)
+- Command:
+  `.\local\test-network-delete.ps1 -ProbeDirs '<probe-dir>' -TuiDir '<tui-dir>'`
+- Result: PASS on both share types; no FAIL
+- Details:
+  - Delete probe tests passed on both share types: normal-file /
+    empty-directory deletion, opt-in refusal, non-empty refusal, read-only
+    handling, sharing violation, and pending delete.
+  - TUI without `--allow-network-delete`: the fixtures remained after quitting.
+    The startup warning said network paths cannot be deleted without
+    `--allow-network-delete`.
+  - TUI with `--allow-network-delete` on `<ntfs-share>`: `delete-me.txt` and
+    `empty-dir` were deleted, `nonempty-dir` was refused, and `readonly.txt`
+    was refused and kept. The startup warning said network deletion is enabled
+    and server permissions apply when read-only attributes are not observable.
+  - The TUI walkthrough also passed on `<samba-share>`: without opt-in the
+    fixtures remained; with opt-in the file and empty folder were deleted and
+    the non-empty folder remained.
+  - Default config path check (`%APPDATA%\dskr\config`): `[path ...]` section,
+    CLI `--lang` override, and `--no-config` all passed. The temporary config
+    file was removed afterward.
+- Limitations:
+  - Server-side Samba restart, failover, share reconfiguration, DFS referrals,
+    and ReFS / non-NTFS SMB shares were not tested.
+  - The TUI check was a script-assisted manual walkthrough on one test directory
+    per share type; key presses were not automated.
+- Host names, user names, share paths, and FileId values are not recorded.
+
 ## 2026-12-15 - SMB sharing-violation / pending-delete probes
 
 - Environment: Windows 11 client build 26300, x86_64; Windows 11 Pro + NTFS SMB
