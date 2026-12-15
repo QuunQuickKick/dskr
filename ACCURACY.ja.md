@@ -708,8 +708,7 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   非空ディレクトリの拒否、読み取り専用の扱いを OMV / Samba / Btrfs と
   Windows NTFS の共有で確認しました。DOS 属性を公開する共有では読み取り専用
   ファイルを拒否し、公開しない Samba 共有では属性を観測できないため
-  サーバー委任として扱いました。追加で Samba 2 共有で共有違反が
+  サーバー委任として扱いました。追加で SMB 3 共有すべてで共有違反が
   `handle_unavailable` で拒否され、pending delete が `PendingDelete`
   (`delete_status_unknown`) となり成功扱いされないことを確認しました。
-  別ハンドルを閉じると pending delete が完了しました。Windows NTFS 共有は
-  追加実行時に到達できませんでした。
+  別ハンドルを閉じると pending delete が完了しました。

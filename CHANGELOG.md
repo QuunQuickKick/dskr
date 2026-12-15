@@ -37,13 +37,13 @@
   走査によるファイル ID 収集、通常ファイル / 空ディレクトリ削除、opt-in なし
   拒否、非空ディレクトリ拒否、読み取り専用の扱いを各 8 件確認しました。
 - Windows 実機の exFAT / FAT32 VHDX で親 ID 照合と削除可否を確認しました。
-- Samba 2 共有で共有違反と pending delete を追加確認しました。共有違反は
+- SMB 3 共有すべてで共有違反と pending delete を追加確認しました。共有違反は
   `handle_unavailable` で拒否され、pending delete は
   `PendingDelete` (`delete_status_unknown`) となり成功扱いされず、別ハンドルを
   閉じた後に完了しました。
-- 未検証: 共有違反 / pending delete の Windows NTFS 共有での確認、サーバー
-  再起動 / フェイルオーバー、ReFS、非 NTFS の SMB 共有、Windows のその他の
-  ネットワークリダイレクタ、UNC ルートでの TUI 確認フロー。
+- 未検証: サーバー再起動 / フェイルオーバー、共有設定変更、DFS 紹介、ReFS、
+  非 NTFS の SMB 共有、Windows のその他のネットワークリダイレクタ、UNC ルート
+  での TUI 確認フロー。
 
 ## [0.7.6](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.6) (2026-12-13)
 
