@@ -3,9 +3,13 @@
 ## 対象環境
 
 - Windows のハンドルベース削除（通常ファイル / リンク）は
-  **Windows 11 / ローカル NTFS** のみを対象とする。Windows 10、ReFS、
-  FAT / exFAT、UNC / ネットワークドライブはこの経路の対象外。
-  Windows 全般で安全に削除できるものではない。
+  **Windows 11 / ローカル NTFS** を対象とする。Windows 10、ReFS、
+  FAT / exFAT はこの経路の対象外。Windows 全般で安全に削除できるものではない。
+- Windows のネットワーク共有（UNC / ネットワークドライブ）の通常削除は
+  `--allow-delete` と `--allow-network-delete` を指定した TUI 専用操作で、
+  SMB 共有でのみ検証済み。読み取り専用属性を観測できる共有では拒否し、
+  観測できない場合はサーバー権限に従う（ServerEnforced）。Unix の
+  ネットワーク FS、非 NTFS の SMB 共有、フェイルオーバー等は未検証または対象外。
 - 非空フォルダの再帰削除は TUI 専用で、`--allow-delete` と
   `--allow-recursive-delete` の両方を必要とする。
   - Unix: マウント先の内容も削除される場合がある。走査順により残る場合もある。
@@ -14,8 +18,9 @@
   - Windows exFAT / FAT32: 読み取り専用ファイルを含むと
     `std::fs::remove_dir_all` がアクセス拒否で失敗し、部分削除になることが
     ある（既知の制限）。
-  - ReFS、Windows 10、UNC / ネットワークドライブ、未対応の再解析ポイントは
-    未検証または対象外。
+  - ReFS、Windows 10、未対応の再解析ポイントは未検証または対象外。
+    ネットワーク上の再帰削除は警告付きで許可されるが、サーバー再起動・
+    フェイルオーバー・共有設定変更は未検証。
 - ヘッドレス削除は提供しない。
 - Windows の削除機能に触れないリリースでも、利用者に影響する対象環境・制限を
   この節に書く。
@@ -55,9 +60,14 @@
 ### Supported environment
 
 - Windows handle-based deletion (regular files / links) applies to
-  **Windows 11 / local NTFS only**. Windows 10, ReFS, FAT / exFAT, and
-  UNC / network drives are out of scope for that path. It is not a general
-  Windows deletion guarantee.
+  **Windows 11 / local NTFS**. Windows 10, ReFS, and FAT / exFAT are out of
+  scope for that path. It is not a general Windows deletion guarantee.
+- Normal deletion on Windows SMB shares (UNC / network drives) is TUI-only and
+  requires both `--allow-delete` and `--allow-network-delete`. It was verified
+  on SMB shares. Read-only handling is server-enforced: read-only items are
+  refused when the share exposes the attribute; otherwise server ACLs apply.
+  Unix network filesystems remain refused. Non-NTFS SMB shares, failover, and
+  other Windows redirectors are unverified or out of scope.
 - Recursive deletion of non-empty folders is TUI-only and requires both
   `--allow-delete` and `--allow-recursive-delete`.
   - Unix: mounted contents may also be deleted; depending on traversal order,
@@ -66,8 +76,9 @@
   - Windows NTFS can delete read-only files.
   - Windows exFAT / FAT32 can fail with access denied when the tree contains a
     read-only file, leaving a partial deletion (known limitation).
-  - ReFS, Windows 10, UNC / network drives, and unsupported reparse points are
-    unverified or out of scope.
+  - ReFS, Windows 10, and unsupported reparse points are unverified or out of
+    scope. Recursive deletion on network mounts is allowed with warnings, but
+    server restart / failover / share reconfiguration are unverified.
 - Headless deletion is not provided.
 - Even for releases that do not touch deletion, list user-visible environment
   restrictions here.
@@ -76,6 +87,15 @@
 
 - `--allow-delete` is an explicit intent to delete; it does not guarantee
   deletion. Normal deletion is refused when verification fails (fail-closed).
+- Normal deletion re-verifies the file ID and parent-directory ID immediately
+  before deleting. Pending delete, sharing violations, lock violations, and
+  other cases where the final state cannot be confirmed are not reported as
+  success.
+- On Windows SMB shares, normal deletion with `--allow-network-delete` uses
+  handle-based verification and refuses read-only items when the share exposes
+  the attribute; otherwise server ACLs apply (ServerEnforced). Unix network
+  filesystems remain refused. Recursive deletion allows network / unknown
+  filesystems with prominent warnings.
 - Recursive deletion requires both flags and typing `delete`. It uses the OS
   standard API, does not verify child file identities, and provides no progress
   or cancellation. On failure, partial deletion is possible.
@@ -83,8 +103,6 @@
   delete read-only files; exFAT / FAT32 can fail and leave them behind.
 - Link targets are not deleted, and descendants reached through a link are not
   deleted.
-- Normal deletion refuses UNC / network / unknown filesystems. Recursive
-  deletion allows them with prominent warnings.
 - Recursive deletion reports success, failure (possibly partial), or unknown
   final state. Unknown is never shown as success, and it always rescans after
   success or failure.

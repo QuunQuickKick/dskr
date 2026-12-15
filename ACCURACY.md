@@ -6,7 +6,7 @@ such as `du`.
 > Japanese: [ACCURACY.ja.md](ACCURACY.ja.md) · Overview: [README.md](README.md) ·
 > Usage: [USAGE.md](USAGE.md)
 
-Target version: 0.7.6
+Target version: 0.7.7
 
 ## 1. Two kinds of size
 
@@ -202,7 +202,7 @@ JSON example:
 ```json
 {
   "schema_version": 4,
-  "dskr_version": "0.7.6",
+  "dskr_version": "0.7.7",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
   "root_kind": "unc",
@@ -676,7 +676,7 @@ deep hierarchies does not occur.
 - CI: Run `46108609825` succeeded (Linux / macOS / Windows, MSRV, packages,
   Linux mount tests). The Windows pending-delete test also succeeded.
 
-## 20. Deletion safety in 0.7.6 (Phase 0-2)
+## 20. Deletion safety in 0.7.7 (Phase 0-2)
 
 - Separates identity availability (the API returned a value) from trust (the
   value is safe to use for identity matching). An observable value alone is not
@@ -707,7 +707,7 @@ deep hierarchies does not occur.
   each filesystem passed 9 / 9 volume tests and 33 / 33 non-skipped Windows
   harness checks.
 
-## 21. Capability scope and per-target UI in 0.7.6 (Phase G)
+## 21. Capability scope and per-target UI in 0.7.7 (Phase G)
 
 - `--profile network` is a performance setting. It no longer suppresses
   identity collection or deletion on a local root. Actual network roots
@@ -727,7 +727,7 @@ deep hierarchies does not occur.
 - Verification: 354 unit tests plus integration tests; fmt and clippy
   lib/bins.
 
-## 22. Server-enforced network deletion in 0.7.6 (Phase I)
+## 22. Server-enforced network deletion in 0.7.7 (Phase I)
 
 - `--allow-network-delete` (requires `--allow-delete`) is the explicit opt-in
   for normal file / empty-directory deletion on Windows UNC paths and network
