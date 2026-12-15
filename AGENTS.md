@@ -82,9 +82,10 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   RUSTFLAGS の実パスを表示せず、bench は base を `~` / `<custom>` に置換する。
   RPM の `Build Host` は `localhost` に固定し、パッケージメタデータに実機名を
   残さない。
-  追跡ファイルは `tests/privacy.rs` で絶対ユーザーパスを検査し、違反時も内容は
-  CI ログに出さない。CI の artifact は `dist/dskr*` に限定する。共有時はパスを
-  プレースホルダに置き換える。
+  追跡ファイルは `tests/privacy.rs` で絶対ユーザーパス、`LAPTOP-` /
+  `DESKTOP-` のマシン名、Markdown 内の実ホストらしい UNC パスを検査し、
+  違反時も内容は CI ログに出さない。CI の artifact は `dist/dskr*` に限定する。
+  共有時はパスをプレースホルダに置き換える。
 - **検証記録:** 実機 / WSL / CI の検証結果は `docs/verification/` に環境別
   ファイルで記録する。共通の書式・サニタイズ方針・追記手順は
   `docs/verification/README.ja.md` に従い、ログ・生出力・ユーザー名・
@@ -107,6 +108,15 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   子要素の FileId 照合は行わない。
   削除後は必ず再スキャンする。詳細は
   [docs/recursive-delete.md](docs/recursive-delete.md) に従う。
+- **ネットワーク削除:** 通常削除のネットワークパスは既定で拒否する。
+  Windows の UNC / ネットワークドライブだけ `--allow-network-delete`
+  (`--allow-delete` 必須、TUI 専用) で通常ファイルと空ディレクトリの削除を
+  許可する。読み取り専用ポリシーは `ServerEnforced`（共有が属性を返す場合は
+  拒否、返さない場合はサーバー ACL に従う）。同一ハンドルでの FileId /
+  種別 / 属性 / ハードリンク数 / FS 検証、disposition、close 後の不在確認は
+  必須で、失敗時に path-based 削除へフォールバックしない。ネットワーク上の
+  リンク / reparse point と Unix のネットワーク FS は拒否する。
+  `--profile network` は性能設定であり、削除安全性には使わない。
 - **既定値はテスト済みの仕様:** 隠しファイル / フォルダは既定で表示・集計する。
   `--exclude-hidden` で除外できる（`--exclude` でも名前で個別に除外できる）。
   ヘッドレスの既定形式は `report`。`--json` 単独でもヘッドレスになりファイル
@@ -133,30 +143,35 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
 - `src/output/` — report/tree/flat/Markdown/HTML。`src/report.rs` —
   ストリーミング JSON/CSV。
 - `src/app.rs` / `src/ui.rs` — TUI の状態と描画。
-- `src/delete.rs` — 通常削除の前のファイル ID 検証。`--allow-delete` 時のみ
-  走査時に ID を収集し、削除直前に再取得して照合する。リンク先は辿らない。
-  空のディレクトリだけを削除する。マウントポイントと読み取り専用 FS は
-  OS の削除 API を呼ぶ前に拒否する。リンク経由の子孫は削除しない。保護パスは
-  Exact / Subtree で判定し、削除しない。
-- `src/recursive_delete.rs` — 再帰削除の事前判定と実行。root / 保護パス /
-  symlink / reparse / マウントポイント起点 / 読み取り専用 FS をハード拒否し、
-  ネットワーク / `Unknown` / フィルタ / 不完全走査をリスクとして返す。実行は
-  `std::fs::remove_dir_all` に委ね、削除後の再スキャンは TUI 側が行う。
-  ネットワークプロファイル、Windows のネットワークパス、Unix/macOS の
+- `src/delete/capability.rs` — 削除の能力・信頼モデル。`--profile network` は
+  性能設定として扱い、実際のパスとファイルシステムで対象単位に判定する。
+  ネットワークの ID 収集は実際のネットワークルートで `--allow-network-delete`
+  指定時だけ行い、`--profile network` だけでは停止しない。Unix/macOS の
   ネットワークマウントと Unknown のファイルシステムでは収集しない。
-  iSCSI / NBD などのネットワーク経由のブロックデバイスは OS からローカルFSに
+  iSCSI / NBD などのネットワーク経由のブロックデバイスは OS からローカル FS に
   見えるため判別できず、削除対象として扱われ得る。
-  Windows 11 ローカル NTFS の通常ファイルは同一ハンドルで ID・属性・
-  ハードリンク数・ファイルシステムを再検証してから disposition を設定する。
-  ファイルシンボリックリンク / ディレクトリシンボリックリンク / ジャンクションも、
+- `src/scan/network_probe.rs` — Windows ネットワークの読み取り専用プローブ。
+  `probe` feature と debug ビルド限定で、FileId 64/128 ビットと
+  `FileRemoteProtocolInfo` の取得可否を調べる。通常ビルド・CLI には公開しない。
+- `src/delete.rs` — 通常削除の前のファイル ID 検証と能力ゲート。
+  `--allow-delete` 時のみ走査時に ID を収集し、削除直前に再取得して照合する。
+  親ディレクトリ ID も照合する。リンク先は辿らない。空のディレクトリだけを
+  削除する。マウントポイントと読み取り専用 FS は OS の削除 API を呼ぶ前に拒否する。
+  リンク経由の子孫は削除しない。保護パスは Exact / Subtree で判定し、削除しない。
+  Windows 11 ローカル NTFS の通常ファイルは同一ハンドルで FileId・種別・属性・
+  ハードリンク数・FS を再検証してから disposition を設定し、close 後に新規
+  ハンドルで不在を確認する。`NotFound` のみ成功とし、pending delete・置換・
+  ID 取得失敗などは `Unknown` として扱う。ファイルシンボリックリンク /
+  ディレクトリシンボリックリンク / ジャンクションも、
   `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS` でリンク自身の
   ハンドルを開き、ID・再解析タグ・DIRECTORY 属性・READONLY・ハードリンク数・
   NTFS を同じハンドルで検証してから disposition を設定する。対応タグは
   `IO_REPARSE_TAG_SYMLINK` と `IO_REPARSE_TAG_MOUNT_POINT` (DIRECTORY あり)
   だけで、失敗時に path-based 削除へフォールバックしない。
-  disposition 成功後の `CloseHandle` だけで削除完了とせず、対象パスを
-  `symlink_metadata` で再確認する。`NotFound` のみ成功とし、pending delete・
-  置換・ID 取得失敗などは `Unknown` として扱う。
+- `src/recursive_delete.rs` — 再帰削除の事前判定と実行。root / 保護パス /
+  symlink / reparse / マウントポイント起点 / 読み取り専用 FS をハード拒否し、
+  ネットワーク / `Unknown` / フィルタ / 不完全走査をリスクとして返す。実行は
+  `std::fs::remove_dir_all` に委ね、削除後の再スキャンは TUI 側が行う。
 
 ## 再帰削除（0.7.0）
 
