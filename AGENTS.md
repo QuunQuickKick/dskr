@@ -132,6 +132,11 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   担当。端末を復元するパニックフックも設定する。
 - `src/lib.rs` — 統合テストが使う公開モジュール群。
 - `src/cli.rs` — clap の定義と OS 別ヘルプ。
+- `src/config.rs` — ユーザー既定値の設定ファイル。`--config` または OS の
+  ユーザー設定パスから読み込み、CLI > 設定ファイル > 組み込み既定値の順で
+  適用する。安全系オプション (`--allow-delete` / `--allow-network-delete` /
+  `--allow-recursive-delete`) は設定ファイルで指定できない。パスごとの設定は
+  未対応。
 - `src/scan/engine.rs` — `crossbeam-channel` と `Control`/`Progress` による
   独自ワーカープール (一時停止・中止・レート制限)。rayon/tokio は使わない。
 - `src/scan/node.rs` — アリーナ型ツリー。ノードは `u32` インデックスで参照

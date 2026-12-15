@@ -103,6 +103,8 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 | `--allow-network-delete` | Windows のネットワーク共有で通常ファイル / 空フォルダ削除を許可 | ○ | — | — | `--allow-delete` が必要。TUI 専用。読み取り専用はサーバー権限に委任 |
 | `--allow-recursive-delete` | 非空フォルダの再帰削除を許可 | ○ | ○ | ○ | `--allow-delete` が必要。TUI 専用。危険な OS 標準再帰削除 |
 | `--lang` | 表示言語を指定 | ○ | ○ | ○ | `en` / `ja` |
+| `--config FILE` | 設定ファイルからユーザー既定値を読み込む | ○ | ○ | ○ | 省略時は OS のユーザー設定パス |
+| `--no-config` | 設定ファイルを読み込まない | ○ | ○ | ○ | `--config` とは併用不可 |
 | `-h`, `--help` | ヘルプ | ○ | ○ | ○ | OS 別の内容を表示 |
 | `-V`, `--version` | バージョン | ○ | ○ | ○ | |
 
@@ -117,6 +119,44 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 - TUI の文言 (ヘッダ・フッタ・ヘルプ・削除確認・保存フォーム) も表示言語に従います
 - `DSKR_LANG` に対応外の値が入っていた場合は、解決した表示言語で標準エラー出力に警告を表示します
 - JSON / CSV の内容は表示言語に依存しません
+
+### 設定ファイル
+
+`--config FILE` でユーザー既定値を記述した設定ファイルを読み込みます。省略時は、次の OS のユーザー設定パスにファイルがあれば読み込みます（既定パスのファイルが存在しない場合は無視します）。
+
+- Windows: `%APPDATA%\dskr\config`
+- macOS: `$HOME/Library/Application Support/dskr/config`
+- Linux / Unix: `$XDG_CONFIG_HOME/dskr/config`（未設定時は `$HOME/.config/dskr/config`）
+
+`--no-config` を指定すると、既定パスを含めて設定ファイルを読み込みません。`--config` と `--no-config` は併用できません。
+
+書式は 1 行 1 項目の `key = value` です。`#` または `;` で始まる行と空行は無視します。キーと値は大文字小文字を区別しません（推奨は小文字）。クォートや行末コメントは使えません。不明なキー、重複キー、不正な値、書式エラーは起動時エラー（終了コード 1）になります。
+
+```text
+# ~/.config/dskr/config
+load = low
+profile = auto
+metric = allocated
+lang = en
+units = iec
+color = auto
+sort = size:desc
+```
+
+| キー | 値 | 備考 |
+|---|---|---|
+| `load` | `low` / `normal` / `max` | `--load` と同じ |
+| `profile` | `auto` / `local` / `network` | 性能設定。削除ポリシーには使わない |
+| `metric` | `auto` / `allocated` / `logical` | `shared-once` は CLI の `--shared-blocks` が必要なため指定不可 |
+| `lang` | `en` / `ja` | CLI の `--lang` が優先。`--help` / `--version` は従来どおり `--lang` / 環境変数を使う |
+| `units` | `iec` / `si` | `--units` と同じ |
+| `unit` | `auto` / `b` / `kib` / `mib` / `gib` / `tib` / `pib` / `eib` | `--unit` と同じ |
+| `color` | `auto` / `always` / `never` | `--color` と同じ |
+| `sort` | `size` / `name` / `count` / `mtime` と任意の `:asc` / `:desc` | `--sort` と同じ |
+
+優先順位は **CLI > 設定ファイル > 組み込み既定値** です。コマンドラインで明示した値だけが設定ファイルを上書きします。`lang` は CLI > 設定ファイル > `DSKR_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` / OS の設定の順です。
+
+安全系オプション（`allow-delete`、`allow-network-delete`、`allow-recursive-delete`）は設定ファイルに書けず、エラーになります。設定ファイルで削除を有効にしたり安全性チェックを迂回することはできません。パスごとの設定は未対応です。
 
 ### 2.4 OS 固有の機能・パス
 
@@ -600,6 +640,8 @@ dskr \\server\share --allow-delete --allow-network-delete
 | `--allow-network-delete` | 無効（`--allow-delete` が必要） |
 | `--allow-recursive-delete` | 無効（`--allow-delete` が必要） |
 | `--lang` | 環境変数 / OS の設定から解決（解決できなければ英語） |
+| `--config` | なし（ユーザー設定パスのファイルがあれば読み込む） |
+| `--no-config` | 無効 |
 
 ## 12. Linux パッケージの導入
 

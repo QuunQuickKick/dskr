@@ -588,6 +588,45 @@ pub fn warning_prefix(locale: Locale) -> &'static str {
     }
 }
 
+/// 設定ファイルのエラーメッセージ。日本語は `ConfigError::message` が正本。
+pub fn config_error_message(locale: Locale, error: &crate::config::ConfigError) -> String {
+    match locale {
+        Locale::Ja => error.message(),
+        Locale::En => en_config_error(error),
+    }
+}
+
+fn en_config_error(error: &crate::config::ConfigError) -> String {
+    use crate::config::ConfigErrorKind;
+    let location = match error.line {
+        Some(line) => format!("{}:{}", error.path.display(), line),
+        None => error.path.display().to_string(),
+    };
+    match &error.kind {
+        ConfigErrorKind::ReadFailed(source) => format!(
+            "Cannot read config file {}: {}",
+            error.path.display(),
+            source.message()
+        ),
+        ConfigErrorKind::InvalidLine => format!("Invalid config syntax at {location}"),
+        ConfigErrorKind::MissingValue { key } => {
+            format!("Missing config value at {location} ({key})")
+        }
+        ConfigErrorKind::UnknownKey { key } => {
+            format!("Unknown config key at {location} ({key})")
+        }
+        ConfigErrorKind::UnsupportedSafetyKey { key } => {
+            format!("Safety option cannot be set in a config file at {location} ({key})")
+        }
+        ConfigErrorKind::DuplicateKey { key } => {
+            format!("Duplicate config key at {location} ({key})")
+        }
+        ConfigErrorKind::InvalidValue { key, value } => {
+            format!("Invalid config value at {location} ({key} = {value})")
+        }
+    }
+}
+
 /// ネットワーク削除を明示 opt-in で有効化したときの警告。
 pub fn network_delete_enabled_message(locale: Locale) -> &'static str {
     match locale {
@@ -958,6 +997,21 @@ mod tests {
             priority_warning_message(Locale::Ja, &priority),
             priority.message()
         );
+    }
+
+    #[test]
+    fn config_error_messages_are_translated() {
+        let error = crate::config::ConfigError {
+            path: std::path::PathBuf::from("config"),
+            line: Some(2),
+            kind: crate::config::ConfigErrorKind::UnsupportedSafetyKey {
+                key: "allow-delete".into(),
+            },
+        };
+        assert_eq!(config_error_message(Locale::Ja, &error), error.message());
+        let en = config_error_message(Locale::En, &error);
+        assert!(en.contains("Safety option"), "{en}");
+        assert!(!has_japanese(&en), "{en}");
     }
 
     #[test]

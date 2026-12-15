@@ -121,6 +121,8 @@ snapshots outside the scan are not included.
 | `--allow-network-delete` | Allow normal file / empty-folder deletion on Windows network shares | ○ | — | — | Requires `--allow-delete`. TUI only. Server-enforced read-only policy |
 | `--allow-recursive-delete` | Allow recursive deletion of non-empty folders | ○ | ○ | ○ | Requires `--allow-delete`. TUI only. OS-standard recursive delete; dangerous |
 | `--lang` | Display language | ○ | ○ | ○ | `en` / `ja` |
+| `--config FILE` | Load user defaults from a configuration file | ○ | ○ | ○ | Default: the OS user config path |
+| `--no-config` | Do not load any configuration file | ○ | ○ | ○ | Cannot be combined with `--config` |
 | `-h`, `--help` | Help | ○ | ○ | ○ | OS-specific content |
 | `-V`, `--version` | Version | ○ | ○ | ○ | |
 
@@ -138,6 +140,58 @@ snapshots outside the scan are not included.
 - If `DSKR_LANG` has an unsupported value, a warning is written to standard
   error in the resolved display language.
 - The contents of JSON / CSV do not depend on the display language.
+
+### Configuration file
+
+`--config FILE` loads user defaults from a file. When omitted, dskr reads the
+per-user file at the following path if it exists (missing default file is
+ignored):
+
+- Windows: `%APPDATA%\dskr\config`
+- macOS: `$HOME/Library/Application Support/dskr/config`
+- Linux / Unix: `$XDG_CONFIG_HOME/dskr/config`, or
+  `$HOME/.config/dskr/config` when `XDG_CONFIG_HOME` is unset
+
+`--no-config` disables loading, including the default file. `--config` and
+`--no-config` cannot be used together.
+
+The format is one `key = value` per line. Lines starting with `#` or `;` and
+blank lines are ignored. Keys and values are case-insensitive (the canonical
+form is lowercase). There are no quotes or inline comments. Unknown keys,
+duplicate keys, invalid values and malformed lines are startup errors (exit
+code 1).
+
+```text
+# ~/.config/dskr/config
+load = low
+profile = auto
+metric = allocated
+lang = en
+units = iec
+color = auto
+sort = size:desc
+```
+
+| Key | Values | Notes |
+|---|---|---|
+| `load` | `low` / `normal` / `max` | Same as `--load` |
+| `profile` | `auto` / `local` / `network` | Performance setting only; not a deletion policy |
+| `metric` | `auto` / `allocated` / `logical` | `shared-once` requires `--shared-blocks` on the CLI |
+| `lang` | `en` / `ja` | CLI `--lang` wins over this value; `--help` / `--version` still use `--lang` / the environment |
+| `units` | `iec` / `si` | Same as `--units` |
+| `unit` | `auto` / `b` / `kib` / `mib` / `gib` / `tib` / `pib` / `eib` | Same as `--unit` |
+| `color` | `auto` / `always` / `never` | Same as `--color` |
+| `sort` | `size` / `name` / `count` / `mtime` with optional `:asc` or `:desc` | Same as `--sort` |
+
+Precedence is **CLI > configuration file > built-in default**. Only values
+explicitly passed on the command line override the file; for `lang`, the
+precedence is CLI > configuration file > `DSKR_LANG` / `LC_ALL` /
+`LC_MESSAGES` / `LANG` / OS settings.
+
+Safety-related options (`allow-delete`, `allow-network-delete`,
+`allow-recursive-delete`) cannot be set in the configuration file and are
+rejected as errors. The file cannot enable deletion or bypass any safety
+check. Path-specific settings are not supported yet.
 
 ### 2.4 OS-specific features and paths
 
@@ -849,6 +903,8 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 | `--allow-network-delete` | disabled (requires `--allow-delete`) |
 | `--allow-recursive-delete` | disabled (requires `--allow-delete`) |
 | `--lang` | resolved from the environment / OS (English if unresolved) |
+| `--config` | none (user config path is loaded if it exists) |
+| `--no-config` | disabled |
 
 ## 12. Installing Linux packages
 

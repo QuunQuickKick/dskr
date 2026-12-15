@@ -393,6 +393,14 @@ pub struct Cli {
     #[arg(long, value_enum)]
     pub lang: Option<LangArg>,
 
+    /// 設定ファイルから既定値を読み込む (省略時は OS のユーザー設定パス)
+    #[arg(long, value_name = "FILE", conflicts_with = "no_config")]
+    pub config: Option<PathBuf>,
+
+    /// 設定ファイルを読み込まない
+    #[arg(long)]
+    pub no_config: bool,
+
     /// TUI で選択項目の削除を許可する (確認付きの完全削除。既定は無効)
     #[arg(long)]
     pub allow_delete: bool,
@@ -557,6 +565,10 @@ fn en_arg_help(id: &str) -> Option<&'static str> {
             "Allow recursive deletion of non-empty folders in the TUI only (requires --allow-delete; OS-standard recursive delete; dangerous)",
         ),
         "lang" => Some("Display language"),
+        "config" => Some(
+            "Load defaults from a configuration file (default: the OS user config path)",
+        ),
+        "no_config" => Some("Do not load any configuration file"),
         // `help` / `version` は clap 既定の英語なので差し替えない。
         _ => None,
     }
@@ -709,9 +721,16 @@ fn en_units_value(name: &str) -> Option<&'static str> {
 ///   終了コード (0 / 2) を処理する。
 /// - 通常の引数解釈の唯一の正は clap であり、pre-scan は表示言語を決めるだけである。
 pub fn try_parse_with(locale: Locale) -> Result<Cli, clap::Error> {
+    let (cli, _matches) = try_parse_with_matches(locale)?;
+    Ok(cli)
+}
+
+/// 設定ファイル適用で CLI 明示の有無を判定するため `ArgMatches` も返す。
+pub fn try_parse_with_matches(locale: Locale) -> Result<(Cli, clap::ArgMatches), clap::Error> {
     let mut cmd = command_for(locale);
     let matches = cmd.try_get_matches_from_mut(std::env::args_os())?;
-    Cli::from_arg_matches(&matches)
+    let cli = Cli::from_arg_matches(&matches)?;
+    Ok((cli, matches))
 }
 
 #[cfg(test)]
