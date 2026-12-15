@@ -6,6 +6,37 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## Unreleased
+
+### 追加
+
+- 削除の能力・信頼モデルを追加し、通常削除の前にファイル ID と親ディレクトリ
+  ID を再検証するようにしました。削除後の状態を確定できない pending delete /
+  共有違反 / ロック違反は成功として扱いません。
+- `--allow-network-delete` を追加しました。`--allow-delete` が必要な TUI 専用
+  オプションで、Windows のネットワーク共有（UNC / ネットワークドライブ）に
+  限り、通常ファイルと空ディレクトリの削除を許可します。
+- ネットワークの読み取り専用ポリシーを `ServerEnforced`（共有が属性を返す
+  場合は拒否、返さない場合はサーバー ACL に従う）とし、確認画面と起動時に
+  警告を表示します。
+- Windows のネットワーク調査用プローブ（読み取り専用 / 削除）を `probe`
+  feature と debug ビルド限定で追加しました。通常ビルド・CLI には公開しません。
+
+### 変更
+
+- `--profile network` を性能設定として分離し、削除の安全性判定には使わない
+  ようにしました。実際のパスとファイルシステムで対象単位に判定します。
+
+### 検証
+
+- Windows 実機の SMB 3 共有（Samba / Btrfs 2 共有、Windows NTFS 1 共有）で、
+  走査によるファイル ID 収集、通常ファイル / 空ディレクトリ削除、opt-in なし
+  拒否、非空ディレクトリ拒否、読み取り専用の扱いを各 8 件確認しました。
+- Windows 実機の exFAT / FAT32 VHDX で親 ID 照合と削除可否を確認しました。
+- 未検証: pending delete / 共有違反、サーバー再起動 / フェイルオーバー、ReFS、
+  非 NTFS の SMB 共有、Windows のその他のネットワークリダイレクタ、UNC ルート
+  での TUI 確認フロー。
+
 ## [0.7.6](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.6) (2026-12-13)
 
 ### 追加
