@@ -263,7 +263,11 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   SMB の公開削除経路は 3 共有で、走査による FileId / 親 FileId の収集、
   opt-in あり / なし、通常ファイル、空ディレクトリ、非空拒否、読み取り専用を
   確認した (`docs/verification/windows.md`)。
-- 残課題: 共有違反 / pending delete、サーバー再起動 / フェイルオーバー、
-  共有設定変更、ReFS、非 NTFS の SMB 共有、Unix の SMB マウント。
+  共有違反は `Refused(handle_unavailable)`、pending delete は
+  `PendingDelete(delete_status_unknown)` となり成功扱いしないことを Samba 2 共有で
+  確認した。ハンドル解放後に pending delete が完了することも確認した。
+- 残課題: サーバー再起動 / フェイルオーバー、共有設定変更、ReFS、
+  非 NTFS の SMB 共有、Unix の SMB マウント。共有違反 / pending delete の
+  Windows NTFS 共有での確認と UNC ルートでの TUI 確認フローは未実施。
 - 次: 設定ファイル（既定値・パスごとの設定）は別ブランチで実装する。
   安全性チェックを設定で迂回できない構造にする。

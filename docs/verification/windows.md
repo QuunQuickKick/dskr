@@ -1,5 +1,36 @@
 # Windows
 
+## 2026-12-15 - SMB sharing-violation / pending-delete probes
+
+- Environment: Windows 11 client build 26300, x86_64; OpenMediaVault / Samba +
+  Btrfs RAID1 SMB shares `<samba-share>` and `<samba-dos-share>`
+- Privilege: standard user
+- dskr: 0.7.6, branch `test/network-delete-anomaly-probes`
+- Command:
+  `$env:DSKR_DELETE_PROBE_DIR = '<share>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+- Result: PASS on both Samba shares; 10 tests each, 0 failed (8 existing probes
+  plus 2 new anomaly probes)
+- Details:
+  - Sharing violation: the test opened a file with a handle that allows read /
+    write sharing but not delete sharing, then attempted the public deletion
+    path with opt-in. Deletion was refused with
+    `state=Refused, code=handle_unavailable`, and the file remained.
+  - Pending delete: the test opened a file with a handle that allows delete
+    sharing, then attempted the public deletion path with opt-in. dskr returned
+    `state=PendingDelete, code=delete_status_unknown`; it did not report success
+    while the path remained. After closing the other handle, the pending delete
+    completed and the path disappeared.
+  - The existing 8 delete probes also passed on both shares: normal file and
+    empty-directory deletion, opt-in refusal, non-empty refusal, and read-only
+    handling.
+- Limitations:
+  - The Windows NTFS SMB share was unreachable at the time of this run; these
+    two anomaly probes have not been run on it yet.
+  - Server-side Samba restart, failover, share reconfiguration, DFS referrals,
+    ReFS / non-NTFS SMB shares, and end-to-end TUI deletion against a UNC root
+    were not tested.
+- Host names, user names, share paths, and FileId values are not recorded.
+
 ## 2026-12-15 - SMB public network-delete path probe (Phase I)
 
 - Environment: Windows 11 client build 26300, x86_64; Windows 11 Pro + NTFS SMB

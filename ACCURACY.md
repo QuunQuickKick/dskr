@@ -755,4 +755,8 @@ deep hierarchies does not occur.
   refusal, normal files, empty directories, non-empty refusal, and read-only
   handling on OMV / Samba / Btrfs and Windows NTFS shares. The shares exposing
   DOS attributes refused read-only files; the Samba share without them did not
-  expose the attribute and was treated as server-enforced.
+  expose the attribute and was treated as server-enforced. In an additional run
+  on the two Samba shares, sharing violations were refused (`handle_unavailable`)
+  and pending deletes were reported as `PendingDelete` (`delete_status_unknown`)
+  without being treated as success; after closing the other handle, the pending
+  delete completed. The Windows NTFS share was unreachable for that run.
