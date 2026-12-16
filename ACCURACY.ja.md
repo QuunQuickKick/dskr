@@ -717,5 +717,9 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   （`before-verify` / `before-disposition` / `after-disposition` /
   `after-close`）を確認し、偽成功はありませんでした。`Ok(())` は復旧後に
   ファイルが消えている場合だけ成功とし、`Refused` / `Failed` / `Unknown` は
-  成功扱いしませんでした。NAS 全体の再起動 / フェイルオーバーと Windows NTFS
-  共有の再起動は未検証です。
+  成功扱いしませんでした。追加で Samba / Btrfs 共有の NAS 全体再起動と
+  Windows NTFS 共有の SMB 共有無効→再有効を `after-close` で確認し、
+  復旧後に `Ok(())` でファイルが削除されていたことを確認しました（偽成功なし、
+  `docs/verification/windows.md`）。Windows NTFS 共有では即時再開の対照実行も
+  4 段階すべて成功しました。フェイルオーバー、NAS 再起動 / Windows 共有設定
+  変更の他段階、Windows NTFS の SMB サービス再起動 / ホスト再起動は未検証です。

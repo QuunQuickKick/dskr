@@ -1,5 +1,48 @@
 # Windows
 
+## 2026-12-16 - Whole NAS reboot and Windows NTFS share reconfiguration inflight probes
+
+- Environment: Windows 11 client build 26300, x86_64; OpenMediaVault / Samba +
+  Btrfs RAID1 SMB share `<samba-share>`; Windows 11 Pro + NTFS SMB share
+  `<ntfs-share>`
+- Privilege: standard user
+- dskr: 0.7.7 with probe pause hooks, main at `6be9c08`; the coordinating
+  script is local-only and not committed
+- Result: PASS; no false success in any case
+
+  | Storage | Operation while paused | Stage | Public delete result | Fixture after recovery | False success |
+  |---|---|---|---|---|---|
+  | OMV / Samba + Btrfs | Whole NAS reboot | `after-close` | `Ok(())` | deleted | no |
+  | Windows 11 Pro / NTFS | SMB share disabled then re-enabled | `after-close` | `Ok(())` | deleted | no |
+
+- Details:
+  - Each live run created a uniquely named regular file, paused the public
+    deletion path at `after-close` (after the handle was closed and before the
+    post-delete status check), and resumed after the operator completed the
+    operation. The script then confirmed the share was reachable again before
+    checking whether the fixture remained. In both runs the status check
+    returned `Ok(())`, and the fixture was gone after recovery.
+  - Automated controls without server-side changes also ran on the Windows NTFS
+    share: resuming immediately at `before-verify`, `before-disposition`,
+    `after-disposition`, and `after-close` all returned `Ok(())` and deleted the
+    fixture.
+  - Structured results (state, reason code, fixture existence after recovery,
+    verdict) were written to a local JSON Lines verification log outside the
+    repository. The log path, share paths, host names, user names, and FileId
+    values are not recorded here.
+  - Test durations include time paused while waiting for the operator and are
+    not latency measurements. Existing files on the shares were unchanged.
+- Limitations:
+  - Only `after-close` was tested with a whole NAS reboot and with Windows NTFS
+    share disable/re-enable; other stages under those operations were not
+    tested.
+  - Failover (VM / node / server-to-server), Windows NTFS SMB service restart or
+    Windows host reboot, ReFS, non-NTFS SMB shares, DFS referrals, Unix SMB
+    mounts, and other Windows redirectors were not tested.
+  - The pause hooks and coordinating script are development-only and not part of
+    normal builds.
+- Host names, user names, share paths, and FileId values are not recorded.
+
 ## 2026-12-16 - SMB service restart and share reconfiguration inflight probes
 
 - Environment: Windows 11 client build 26300, x86_64; OpenMediaVault / Samba +
@@ -42,13 +85,14 @@
   - Existing files on the share were unchanged. Test output was sanitized: host
     names, user names, share paths, and FileId values were not printed.
 - Limitations:
-  - `smbd.service` restart only was tested; whole NAS / server reboot, VM or
-    node failover, and failover between servers were not tested.
-  - Windows NTFS SMB share restart / reconfiguration, ReFS, non-NTFS SMB
-    shares, DFS referrals, Unix SMB mounts, and other Windows redirectors were
-    not tested.
-  - The pause hooks and coordinating script are development-only and not part
-    of normal builds.
+  - At the time of this run, `smbd.service` restart only was tested; whole NAS
+    reboot and Windows NTFS share reconfiguration were covered separately above.
+    VM or node failover and failover between servers remain untested.
+  - Windows NTFS SMB service restart / host reboot, ReFS, non-NTFS SMB shares,
+    DFS referrals, Unix SMB mounts, and other Windows redirectors were not
+    tested.
+  - The pause hooks and coordinating script are development-only and not part of
+    normal builds.
 - Host names, user names, share paths, and FileId values are not recorded.
 
 ## 2026-12-15 - TUI network-delete walkthrough and config default path

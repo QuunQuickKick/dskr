@@ -765,5 +765,10 @@ deep hierarchies does not occur.
   `before-verify`, `before-disposition`, `after-disposition`, and `after-close`
   with no false success: `Ok(())` required the fixture to be gone after
   recovery, while `Refused`, `Failed`, and `Unknown` were not treated as
-  success. Whole NAS reboot / failover and Windows NTFS share restart remain
-  unverified.
+  success. A follow-up on the Samba / Btrfs share with a whole NAS reboot at
+  `after-close` and on the Windows NTFS share with SMB share disable/re-enable
+  at `after-close` returned `Ok(())` and deleted the fixture after recovery,
+  with no false success (`docs/verification/windows.md`). On the Windows NTFS
+  share, immediate-resume controls also passed at all four stages. Failover,
+  other stages under NAS reboot / Windows share reconfiguration, and Windows
+  NTFS SMB service restart / host reboot remain unverified.
