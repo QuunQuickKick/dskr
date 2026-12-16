@@ -720,6 +720,13 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   成功扱いしませんでした。追加で Samba / Btrfs 共有の NAS 全体再起動と
   Windows NTFS 共有の SMB 共有無効→再有効を `after-close` で確認し、
   復旧後に `Ok(())` でファイルが削除されていたことを確認しました（偽成功なし、
-  `docs/verification/windows.md`）。Windows NTFS 共有では即時再開の対照実行も
-  4 段階すべて成功しました。フェイルオーバー、NAS 再起動 / Windows 共有設定
-  変更の他段階、Windows NTFS の SMB サービス再起動 / ホスト再起動は未検証です。
+  `docs/verification/windows.md`）。Windows NTFS 共有では、共有を無効化した
+  まま削除処理を再開してから再有効化する手順も確認し、`before-verify` は
+  `Refused (not_found)`、`before-disposition` は
+  `Failed (disposition_failed)` でファイルが残り、`after-disposition` と
+  `after-close` は `Unknown (status_check_failed)` で成功扱いせず、復旧後に
+  ファイルが消えていました。即時再開の対照実行も 4 段階すべて成功しました。
+  NAS 再起動の `after-close` 以外の段階、フェイルオーバー、Windows NTFS の
+  SMB サービス再起動 / ホスト再起動、ReFS、非 NTFS の SMB 共有、DFS 紹介、
+  Unix の SMB マウント、Windows のその他のネットワークリダイレクタは
+  未検証です。

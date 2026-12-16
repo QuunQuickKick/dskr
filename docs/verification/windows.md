@@ -6,22 +6,40 @@
   Btrfs RAID1 SMB share `<samba-share>`; Windows 11 Pro + NTFS SMB share
   `<ntfs-share>`
 - Privilege: standard user
-- dskr: 0.7.7 with probe pause hooks, main at `6be9c08`; the coordinating
+- dskr: 0.7.7 with probe pause hooks, main at `276e9b2`; the coordinating
   script is local-only and not committed
 - Result: PASS; no false success in any case
 
   | Storage | Operation while paused | Stage | Public delete result | Fixture after recovery | False success |
   |---|---|---|---|---|---|
-  | OMV / Samba + Btrfs | Whole NAS reboot | `after-close` | `Ok(())` | deleted | no |
-  | Windows 11 Pro / NTFS | SMB share disabled then re-enabled | `after-close` | `Ok(())` | deleted | no |
+  | OMV / Samba + Btrfs | Whole NAS reboot; resumed after NAS recovered | `after-close` | `Ok(())` | deleted | no |
+  | Windows 11 Pro / NTFS | SMB share disabled then re-enabled; resumed after re-enable | `after-close` | `Ok(())` | deleted | no |
+  | Windows 11 Pro / NTFS | SMB share disabled; resumed while disabled; then re-enabled | `before-verify` | `Refused (not_found)` | remained | no |
+  | Windows 11 Pro / NTFS | SMB share disabled; resumed while disabled; then re-enabled | `before-disposition` | `Failed (disposition_failed)` | remained | no |
+  | Windows 11 Pro / NTFS | SMB share disabled; resumed while disabled; then re-enabled | `after-disposition` | `Unknown (status_check_failed)` | deleted | no |
+  | Windows 11 Pro / NTFS | SMB share disabled; resumed while disabled; then re-enabled | `after-close` | `Unknown (status_check_failed)` | deleted | no |
 
 - Details:
-  - Each live run created a uniquely named regular file, paused the public
-    deletion path at `after-close` (after the handle was closed and before the
-    post-delete status check), and resumed after the operator completed the
-    operation. The script then confirmed the share was reachable again before
-    checking whether the fixture remained. In both runs the status check
-    returned `Ok(())`, and the fixture was gone after recovery.
+  - Each live run created a uniquely named regular file and paused the public
+    deletion path at the listed stage. The script confirmed the share was
+    reachable again after recovery before checking whether the fixture remained.
+    No run returned `Ok(())` while the fixture remained; `Ok(())` was only
+    recorded when the fixture was gone after recovery.
+  - Whole NAS reboot (`after-close`): paused after the handle was closed and
+    before the post-delete status check, and resumed after the NAS recovered.
+    The status check returned `Ok(())` and the fixture was gone.
+  - Windows NTFS share reconfiguration at `after-close` before resume: the
+    share was disabled then re-enabled while paused, and the probe resumed
+    after re-enable. The status check returned `Ok(())` and the fixture was
+    gone.
+  - Windows NTFS share reconfiguration at the other stages: the share was
+    disabled while paused, the probe was resumed while the share was still
+    disabled, and the share was re-enabled afterward. `before-verify` was
+    refused (`not_found`) and `before-disposition` failed
+    (`disposition_failed`), with the fixture remaining after recovery.
+    `after-disposition` and `after-close` returned
+    `Unknown (status_check_failed)`, did not report success, and the fixture was
+    gone after recovery.
   - Automated controls without server-side changes also ran on the Windows NTFS
     share: resuming immediately at `before-verify`, `before-disposition`,
     `after-disposition`, and `after-close` all returned `Ok(())` and deleted the
@@ -33,9 +51,10 @@
   - Test durations include time paused while waiting for the operator and are
     not latency measurements. Existing files on the shares were unchanged.
 - Limitations:
-  - Only `after-close` was tested with a whole NAS reboot and with Windows NTFS
-    share disable/re-enable; other stages under those operations were not
-    tested.
+  - A whole NAS reboot was tested only at `after-close`; Windows NTFS share
+    disable/re-enable was tested at all four stages, with resume after
+    re-enable only at `after-close` and resume while disabled at the other
+    stages.
   - Failover (VM / node / server-to-server), Windows NTFS SMB service restart or
     Windows host reboot, ReFS, non-NTFS SMB shares, DFS referrals, Unix SMB
     mounts, and other Windows redirectors were not tested.
