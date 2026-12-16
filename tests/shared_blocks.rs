@@ -156,8 +156,28 @@ fn shared_blocks_do_not_change_allocated_or_logical() {
         plain.tree.node(plain.tree.root).total_logical,
         shared.tree.node(shared.tree.root).total_logical
     );
+    let plain_totals = node_totals(&plain.tree);
+    let shared_totals = node_totals(&shared.tree);
     // 子ディレクトリの走査完了とルートのバッチ登録は並列に進むため、
     // `Tree::nodes` の並び順は 2 回の走査で一致するとは限らない。
     // パス単位で比較し、走査順に依存しないことを確認する。
-    assert_eq!(node_totals(&plain.tree), node_totals(&shared.tree));
+    assert_eq!(plain_totals, shared_totals);
+
+    // 比較が空振りしていないことを、フィクスチャのノードと logical 値で確認する。
+    let expected = [
+        (PathBuf::new(), 8192 + 4096 + 16384),
+        (PathBuf::from("a.bin"), 8192),
+        (PathBuf::from("b.bin"), 4096),
+        (PathBuf::from("sub"), 16384),
+        (PathBuf::from("sub").join("c.bin"), 16384),
+    ];
+    assert_eq!(plain_totals.len(), expected.len());
+    for (path, logical) in expected {
+        let (_, actual_logical) = plain_totals
+            .get(&path)
+            .unwrap_or_else(|| panic!("missing fixture node: {path:?}"));
+        assert_eq!(*actual_logical, logical, "{path:?}");
+    }
+    // `--shared-blocks` の有効・無効で allocated / logical の値が変わらないことは、
+    // 同じパス集合の `(total_alloc, total_logical)` を上で比較している。
 }
