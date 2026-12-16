@@ -3,10 +3,15 @@
 //! `--config` で指定したファイル、または OS のユーザー設定パスにあるファイルを
 //! 読み込む。CLI で明示した値が常に優先し、設定ファイルは組み込み既定値より
 //! 優先する。削除の許可など安全系オプションは設定ファイルで指定できない。
+//! 表示・性能の既定値だけでなく、走査条件 (除外 / 最小サイズ / 深さ / ノード数 /
+//! リンクたどり / ファイルシステム境界) も設定できる。
 //!
 //! 書式は 1 行 1 項目の `key = value`。`#` / `;` で始まる行はコメント、
 //! 空行は無視する。値はクォートせず、CLI と同じ表記を使う。`[path <絶対パス>]`
 //! のセクションで、そのパス配下を走査するときだけ有効な値を指定できる。
+//! 表示・性能の既定値に加え、除外 / サイズ / 深さ / リンクたどりなどの走査条件も
+//! 指定できる。`exclude` のみ同一スコープ内で複数行を書け、より具体的なスコープ
+//! または CLI の `--exclude` がリスト全体を置き換える。
 
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -30,6 +35,14 @@ pub struct ConfigValues {
     pub unit: Option<UnitArg>,
     pub color: Option<ColorArg>,
     pub sort: Option<String>,
+    pub exclude: Option<Vec<String>>,
+    pub exclude_hidden: Option<bool>,
+    pub min_size: Option<String>,
+    pub max_depth: Option<u16>,
+    pub max_nodes: Option<u64>,
+    pub follow_links: Option<bool>,
+    pub one_file_system: Option<bool>,
+    pub local_only: Option<bool>,
 }
 
 /// パス配下専用の設定。パスは字句的に正規化済みの絶対パス。
@@ -159,6 +172,21 @@ fn parse_enum<T: ValueEnum>(
     })
 }
 
+fn parse_bool(path: &Path, line: usize, key: &str, value: &str) -> Result<bool, ConfigError> {
+    match value.to_ascii_lowercase().as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(error(
+            path,
+            line,
+            ConfigErrorKind::InvalidValue {
+                key: key.to_owned(),
+                value: value.to_owned(),
+            },
+        )),
+    }
+}
+
 fn set_once<T>(
     slot: &mut Option<T>,
     value: T,
@@ -257,6 +285,75 @@ fn parse_values(
                 )
             })?;
             set_once(&mut values.sort, sort_value, path, line_no, &key)?;
+        }
+        "exclude" => {
+            // exclude は同一スコープ内で複数回指定できる。値のパターンは
+            // 大文字小文字を保持する (Windows の一致規則は glob_match 側)。
+            values
+                .exclude
+                .get_or_insert_with(Vec::new)
+                .push(value.to_owned());
+        }
+        "exclude-hidden" => {
+            let parsed = parse_bool(path, line_no, &key, value)?;
+            set_once(&mut values.exclude_hidden, parsed, path, line_no, &key)?;
+        }
+        "min-size" => {
+            if crate::format::parse_size(value).is_none() {
+                return Err(error(
+                    path,
+                    line_no,
+                    ConfigErrorKind::InvalidValue {
+                        key,
+                        value: value.to_owned(),
+                    },
+                ));
+            }
+            set_once(
+                &mut values.min_size,
+                value.to_ascii_lowercase(),
+                path,
+                line_no,
+                &key,
+            )?;
+        }
+        "max-depth" => {
+            let parsed: u16 = value.parse().map_err(|_| {
+                error(
+                    path,
+                    line_no,
+                    ConfigErrorKind::InvalidValue {
+                        key: key.clone(),
+                        value: value.to_owned(),
+                    },
+                )
+            })?;
+            set_once(&mut values.max_depth, parsed, path, line_no, &key)?;
+        }
+        "max-nodes" => {
+            let parsed: u64 = value.parse().map_err(|_| {
+                error(
+                    path,
+                    line_no,
+                    ConfigErrorKind::InvalidValue {
+                        key: key.clone(),
+                        value: value.to_owned(),
+                    },
+                )
+            })?;
+            set_once(&mut values.max_nodes, parsed, path, line_no, &key)?;
+        }
+        "follow-links" => {
+            let parsed = parse_bool(path, line_no, &key, value)?;
+            set_once(&mut values.follow_links, parsed, path, line_no, &key)?;
+        }
+        "one-file-system" => {
+            let parsed = parse_bool(path, line_no, &key, value)?;
+            set_once(&mut values.one_file_system, parsed, path, line_no, &key)?;
+        }
+        "local-only" => {
+            let parsed = parse_bool(path, line_no, &key, value)?;
+            set_once(&mut values.local_only, parsed, path, line_no, &key)?;
         }
         _ => {
             return Err(error(path, line_no, ConfigErrorKind::UnknownKey { key }));
@@ -491,6 +588,46 @@ fn apply_values(cli: &mut Cli, matches: &ArgMatches, values: &ConfigValues) {
             cli.sort = Some(value.clone());
         }
     }
+    if !provided_on_cli(matches, "exclude") {
+        if let Some(value) = &values.exclude {
+            cli.exclude = value.clone();
+        }
+    }
+    if !provided_on_cli(matches, "exclude_hidden") {
+        if let Some(value) = values.exclude_hidden {
+            cli.exclude_hidden = value;
+        }
+    }
+    if !provided_on_cli(matches, "min_size") {
+        if let Some(value) = &values.min_size {
+            cli.min_size = Some(value.clone());
+        }
+    }
+    if !provided_on_cli(matches, "max_depth") {
+        if let Some(value) = values.max_depth {
+            cli.max_depth = Some(value);
+        }
+    }
+    if !provided_on_cli(matches, "max_nodes") {
+        if let Some(value) = values.max_nodes {
+            cli.max_nodes = value;
+        }
+    }
+    if !provided_on_cli(matches, "follow_links") {
+        if let Some(value) = values.follow_links {
+            cli.follow_links = value;
+        }
+    }
+    if !provided_on_cli(matches, "one_file_system") {
+        if let Some(value) = values.one_file_system {
+            cli.one_file_system = value;
+        }
+    }
+    if !provided_on_cli(matches, "local_only") {
+        if let Some(value) = values.local_only {
+            cli.local_only = value;
+        }
+    }
 }
 
 fn merge_values(dst: &mut ConfigValues, src: &ConfigValues) {
@@ -517,6 +654,30 @@ fn merge_values(dst: &mut ConfigValues, src: &ConfigValues) {
     }
     if src.sort.is_some() {
         dst.sort = src.sort.clone();
+    }
+    if src.exclude.is_some() {
+        dst.exclude = src.exclude.clone();
+    }
+    if src.exclude_hidden.is_some() {
+        dst.exclude_hidden = src.exclude_hidden;
+    }
+    if src.min_size.is_some() {
+        dst.min_size = src.min_size.clone();
+    }
+    if src.max_depth.is_some() {
+        dst.max_depth = src.max_depth;
+    }
+    if src.max_nodes.is_some() {
+        dst.max_nodes = src.max_nodes;
+    }
+    if src.follow_links.is_some() {
+        dst.follow_links = src.follow_links;
+    }
+    if src.one_file_system.is_some() {
+        dst.one_file_system = src.one_file_system;
+    }
+    if src.local_only.is_some() {
+        dst.local_only = src.local_only;
     }
 }
 
@@ -634,7 +795,16 @@ mod tests {
              units = si\r\n\
              unit = mib\r\n\
              color = never\r\n\
-             sort = name:asc\r\n",
+             sort = name:asc\r\n\
+             exclude = *.tmp\r\n\
+             exclude = node_modules\r\n\
+             exclude-hidden = true\r\n\
+             min-size = 10M\r\n\
+             max-depth = 4\r\n\
+             max-nodes = 1000000\r\n\
+             follow-links = true\r\n\
+             one-file-system = true\r\n\
+             local-only = true\r\n",
         )
         .unwrap();
         assert_eq!(
@@ -648,6 +818,14 @@ mod tests {
                 unit: Some(UnitArg::Mib),
                 color: Some(ColorArg::Never),
                 sort: Some("name:asc".to_string()),
+                exclude: Some(vec!["*.tmp".to_string(), "node_modules".to_string()]),
+                exclude_hidden: Some(true),
+                min_size: Some("10m".to_string()),
+                max_depth: Some(4),
+                max_nodes: Some(1_000_000),
+                follow_links: Some(true),
+                one_file_system: Some(true),
+                local_only: Some(true),
             }
         );
         assert!(config.paths.is_empty());
@@ -655,11 +833,27 @@ mod tests {
 
     #[test]
     fn accepts_case_insensitive_keys_and_values() {
-        let config = parse("LOAD = LOW\nLang = EN\nUNITS = SI\nSort = MTIME:DESC\n").unwrap();
+        let config = parse(
+            "LOAD = LOW\n\
+             Lang = EN\n\
+             UNITS = SI\n\
+             Sort = MTIME:DESC\n\
+             EXCLUDE_HIDDEN = TRUE\n\
+             MIN_SIZE = 2M\n\
+             FOLLOW_LINKS = TRUE\n\
+             ONE_FILE_SYSTEM = TRUE\n\
+             LOCAL_ONLY = TRUE\n",
+        )
+        .unwrap();
         assert_eq!(config.defaults.load, Some(LoadPreset::Low));
         assert_eq!(config.defaults.lang, Some(LangArg::En));
         assert_eq!(config.defaults.units, Some(UnitSystemArg::Si));
         assert_eq!(config.defaults.sort.as_deref(), Some("mtime:desc"));
+        assert_eq!(config.defaults.exclude_hidden, Some(true));
+        assert_eq!(config.defaults.min_size.as_deref(), Some("2m"));
+        assert_eq!(config.defaults.follow_links, Some(true));
+        assert_eq!(config.defaults.one_file_system, Some(true));
+        assert_eq!(config.defaults.local_only, Some(true));
     }
 
     #[test]
@@ -713,6 +907,35 @@ mod tests {
 
         let err = parse_err("sort = unknown:sideways\n");
         assert_eq!(err.code(), "config_invalid_value");
+    }
+
+    #[test]
+    fn scan_condition_values_are_validated() {
+        for text in [
+            "exclude-hidden = yes\n",
+            "min-size = 12XB\n",
+            "max-depth = -1\n",
+            "max-depth = 70000\n",
+            "max-nodes = -1\n",
+            "follow-links = 1\n",
+            "one-file-system = maybe\n",
+            "local-only = on\n",
+        ] {
+            let err = parse_err(text);
+            assert_eq!(err.code(), "config_invalid_value", "{text}: {err:?}");
+            assert_eq!(err.line, Some(1), "{text}");
+        }
+
+        let err = parse_err("max-depth = 1\nmax-depth = 2\n");
+        assert_eq!(err.code(), "config_duplicate_key");
+        assert_eq!(err.line, Some(2));
+
+        // exclude だけは同一スコープ内で繰り返してリストを増やせる。
+        let config = parse("exclude = *.tmp\nexclude = node_modules\n").unwrap();
+        assert_eq!(
+            config.defaults.exclude,
+            Some(vec!["*.tmp".to_string(), "node_modules".to_string()])
+        );
     }
 
     #[test]
@@ -847,6 +1070,7 @@ mod tests {
                 unit: Some(UnitArg::Mib),
                 color: Some(ColorArg::Never),
                 sort: Some("name:desc".to_string()),
+                ..ConfigValues::default()
             },
             paths: Vec::new(),
         };
@@ -866,6 +1090,120 @@ mod tests {
         assert!(!cli.allow_delete);
         assert!(!cli.allow_network_delete);
         assert!(!cli.allow_recursive_delete);
+    }
+
+    #[test]
+    fn scan_conditions_merge_by_path_and_cli_wins() {
+        let base = abs_path(&["base"]);
+        let project = base.join("project");
+        let sub = project.join("sub");
+        let other = base.join("other");
+        let elsewhere = abs_path(&["elsewhere"]);
+        let config = parse(&format!(
+            "exclude = *.tmp\n\
+             exclude = cache\n\
+             exclude-hidden = false\n\
+             min-size = 1K\n\
+             max-depth = 1\n\
+             max-nodes = 100\n\
+             follow-links = false\n\
+             one-file-system = false\n\
+             local-only = false\n\
+             [path {}]\n\
+             exclude = *.log\n\
+             exclude = node_modules\n\
+             exclude-hidden = true\n\
+             min-size = 2M\n\
+             max-depth = 2\n\
+             max-nodes = 200\n\
+             follow-links = true\n\
+             one-file-system = true\n\
+             local-only = true\n\
+             [path {}]\n\
+             exclude = *.bak\n\
+             exclude-hidden = false\n\
+             min-size = 3M\n\
+             max-depth = 3\n\
+             max-nodes = 300\n\
+             follow-links = false\n\
+             one-file-system = false\n\
+             local-only = false\n",
+            base.display(),
+            project.display()
+        ))
+        .unwrap();
+
+        // 最も具体的な project セクションが base セクションを上書きする。
+        let (mut cli, matches) = cli_for(&sub, &[]);
+        apply_to_cli(&mut cli, &matches, &config);
+        assert_eq!(cli.exclude, vec!["*.bak".to_string()]);
+        assert!(!cli.exclude_hidden);
+        assert_eq!(cli.min_size.as_deref(), Some("3m"));
+        assert_eq!(cli.max_depth, Some(3));
+        assert_eq!(cli.max_nodes, 300);
+        assert!(!cli.follow_links);
+        assert!(!cli.one_file_system);
+        assert!(!cli.local_only);
+
+        // base 配下の別ディレクトリには base セクションだけが適用される。
+        let (mut cli, matches) = cli_for(&other, &[]);
+        apply_to_cli(&mut cli, &matches, &config);
+        assert_eq!(
+            cli.exclude,
+            vec!["*.log".to_string(), "node_modules".to_string()]
+        );
+        assert!(cli.exclude_hidden);
+        assert_eq!(cli.min_size.as_deref(), Some("2m"));
+        assert_eq!(cli.max_depth, Some(2));
+        assert_eq!(cli.max_nodes, 200);
+        assert!(cli.follow_links);
+        assert!(cli.one_file_system);
+        assert!(cli.local_only);
+
+        // どのパスセクションにも一致しなければグローバル既定値を使う。
+        let (mut cli, matches) = cli_for(&elsewhere, &[]);
+        apply_to_cli(&mut cli, &matches, &config);
+        assert_eq!(cli.exclude, vec!["*.tmp".to_string(), "cache".to_string()]);
+        assert!(!cli.exclude_hidden);
+        assert_eq!(cli.min_size.as_deref(), Some("1k"));
+        assert_eq!(cli.max_depth, Some(1));
+        assert_eq!(cli.max_nodes, 100);
+        assert!(!cli.follow_links);
+        assert!(!cli.one_file_system);
+        assert!(!cli.local_only);
+
+        // CLI の明示値は一致したセクションより優先する。
+        let (mut cli, matches) = cli_for(
+            &sub,
+            &[
+                "--exclude",
+                "*.cli",
+                "--exclude",
+                "cli-cache",
+                "--exclude-hidden",
+                "--min-size",
+                "4M",
+                "--max-depth",
+                "5",
+                "--max-nodes",
+                "400",
+                "--follow-links",
+                "--one-file-system",
+                "--local-only",
+            ],
+        );
+        apply_to_cli(&mut cli, &matches, &config);
+        assert_eq!(
+            cli.exclude,
+            vec!["*.cli".to_string(), "cli-cache".to_string()]
+        );
+        assert!(cli.exclude_hidden);
+        assert_eq!(cli.min_size.as_deref(), Some("4M"));
+        assert_eq!(cli.max_depth, Some(5));
+        assert_eq!(cli.max_nodes, 400);
+        assert!(cli.follow_links);
+        assert!(cli.one_file_system);
+        assert!(cli.local_only);
     }
 
     #[test]

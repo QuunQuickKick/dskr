@@ -140,9 +140,13 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   ユーザー設定パスから読み込み、CLI > 一致した `[path ...]` セクション >
   グローバル既定値 > 組み込み既定値の順で適用する。パス一致は字句的に
   正規化した絶対パスのコンポーネント比較で行い、シンボリックリンクは解決
-  しない。Windows は大文字小文字を区別しません。安全系オプション
-  (`--allow-delete` / `--allow-network-delete` /
-  `--allow-recursive-delete`) は設定ファイルで指定できない。
+  しない。Windows は大文字小文字を区別しません。走査条件 (`exclude` /
+  `exclude-hidden` / `min-size` / `max-depth` / `max-nodes` / `follow-links` /
+  `one-file-system` / `local-only`) も指定でき、`exclude` は同一スコープで
+  複数回指定できる。より具体的なスコープまたは CLI の `--exclude` が
+  リスト全体を置き換える。安全系オプション (`--allow-delete` /
+  `--allow-network-delete` / `--allow-recursive-delete`) は設定ファイルで
+  指定できない。
 - `src/scan/engine.rs` — `crossbeam-channel` と `Control`/`Progress` による
   独自ワーカープール (一時停止・中止・レート制限)。rayon/tokio は使わない。
 - `src/scan/node.rs` — アリーナ型ツリー。ノードは `u32` インデックスで参照

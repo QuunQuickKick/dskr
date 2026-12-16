@@ -6,6 +6,17 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [Unreleased]
+
+### 追加
+
+- 設定ファイルで走査条件を指定できるようにしました。`exclude`（同一スコープで
+  複数指定可）、`exclude-hidden`、`min-size`、`max-depth`、`max-nodes`、
+  `follow-links`、`one-file-system`、`local-only` を `key = value` 形式で
+  記述でき、`[path ...]` セクションによるパス別上書きと CLI 優先の規則に従います。
+  `exclude` のリストはより具体的なスコープまたは CLI の `--exclude` が全体を
+  置き換えます。
+
 ## [0.7.7](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.7) (2026-12-15)
 
 ### 追加
