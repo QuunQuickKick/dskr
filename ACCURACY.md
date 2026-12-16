@@ -759,4 +759,11 @@ deep hierarchies does not occur.
   on all three shares, sharing violations were refused (`handle_unavailable`)
   and pending deletes were reported as `PendingDelete` (`delete_status_unknown`)
   without being treated as success; after closing the other handle, the pending
-  delete completed.
+  delete completed. Additional probes on the Samba / Btrfs share with the
+  probe pause hooks (see `docs/verification/windows.md`; main at `e3c982e`)
+  covered OMV SMB share disable/enable and `smbd.service` restart at
+  `before-verify`, `before-disposition`, `after-disposition`, and `after-close`
+  with no false success: `Ok(())` required the fixture to be gone after
+  recovery, while `Refused`, `Failed`, and `Unknown` were not treated as
+  success. Whole NAS reboot / failover and Windows NTFS share restart remain
+  unverified.

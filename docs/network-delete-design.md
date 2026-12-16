@@ -269,7 +269,12 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   Samba / Btrfs と Windows NTFS の共有で TUI の手動確認（opt-in なし拒否、
   通常ファイル / 空ディレクトリ削除、非空拒否、読み取り専用拒否）と、既定設定
   ファイルの `[path ...]` セクション・CLI 上書き・`--no-config` を確認した。
-- 残課題: サーバー再起動 / フェイルオーバー、共有設定変更、ReFS、
-  非 NTFS の SMB 共有、Unix の SMB マウント。
+  Samba / Btrfs 共有で probe 一時停止フックを使い、OMV の SMB 共有無効→有効と
+  `smbd.service` 再起動（`before-verify` / `before-disposition` /
+  `after-disposition` / `after-close`）を確認し、偽成功はなかった
+  (`docs/verification/windows.md`)。
+- 残課題: NAS 全体の再起動 / フェイルオーバー、Windows NTFS 共有の再起動 /
+  共有設定変更、ReFS、非 NTFS の SMB 共有、Unix の SMB マウント、DFS 紹介、
+  Windows のその他のネットワークリダイレクタ。
 - 次: 設定ファイル（`--config` / `--no-config` と `[path ...]` セクション）は
   別 PR で追加した。安全系オプションは設定ファイルで指定できない。
