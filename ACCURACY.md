@@ -768,7 +768,14 @@ deep hierarchies does not occur.
   success. A follow-up on the Samba / Btrfs share with a whole NAS reboot at
   `after-close` and on the Windows NTFS share with SMB share disable/re-enable
   at `after-close` returned `Ok(())` and deleted the fixture after recovery,
-  with no false success (`docs/verification/windows.md`). On the Windows NTFS
-  share, immediate-resume controls also passed at all four stages. Failover,
-  other stages under NAS reboot / Windows share reconfiguration, and Windows
-  NTFS SMB service restart / host reboot remain unverified.
+  with no false success (`docs/verification/windows.md`). A further Windows
+  NTFS share disable/re-enable probe resumed while the share was disabled and
+  re-enabled it afterward: `before-verify` returned `Refused (not_found)` and
+  `before-disposition` returned `Failed (disposition_failed)`, with the fixture
+  remaining; `after-disposition` and `after-close` returned
+  `Unknown (status_check_failed)` and the fixture was gone after recovery. None
+  reported false success. On the Windows NTFS share, immediate-resume controls
+  also passed at all four stages. Whole NAS reboot stages other than
+  `after-close`, failover, Windows NTFS SMB service restart / host reboot, ReFS,
+  non-NTFS SMB shares, DFS referrals, Unix SMB mounts, and other Windows
+  redirectors remain unverified.

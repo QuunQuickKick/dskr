@@ -275,7 +275,12 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   (`docs/verification/windows.md`)。さらに同共有の NAS 全体再起動と
   Windows NTFS 共有の SMB 共有無効→再有効を `after-close` で確認し、
   復旧後に `Ok(())` でファイルが消えていることを確認した（偽成功なし）。
-- 残課題: フェイルオーバー、NAS 再起動 / Windows NTFS 共有設定変更の他段階、
+  Windows NTFS 共有では 4 段階すべてで共有を無効化して処理を再開し、
+  再有効化後に確認した。`before-verify` は `Refused (not_found)`、
+  `before-disposition` は `Failed (disposition_failed)` でファイルが残り、
+  `after-disposition` と `after-close` は `Unknown (status_check_failed)` で
+  成功扱いせず、復旧後にファイルが消えていた。
+- 残課題: フェイルオーバー、NAS 再起動の `after-close` 以外の段階、
   Windows NTFS の SMB サービス再起動 / ホスト再起動、ReFS、非 NTFS の SMB
   共有、Unix の SMB マウント、DFS 紹介、Windows のその他のネットワーク
   リダイレクタ。
