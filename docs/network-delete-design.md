@@ -272,9 +272,12 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   Samba / Btrfs 共有で probe 一時停止フックを使い、OMV の SMB 共有無効→有効と
   `smbd.service` 再起動（`before-verify` / `before-disposition` /
   `after-disposition` / `after-close`）を確認し、偽成功はなかった
-  (`docs/verification/windows.md`)。
-- 残課題: NAS 全体の再起動 / フェイルオーバー、Windows NTFS 共有の再起動 /
-  共有設定変更、ReFS、非 NTFS の SMB 共有、Unix の SMB マウント、DFS 紹介、
-  Windows のその他のネットワークリダイレクタ。
+  (`docs/verification/windows.md`)。さらに同共有の NAS 全体再起動と
+  Windows NTFS 共有の SMB 共有無効→再有効を `after-close` で確認し、
+  復旧後に `Ok(())` でファイルが消えていることを確認した（偽成功なし）。
+- 残課題: フェイルオーバー、NAS 再起動 / Windows NTFS 共有設定変更の他段階、
+  Windows NTFS の SMB サービス再起動 / ホスト再起動、ReFS、非 NTFS の SMB
+  共有、Unix の SMB マウント、DFS 紹介、Windows のその他のネットワーク
+  リダイレクタ。
 - 次: 設定ファイル（`--config` / `--no-config` と `[path ...]` セクション）は
   別 PR で追加した。安全系オプションは設定ファイルで指定できない。
