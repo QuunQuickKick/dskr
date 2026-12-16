@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use dskr::scan::engine::{run, Control, EngineConfig, Progress, MAX_NODES_DEFAULT};
+use dskr::scan::node::Tree;
 
 fn cfg(root: &std::path::Path) -> EngineConfig {
     EngineConfig {
@@ -101,6 +104,28 @@ fn hardlinks_are_not_double_counted_in_shared_once() {
     }
 }
 
+/// ルートからの相対パスごとに `(total_alloc, total_logical)` を集計する。
+///
+/// `Tree::nodes` の並び順は、並列ワーカーが子ディレクトリを処理する順序に
+/// 依存して走査ごとに変わり得る。2 回の走査を添字で zip 比較すると
+/// 別ノード同士を比べてしまうため、パスをキーにして比較する。
+fn node_totals(tree: &Tree) -> BTreeMap<PathBuf, (u64, u64)> {
+    fn walk(tree: &Tree, idx: u32, path: &mut PathBuf, out: &mut BTreeMap<PathBuf, (u64, u64)>) {
+        let node = tree.node(idx);
+        out.insert(path.clone(), (node.total_alloc, node.total_logical));
+        for &child in tree.children(idx) {
+            path.push(tree.name(child));
+            walk(tree, child, path, out);
+            path.pop();
+        }
+    }
+
+    let mut out = BTreeMap::new();
+    let mut path = PathBuf::new();
+    walk(tree, tree.root, &mut path, &mut out);
+    out
+}
+
 /// `--shared-blocks` は allocated / logical を変えないこと。
 #[test]
 fn shared_blocks_do_not_change_allocated_or_logical() {
@@ -131,9 +156,8 @@ fn shared_blocks_do_not_change_allocated_or_logical() {
         plain.tree.node(plain.tree.root).total_logical,
         shared.tree.node(shared.tree.root).total_logical
     );
-    assert_eq!(plain.tree.nodes.len(), shared.tree.nodes.len());
-    for (a, b) in plain.tree.nodes.iter().zip(shared.tree.nodes.iter()) {
-        assert_eq!(a.total_alloc, b.total_alloc);
-        assert_eq!(a.total_logical, b.total_logical);
-    }
+    // 子ディレクトリの走査完了とルートのバッチ登録は並列に進むため、
+    // `Tree::nodes` の並び順は 2 回の走査で一致するとは限らない。
+    // パス単位で比較し、走査順に依存しないことを確認する。
+    assert_eq!(node_totals(&plain.tree), node_totals(&shared.tree));
 }
