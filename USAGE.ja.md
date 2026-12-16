@@ -130,7 +130,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 
 `--no-config` を指定すると、既定パスを含めて設定ファイルを読み込みません。`--config` と `--no-config` は併用できません。
 
-書式は 1 行 1 項目の `key = value` です。`#` または `;` で始まる行と空行は無視します。キーと値は大文字小文字を区別しません（推奨は小文字）。クォートや行末コメントは使えません。不明なキー、重複キー、不正な値、書式エラーは起動時エラー（終了コード 1）になります。
+書式は 1 行 1 項目の `key = value` です。`#` または `;` で始まる行と空行は無視します。キーは大文字小文字を区別しません（推奨は小文字）。値は `exclude` のパターンを除いて大文字小文字を区別しません（`exclude` は `--exclude` と同じホストの一致規則に従います）。クォートや行末コメントは使えません。不明なキー、重複キー（`exclude` の繰り返しを除く）、不正な値、書式エラーは起動時エラー（終了コード 1）になります。真偽値キーは `true` または `false` を指定します。
 
 最初の `[path ...]` セクションより前のキーはグローバル既定値です。セクションは `[path <絶対パス>]` で始まり、そのパス自身または配下を走査するときに適用されます。パスは絶対パスが必要です。一致判定は `.` / `..` を除去した字句的な絶対パスで行い、シンボリックリンクは解決しません。Windows では大文字小文字を区別せず、`/`・`\`・`\\?\` プレフィックスを正規化します。Unix では大文字小文字を区別します。正規化後に同じパスになるセクションが重複するとエラーです。マップされたドライブレター、エイリアス、シンボリックリンクは解決しないため、走査対象と同じ形のパスで記述してください。
 
@@ -143,10 +143,16 @@ lang = en
 units = iec
 color = auto
 sort = size:desc
+exclude = node_modules
+exclude = *.tmp
+exclude-hidden = true
+min-size = 10M
+max-depth = 4
 
 [path /mnt/nas]
 profile = network
 metric = auto
+one-file-system = true
 
 [path C:\Users\<user>\projects]
 load = normal
@@ -163,8 +169,18 @@ color = always
 | `unit` | `auto` / `b` / `kib` / `mib` / `gib` / `tib` / `pib` / `eib` | `--unit` と同じ |
 | `color` | `auto` / `always` / `never` | `--color` と同じ |
 | `sort` | `size` / `name` / `count` / `mtime` と任意の `:asc` / `:desc` | `--sort` と同じ |
+| `exclude` | `*` と `?` を使うファイル名パターン | `--exclude` と同じ。同一スコープで複数回指定でき、より具体的なスコープまたは CLI がリスト全体を置き換える |
+| `exclude-hidden` | `true` / `false` | `--exclude-hidden` と同じ |
+| `min-size` | `10M` や `512` のようなサイズ | `--min-size` と同じ |
+| `max-depth` | `0`..`65535` の整数 | `--max-depth` と同じ |
+| `max-nodes` | 符号なし整数 | `--max-nodes` と同じ |
+| `follow-links` | `true` / `false` | `--follow-links` と同じ |
+| `one-file-system` | `true` / `false` | `--one-file-system` と同じ |
+| `local-only` | `true` / `false` | `--local-only` と同じ |
 
 優先順位は **CLI > 一致したパスセクション > グローバル既定値 > 組み込み既定値** です。コマンドラインで明示した値だけが設定ファイルを上書きします。複数のパスセクションが一致する場合は、より広いパスから順に適用し、キーごとに最も具体的なセクションが優先します。`lang` は CLI > 一致したパスセクション > グローバル既定値 > `DSKR_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` / OS の設定の順です。
+
+`exclude` は同じグローバルまたはパスセクション内で複数回指定してリストを作れます。より具体的な一致セクション（または CLI の `--exclude`）がリスト全体を置き換えます。真偽値キーは、対応する CLI フラグを指定すると有効になって設定値を上書きし、省略すると設定値を使います。
 
 安全系オプション（`allow-delete`、`allow-network-delete`、`allow-recursive-delete`）はパスセクション内も含めて設定ファイルに書けず、エラーになります。設定ファイルで削除を有効にしたり安全性チェックを迂回することはできません。
 

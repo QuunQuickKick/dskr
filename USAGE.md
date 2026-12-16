@@ -156,10 +156,12 @@ ignored):
 `--no-config` cannot be used together.
 
 The format is one `key = value` per line. Lines starting with `#` or `;` and
-blank lines are ignored. Keys and values are case-insensitive (the canonical
-form is lowercase). There are no quotes or inline comments. Unknown keys,
-duplicate keys, invalid values and malformed lines are startup errors (exit
-code 1).
+blank lines are ignored. Keys are case-insensitive (the canonical form is
+lowercase). Values are case-insensitive except `exclude` patterns, which follow
+the host matching rules of `--exclude`. There are no quotes or inline comments.
+Unknown keys, duplicate keys (except repeated `exclude`), invalid values and
+malformed lines are startup errors (exit code 1). Boolean keys accept `true` or
+`false`.
 
 Keys before the first `[path ...]` section are global defaults. A section starts
 with `[path <absolute path>]` and applies to scans whose root is that path or a
@@ -179,10 +181,16 @@ lang = en
 units = iec
 color = auto
 sort = size:desc
+exclude = node_modules
+exclude = *.tmp
+exclude-hidden = true
+min-size = 10M
+max-depth = 4
 
 [path /mnt/nas]
 profile = network
 metric = auto
+one-file-system = true
 
 [path C:\Users\<user>\projects]
 load = normal
@@ -199,6 +207,14 @@ color = always
 | `unit` | `auto` / `b` / `kib` / `mib` / `gib` / `tib` / `pib` / `eib` | Same as `--unit` |
 | `color` | `auto` / `always` / `never` | Same as `--color` |
 | `sort` | `size` / `name` / `count` / `mtime` with optional `:asc` or `:desc` | Same as `--sort` |
+| `exclude` | filename pattern using `*` and `?` | Same as `--exclude`; may be repeated within a scope; a more specific scope or CLI replaces the whole list |
+| `exclude-hidden` | `true` / `false` | Same as `--exclude-hidden` |
+| `min-size` | size such as `10M` or `512` | Same as `--min-size` |
+| `max-depth` | integer `0`..`65535` | Same as `--max-depth` |
+| `max-nodes` | unsigned integer | Same as `--max-nodes` |
+| `follow-links` | `true` / `false` | Same as `--follow-links` |
+| `one-file-system` | `true` / `false` | Same as `--one-file-system` |
+| `local-only` | `true` / `false` | Same as `--local-only` |
 
 Precedence is **CLI > matching path sections > global config > built-in
 default**. Only values explicitly passed on the command line override the file.
@@ -206,6 +222,11 @@ When multiple path sections match the scan root, broader sections apply first
 and the most specific section wins for each key. For `lang`, precedence is
 CLI > matching path sections > global config > `DSKR_LANG` / `LC_ALL` /
 `LC_MESSAGES` / `LANG` / OS settings.
+
+`exclude` may be repeated within the same global or path scope to build a list;
+the most specific matching section (or CLI `--exclude`) replaces the whole
+list. For boolean keys, passing the corresponding CLI flag enables the option
+and overrides the config value; omitting it keeps the config value.
 
 Safety-related options (`allow-delete`, `allow-network-delete`,
 `allow-recursive-delete`) cannot be set in the configuration file, including

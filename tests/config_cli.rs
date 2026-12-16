@@ -167,6 +167,78 @@ fn path_section_applies_to_scan_root_and_cli_overrides() {
 }
 
 #[test]
+fn config_scan_conditions_apply_from_path_sections_and_cli_overrides() {
+    let work = tempdir().unwrap();
+    let root_dir = work.path().join("root");
+    fs::create_dir_all(&root_dir).unwrap();
+    fs::write(root_dir.join("keep.bin"), vec![0u8; 4096]).unwrap();
+    fs::write(root_dir.join("tiny.bin"), vec![0u8; 10]).unwrap();
+    fs::write(root_dir.join("gone.tmp"), vec![0u8; 4096]).unwrap();
+    let sub = root_dir.join("sub");
+    let deeper = sub.join("deeper");
+    fs::create_dir_all(&deeper).unwrap();
+    fs::write(sub.join("nested.bin"), vec![0u8; 4096]).unwrap();
+    fs::write(deeper.join("way.bin"), vec![0u8; 4096]).unwrap();
+
+    let config = write_config(
+        work.path(),
+        &format!(
+            "exclude = *.tmp\nmin-size = 1K\n\n[path {}]\nmax-depth = 1\n",
+            root_dir.display()
+        ),
+    );
+    let config_arg = config.to_string_lossy().into_owned();
+    let root_arg = root_dir.to_string_lossy().into_owned();
+    let json = work.path().join("out.json");
+    let json_arg = json.to_string_lossy().into_owned();
+
+    let out = run_raw(
+        &[("DSKR_LANG", "en")],
+        &["--config", &config_arg, "--json", &json_arg, &root_arg],
+    );
+    assert!(out.status.success(), "{}", dump(&out));
+    let data = fs::read_to_string(&json).unwrap();
+    assert!(data.contains("\"excludes\":[\"*.tmp\"]"), "{data}");
+    assert!(data.contains("\"min_size\":1024"), "{data}");
+    assert!(data.contains("\"max_depth\":1"), "{data}");
+    assert!(data.contains("\"name\":\"keep.bin\""), "{data}");
+    assert!(!data.contains("\"name\":\"tiny.bin\""), "{data}");
+    assert!(!data.contains("\"name\":\"gone.tmp\""), "{data}");
+    assert!(!data.contains("\"name\":\"nested.bin\""), "{data}");
+    assert!(!data.contains("\"name\":\"way.bin\""), "{data}");
+
+    // CLI の明示値はパスセクションとグローバル既定値の両方を上書きする。
+    let json2 = work.path().join("out2.json");
+    let json2_arg = json2.to_string_lossy().into_owned();
+    let out = run_raw(
+        &[("DSKR_LANG", "en")],
+        &[
+            "--config",
+            &config_arg,
+            "--json",
+            &json2_arg,
+            "--exclude",
+            "keep.bin",
+            "--min-size",
+            "0",
+            "--max-depth",
+            "2",
+            &root_arg,
+        ],
+    );
+    assert!(out.status.success(), "{}", dump(&out));
+    let data = fs::read_to_string(&json2).unwrap();
+    assert!(data.contains("\"excludes\":[\"keep.bin\"]"), "{data}");
+    assert!(data.contains("\"min_size\":0"), "{data}");
+    assert!(data.contains("\"max_depth\":2"), "{data}");
+    assert!(!data.contains("\"name\":\"keep.bin\""), "{data}");
+    assert!(data.contains("\"name\":\"tiny.bin\""), "{data}");
+    assert!(data.contains("\"name\":\"gone.tmp\""), "{data}");
+    assert!(data.contains("\"name\":\"nested.bin\""), "{data}");
+    assert!(!data.contains("\"name\":\"way.bin\""), "{data}");
+}
+
+#[test]
 fn config_and_no_config_conflict() {
     let dir = tempdir().unwrap();
     let root_arg = dir.path().to_string_lossy().into_owned();
