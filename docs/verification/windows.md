@@ -1,5 +1,56 @@
 # Windows
 
+## 2026-12-16 - SMB service restart and share reconfiguration inflight probes
+
+- Environment: Windows 11 client build 26300, x86_64; OpenMediaVault / Samba +
+  Btrfs RAID1 SMB share `<samba-share>`
+- Privilege: standard user
+- dskr: 0.7.7 with probe pause hooks, main at `e3c982e`; the coordinating
+  script is local-only and not committed
+- Commands:
+  - `.\local\test-network-server-change.ps1 '<probe-dir>' -Stages <stage> -Action restart`
+  - `.\local\test-network-server-change.ps1 '<probe-dir>' -Stages before-verify -Action share-change`
+- Result: PASS; no false success in any case
+
+  | Operation | Stage | Public delete result | Fixture after recovery | False success |
+  |---|---|---|---|---|
+  | None (control, resumed immediately) | `before-verify` | `Ok(())` | deleted | no |
+  | OMV SMB share disabled then enabled | `before-verify` | `Refused (not_found)` | remained | no |
+  | `smbd.service` restart | `before-verify` | `Ok(())` | deleted | no |
+  | `smbd.service` restart | `before-disposition` | `Failed (disposition_failed)` | remained | no |
+  | `smbd.service` restart | `after-disposition` | `Ok(())` | deleted | no |
+  | `smbd.service` restart | `after-close` | `Unknown (status_check_failed)` | deleted | no |
+
+- Details:
+  - Each run created a uniquely named regular file in `<probe-dir>` and paused
+    the public deletion path using the `probe` feature and debug-build-only
+    pause hooks. After the server-side operation and Enter, the test resumed
+    and the script waited for the share to become accessible again before
+    checking whether the fixture remained.
+  - A result of `Ok(())` required the fixture to be gone after recovery for
+    PASS. Any refusal / failure / unknown result was treated as not successful;
+    no case reported success while the file remained.
+  - `after-close`: the state check after restart failed with `Unknown
+    (status_check_failed)`; the file was gone after recovery, so dskr was
+    conservative and did not report success.
+  - `before-verify` with `smbd.service` restart: the identity verification and
+    deletion completed after reconnect (`Ok(())`).
+  - Share disable/enable at `before-verify`: deletion was refused with
+    `not_found`, and the file remained after the share was re-enabled.
+  - The reported test durations include time spent paused while waiting for
+    the operator; they are not latency measurements.
+  - Existing files on the share were unchanged. Test output was sanitized: host
+    names, user names, share paths, and FileId values were not printed.
+- Limitations:
+  - `smbd.service` restart only was tested; whole NAS / server reboot, VM or
+    node failover, and failover between servers were not tested.
+  - Windows NTFS SMB share restart / reconfiguration, ReFS, non-NTFS SMB
+    shares, DFS referrals, Unix SMB mounts, and other Windows redirectors were
+    not tested.
+  - The pause hooks and coordinating script are development-only and not part
+    of normal builds.
+- Host names, user names, share paths, and FileId values are not recorded.
+
 ## 2026-12-15 - TUI network-delete walkthrough and config default path
 
 - Environment: Windows 11 client build 26300, x86_64; OpenMediaVault / Samba +

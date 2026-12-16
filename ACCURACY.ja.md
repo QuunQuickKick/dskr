@@ -711,4 +711,11 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   サーバー委任として扱いました。追加で SMB 3 共有すべてで共有違反が
   `handle_unavailable` で拒否され、pending delete が `PendingDelete`
   (`delete_status_unknown`) となり成功扱いされないことを確認しました。
-  別ハンドルを閉じると pending delete が完了しました。
+  別ハンドルを閉じると pending delete が完了しました。さらに Samba / Btrfs
+  共有で probe 一時停止フック（`docs/verification/windows.md`、main
+  `e3c982e`）を使い、OMV の SMB 共有無効→有効と `smbd.service` 再起動
+  （`before-verify` / `before-disposition` / `after-disposition` /
+  `after-close`）を確認し、偽成功はありませんでした。`Ok(())` は復旧後に
+  ファイルが消えている場合だけ成功とし、`Refused` / `Failed` / `Unknown` は
+  成功扱いしませんでした。NAS 全体の再起動 / フェイルオーバーと Windows NTFS
+  共有の再起動は未検証です。
