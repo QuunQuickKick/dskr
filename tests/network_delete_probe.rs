@@ -258,6 +258,30 @@ fn opt_in_normal_file_delete_on_probe_volume() {
     }
 }
 
+/// サーバー再起動・共有設定変更の最中に公開削除経路を確認する手動プローブ。
+///
+/// 協調スクリプトが `DSKR_PROBE_INFLIGHT_FILE` に共有上の通常ファイル、
+/// `DSKR_PROBE_PAUSE_STAGE` と `DSKR_PROBE_PAUSE_FILE` を指定する。
+/// 結果はサーバー側の操作で変わり得るため、ここでは状態と reason code だけを
+/// 出力し、最終的なパスの有無と偽成功の判定は協調スクリプトが行う。
+#[test]
+fn inflight_delete_on_probe_path() {
+    let Some(file) = std::env::var_os("DSKR_PROBE_INFLIGHT_FILE").map(PathBuf::from) else {
+        return;
+    };
+    assert!(
+        platform::is_network_path(&file),
+        "DSKR_PROBE_INFLIGHT_FILE must be a network path"
+    );
+    let md = fs::symlink_metadata(&file).expect("metadata");
+    assert!(md.is_file(), "DSKR_PROBE_INFLIGHT_FILE must be a file");
+    let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+    let id = platform::file_id(&md, &file, link_like).unwrap_or(FileId::UNKNOWN);
+    let result =
+        remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, true);
+    println!("SMB inflight delete probe: {}", describe(&result));
+}
+
 /// opt-in がない公開削除経路が、ネットワークアクセスより前に拒否することを確認する。
 #[test]
 fn network_delete_without_opt_in_is_refused() {

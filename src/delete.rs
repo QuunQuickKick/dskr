@@ -1017,6 +1017,7 @@ pub fn remove_target_with_options(
     if allow_network && expected_link_like && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkLinkUnsupported));
     }
+    probe_pause("before-verify");
     let (kind, md) = verify_target(path, kind, expected, expected_link_like)?;
     ensure_capability(path, kind, expected_link_like, allow_network)?;
     if let Some(parent) = parent_expected {
@@ -1454,6 +1455,41 @@ fn verify_deleted_status(
     }
 }
 
+/// 削除プローブ限定で、指定した段階の処理を一時停止する。
+///
+/// `DSKR_PROBE_PAUSE_STAGE` が `stage` と一致するとき、ローカルパスの
+/// `DSKR_PROBE_PAUSE_FILE` にマーカーを作成し、そのファイルが消えるまで
+/// 最大 600 秒待つ。サーバー再起動・フェイルオーバー・共有設定変更中の
+/// 削除挙動を手動で確認するためだけに使う。通常ビルドでは何もしない。
+fn probe_pause(stage: &str) {
+    #[cfg(all(windows, feature = "probe", debug_assertions))]
+    {
+        use std::time::{Duration, Instant};
+        let Some(expected) = std::env::var_os("DSKR_PROBE_PAUSE_STAGE") else {
+            return;
+        };
+        if expected.to_string_lossy() != stage {
+            return;
+        }
+        let Some(marker) = std::env::var_os("DSKR_PROBE_PAUSE_FILE") else {
+            return;
+        };
+        let marker = std::path::PathBuf::from(marker);
+        if std::fs::write(&marker, stage.as_bytes()).is_err() {
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_secs(600);
+        while marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = std::fs::remove_file(&marker);
+    }
+    #[cfg(not(all(windows, feature = "probe", debug_assertions)))]
+    {
+        let _ = stage;
+    }
+}
+
 /// `probe` feature 専用のハンドルベース通常ファイル削除テスト。
 ///
 /// 通常ビルドには公開されない。専用のテスト共有での API 調査だけに使う。
@@ -1509,6 +1545,7 @@ fn remove_file_by_handle_impl(
     let fs_name = volume_fs_name(handle.raw()).map_err(DeleteError::Refused)?;
     validate_handle_info(&info, expected, &fs_name).map_err(DeleteError::Refused)?;
 
+    probe_pause("before-disposition");
     if let Err(code) = set_delete_disposition(handle.raw()) {
         let close = handle.close();
         return Err(DeleteError::failed(DeleteReason::DispositionFailed {
@@ -1516,9 +1553,13 @@ fn remove_file_by_handle_impl(
             close: close.err().map(OsError::from_raw),
         }));
     }
+    probe_pause("after-disposition");
 
     match handle.close() {
-        Ok(()) => verify_deleted_status(&fs_path, expected, false, Some(false)),
+        Ok(()) => {
+            probe_pause("after-close");
+            verify_deleted_status(&fs_path, expected, false, Some(false))
+        }
         Err(code) => Err(DeleteError::unknown(DeleteReason::CloseFailed {
             source: OsError::from_raw(code),
         })),
@@ -1580,6 +1621,7 @@ fn remove_empty_dir_by_handle_impl(
     let fs_name = volume_fs_name(handle.raw()).map_err(DeleteError::Refused)?;
     validate_dir_handle_info(&info, expected, &fs_name).map_err(DeleteError::Refused)?;
 
+    probe_pause("before-disposition");
     if let Err(code) = set_delete_disposition(handle.raw()) {
         if code as i32 == ERROR_DIR_NOT_EMPTY {
             let _ = handle.close();
@@ -1599,9 +1641,13 @@ fn remove_empty_dir_by_handle_impl(
             close: close.err().map(OsError::from_raw),
         }));
     }
+    probe_pause("after-disposition");
 
     match handle.close() {
-        Ok(()) => verify_deleted_status(&fs_path, expected, false, Some(true)),
+        Ok(()) => {
+            probe_pause("after-close");
+            verify_deleted_status(&fs_path, expected, false, Some(true))
+        }
         Err(code) => Err(DeleteError::unknown(DeleteReason::CloseFailed {
             source: OsError::from_raw(code),
         })),
