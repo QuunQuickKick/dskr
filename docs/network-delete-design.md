@@ -307,7 +307,9 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   成功、読み取り専用ファイルを含むディレクトリはアクセス拒否 (os error 5) で
   失敗して内容が残った。
 - 残課題: フェイルオーバー、NAS 再起動の `after-close` 以外の段階、
-  Windows NTFS の SMB サービス再起動 / ホスト再起動、非 NTFS の SMB 共有、
-  Unix の SMB マウント、DFS 紹介、Windows のその他のネットワークリダイレクタ。
+  Windows NTFS の SMB サービス再起動 / ホスト再起動、ReFS 以外の非 NTFS の
+  SMB 共有（exFAT / FAT32 など）、Unix の SMB マウント、DFS 紹介、Windows の
+  その他のネットワークリダイレクタ。
 - 次: 設定ファイル（`--config` / `--no-config` と `[path ...]` セクション）は
-  別 PR で追加した。安全系オプションは設定ファイルで指定できない。
+  別 PR で追加し、走査条件・動作系のキーも拡張した。安全系オプションは
+  設定ファイルで指定できない。

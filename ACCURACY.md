@@ -808,5 +808,6 @@ deep hierarchies does not occur.
   deleted nested directories (`Ok(())`); a directory containing a read-only
   file returned `PermissionDenied` (OS error 5) on both shares. Whole NAS
   reboot stages other than `after-close`, failover, Windows NTFS SMB service
-  restart / host reboot, non-NTFS SMB shares, DFS referrals, Unix SMB mounts,
-  and other Windows redirectors remain unverified.
+  restart / host reboot, non-NTFS SMB shares other than ReFS (for example
+  exFAT / FAT32), DFS referrals, Unix SMB mounts, and other Windows redirectors
+  remain unverified.
