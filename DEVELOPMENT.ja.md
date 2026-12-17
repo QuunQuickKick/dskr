@@ -553,6 +553,12 @@ Linux のジョブでは、musl ターゲットの依存グラフ、MSRV 1.85 �
 チェック、静的 musl バイナリの network client symbol 検査も行います
 (musl libc 由来の `sendto` / `recvfrom` は除外)。
 
+Draft PR では CI ジョブを実行せず、Ready の PR を作成したとき・Ready な PR に
+push したとき・Draft を Ready for review に変更したときにフルマトリクスを
+実行します。macOS のジョブは GitHub ホストの arm64 ランナーが容量制限で
+待機・キャンセルされるため、Intel ランナー (`macos-26-intel`) を使います。
+macOS パッケージでは引き続き universal2 (arm64 + x86_64) をビルド・検証します。
+
 ## 関連ドキュメント
 
 - [README.ja.md](README.ja.md): 概要とクイックスタート

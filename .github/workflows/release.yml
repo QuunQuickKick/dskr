@@ -73,7 +73,8 @@ jobs:
             dist/dskr_*
 
   macos-packages:
-    runs-on: macos-latest
+    # Avoid arm64 runner capacity waits; universal2 still builds both arches.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
 
