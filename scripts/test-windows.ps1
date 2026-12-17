@@ -12,7 +12,7 @@
     4. zip の同梱物、SHA-256、dskr.exe --version、日英文書の内容
     5. OS Locale と既定表示言語、--lang en/ja、LC_ALL=C、不正な DSKR_LANG
     6. 画面なし出力、JSON / CSV / Markdown / HTML、隠し属性、長いパス、ジャンクション
-    7. UNC パス (\localhost\C$ など) のスモークテスト (任意)
+    7. UNC パス (\localhost\C$ または -UncTestPath で指定した共有) のスモークテスト (任意)
     8. -Manual 指定時のみ、TUI 削除の手動確認
 
     VHDX 上の非 NTFS を検証する場合は -TestRoot と -ExpectedFileSystem を
@@ -40,6 +40,11 @@
 
 .PARAMETER SkipUnc
     UNC パスのスモークテストを実行しない。
+
+.PARAMETER UncTestPath
+    スモークテストに使う UNC パス (例: \\server\share)。省略時は
+    \\localhost\C$ または \\<computer>\C$ を使う。指定したパスに
+    アクセスできない場合は SKIP ではなく FAIL にする。
 
 .PARAMETER SkipJunction
     ジャンクションのスモークテストを実行しない。
@@ -81,6 +86,7 @@ param(
     [switch]$Manual,
     [switch]$KeepTemp,
     [string]$TestRoot = '',
+    [string]$UncTestPath = '',
     [ValidateSet('Auto', 'NTFS', 'exFAT', 'FAT32', 'ReFS', 'Other')]
     [string]$ExpectedFileSystem = 'Auto',
     [string]$OutDir = 'dist',
@@ -1036,33 +1042,45 @@ function Test-Functional {
         Write-Skip 'ジャンクション (SkipJunction)'
     }
 
-    # UNC。アクセスできる場合だけ検証する。
+    # UNC。アクセスできる場合だけ検証する。-UncTestPath 指定時はその共有だけを使う。
     if (-not $SkipUnc) {
         Write-Step 'UNC パス'
-        $uncCandidates = @('\\localhost\C$')
-        if (-not [string]::IsNullOrEmpty($env:COMPUTERNAME)) {
-            $uncCandidates += ('\\' + $env:COMPUTERNAME + '\C$')
-        }
-        $unc = $null
-        foreach ($candidate in $uncCandidates) {
-            if (Test-Path -LiteralPath $candidate -ErrorAction SilentlyContinue) {
-                $unc = $candidate
-                break
-            }
-        }
-        if ($null -ne $unc) {
-            Write-Info ('使用する UNC: ' + $unc)
-            $result = Invoke-Process -FilePath $exe -Arguments @($unc, '--no-tui', '--max-depth', '1', '--top', '2', '--color', 'never', '--threads', '1') -TimeoutSeconds 60
-            if ($result.TimedOut) {
-                Write-Skip 'UNC の走査が 60 秒でタイムアウト'
-            } elseif ($result.ExitCode -eq 0) {
-                Write-Pass 'UNC の走査'
-            } else {
-                Write-Fail ('UNC の走査が失敗しました (exit ' + $result.ExitCode + ')')
-                Show-Tail ($result.StdOut + "`n" + $result.StdErr)
-            }
+        $explicitUnc = -not [string]::IsNullOrEmpty($UncTestPath)
+        if ($explicitUnc -and -not $UncTestPath.StartsWith('\\')) {
+            Write-Fail '-UncTestPath には UNC パス (\\server\share...) を指定してください'
         } else {
-            Write-Skip 'UNC (\localhost\C$ など) にアクセスできません (管理者権限が必要な場合があります)'
+            $uncCandidates = @()
+            if ($explicitUnc) {
+                $uncCandidates = @($UncTestPath)
+            } else {
+                $uncCandidates = @('\\localhost\C$')
+                if (-not [string]::IsNullOrEmpty($env:COMPUTERNAME)) {
+                    $uncCandidates += ('\\' + $env:COMPUTERNAME + '\C$')
+                }
+            }
+            $unc = $null
+            foreach ($candidate in $uncCandidates) {
+                if (Test-Path -LiteralPath $candidate -ErrorAction SilentlyContinue) {
+                    $unc = $candidate
+                    break
+                }
+            }
+            if ($null -ne $unc) {
+                Write-Info ('使用する UNC: ' + $unc)
+                $result = Invoke-Process -FilePath $exe -Arguments @($unc, '--no-tui', '--max-depth', '1', '--top', '2', '--color', 'never', '--threads', '1') -TimeoutSeconds 60
+                if ($result.TimedOut) {
+                    Write-Skip 'UNC の走査が 60 秒でタイムアウト'
+                } elseif ($result.ExitCode -eq 0) {
+                    Write-Pass 'UNC の走査'
+                } else {
+                    Write-Fail ('UNC の走査が失敗しました (exit ' + $result.ExitCode + ')')
+                    Show-Tail ($result.StdOut + "`n" + $result.StdErr)
+                }
+            } elseif ($explicitUnc) {
+                Write-Fail '指定された UNC パスにアクセスできません (-UncTestPath)'
+            } else {
+                Write-Skip 'UNC (\localhost\C$ など) にアクセスできません (管理者権限が必要な場合があります)'
+            }
         }
     } else {
         Write-Skip 'UNC (SkipUnc)'
