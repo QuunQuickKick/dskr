@@ -371,6 +371,8 @@ dskr for you; file, empty folder, non-empty folder rejection, hidden file /
 folder, SYSTEM-attribute file, junction, link-target preservation, recursive
 deletion of a non-empty folder, and a read-only file). The harness
 writes its transcript under `%TEMP%\dskr-harness` (outside the repository).
+Pass `-UncTestPath \\server\share` to run the UNC smoke test against an
+explicit SMB share; an inaccessible explicit path is a failure, not a skip.
 
 #### Non-NTFS filesystems on Windows (VHDX)
 

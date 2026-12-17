@@ -208,6 +208,12 @@ pub fn recursive_delete_risk_message(locale: Locale, risk: RecursiveDeleteRisk) 
         (Locale::En, RecursiveDeleteRisk::WindowsReparse) => {
             "In the current Windows implementation, only the reparse link is removed; the target remains."
         }
+        (Locale::Ja, RecursiveDeleteRisk::WindowsNetworkReadOnly) => {
+            "Windows のネットワーク共有では、読み取り専用ファイルが含まれると再帰削除に失敗し、内容が残る場合があります。\n属性は変更しません。"
+        }
+        (Locale::En, RecursiveDeleteRisk::WindowsNetworkReadOnly) => {
+            "On Windows network shares, recursive deletion can fail and leave items behind when the tree contains read-only files.\nAttributes are not changed."
+        }
         (Locale::Ja, RecursiveDeleteRisk::PartialDeletion) => {
             "一部削除の可能性があります。\n削除済みの項目は復元されません。"
         }
@@ -231,6 +237,21 @@ pub fn recursive_delete_risk_message(locale: Locale, risk: RecursiveDeleteRisk) 
         }
         (Locale::En, RecursiveDeleteRisk::ElevationUnknown) => {
             "Administrator privileges could not be determined.\nIf you are running as an administrator, cancel at the confirmation screen."
+        }
+    }
+}
+
+/// Windows のネットワーク共有で再帰削除がアクセス拒否になったときの補足。
+///
+/// 読み取り専用ファイルが含まれる SMB 共有では再帰削除が失敗して内容が
+/// 残ることがあるため、OS のエラー詳細に追記する。
+pub fn recursive_delete_permission_hint(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Ja => {
+            "SMB 共有では、読み取り専用ファイルが含まれると再帰削除が失敗し、内容が残る場合があります。dskr は属性を変更しません。"
+        }
+        Locale::En => {
+            "On SMB shares, recursive deletion can fail and leave items behind when the tree contains read-only files. dskr does not change attributes."
         }
     }
 }
@@ -1115,6 +1136,28 @@ mod tests {
             let en = recursive_delete_block_message(Locale::En, &block);
             assert!(has_japanese(&ja), "{block:?}: {ja}");
             assert!(!has_japanese(&en), "{block:?}: {en}");
+            assert!(!en.is_empty());
+        }
+    }
+
+    #[test]
+    fn recursive_delete_risk_messages_are_translated() {
+        for risk in [
+            RecursiveDeleteRisk::NetworkOrUnknown,
+            RecursiveDeleteRisk::FilteredScan,
+            RecursiveDeleteRisk::IncompleteScan,
+            RecursiveDeleteRisk::UnixMountCross,
+            RecursiveDeleteRisk::WindowsReparse,
+            RecursiveDeleteRisk::WindowsNetworkReadOnly,
+            RecursiveDeleteRisk::PartialDeletion,
+            RecursiveDeleteRisk::TargetReplacement,
+            RecursiveDeleteRisk::NoCancel,
+            RecursiveDeleteRisk::ElevationUnknown,
+        ] {
+            let ja = recursive_delete_risk_message(Locale::Ja, risk);
+            let en = recursive_delete_risk_message(Locale::En, risk);
+            assert!(has_japanese(ja), "{risk:?}: {ja}");
+            assert!(!has_japanese(en), "{risk:?}: {en}");
             assert!(!en.is_empty());
         }
     }

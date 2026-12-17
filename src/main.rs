@@ -64,6 +64,31 @@ fn spawn_scan(
         .map_err(|e| e.to_string())
 }
 
+/// 再帰削除の OS エラーに、Windows のネットワーク共有での補足を付ける。
+///
+/// アクセス拒否 (PermissionDenied) かつネットワークパスの場合だけ、
+/// 読み取り専用ファイルが原因で失敗し得ることを追記する。
+fn recursive_delete_failure_detail(
+    path: &std::path::Path,
+    error: &std::io::Error,
+    locale: Locale,
+) -> String {
+    let detail = error.to_string();
+    #[cfg(windows)]
+    {
+        if error.kind() == std::io::ErrorKind::PermissionDenied
+            && dskr::scan::platform::is_network_path(path)
+        {
+            return format!(
+                "{detail}\n{}",
+                dskr::l10n::recursive_delete_permission_hint(locale)
+            );
+        }
+    }
+    let _ = (path, locale);
+    detail
+}
+
 fn spawn_recursive_delete(
     path: PathBuf,
     tx: std::sync::mpsc::Sender<WorkerMsg>,
@@ -79,7 +104,7 @@ fn spawn_recursive_delete(
                 match dskr::recursive_delete::remove_tree(&path) {
                     Ok(()) => RecursiveDeleteOutcome::Done,
                     Err(e) => {
-                        let detail = e.to_string();
+                        let detail = recursive_delete_failure_detail(&path, &e, locale);
                         // 最終状態を確認できない場合だけ Unknown とする。
                         // TUI を止めないよう、この stat もワーカーで行う。
                         match std::fs::symlink_metadata(&path) {
@@ -904,6 +929,26 @@ mod tests {
                 panic!("unexpected worker message")
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recursive_delete_network_permission_failure_includes_hint() {
+        let path = std::path::Path::new(r"\\server\share\dir");
+        let error = std::io::Error::from_raw_os_error(5);
+        let detail = recursive_delete_failure_detail(path, &error, Locale::En);
+        assert!(detail.contains(&error.to_string()), "{detail}");
+        assert!(detail.contains("read-only"), "{detail}");
+        assert!(detail.contains("does not change attributes"), "{detail}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recursive_delete_local_permission_failure_omits_network_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = std::io::Error::from_raw_os_error(5);
+        let detail = recursive_delete_failure_detail(dir.path(), &error, Locale::En);
+        assert_eq!(detail, error.to_string());
     }
 
     #[test]

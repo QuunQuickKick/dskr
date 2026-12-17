@@ -409,7 +409,9 @@ described above.
   shares in the 2026-12-17 probe, recursive deletion failed with access denied
   (OS error 5) when the tree contained a read-only file; the read-only file and
   directory contents remained. dskr does not change attributes, so the
-  read-only file may remain (known limitation).
+  read-only file may remain (known limitation). On Windows network shares, the
+  recursive-delete confirmation warns about this, and a PermissionDenied
+  failure includes an SMB / read-only hint.
 - Child file identities are not verified. The target may be replaced between
   confirmation and deletion.
 - Partial deletion is possible. Progress and cancellation are not provided.
@@ -752,6 +754,10 @@ deep hierarchies does not occur.
   The delete disposition is set on that handle, and after `CloseHandle` a new
   lookup confirms the target is gone. Path-based fallback is not used.
 - Link / reparse-point nodes are not deleted on network shares.
+- On Windows network paths, known non-NTFS filesystems are refused with
+  `UnsupportedFs` for both normal files and empty directories. If the
+  filesystem name is unavailable, the refusal uses `CapabilityUnavailable`.
+  Path-based deletion is not used as a fallback.
 - Unix network filesystems (NFS, SMB mounts, and so on) remain refused; the
   opt-in applies to Windows network paths only. Verification covered SMB
   shares; other Windows redirectors use the same checks but are unverified.
