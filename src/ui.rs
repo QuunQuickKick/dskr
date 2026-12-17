@@ -177,8 +177,38 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
                 })
                 .unwrap_or_default()
         };
+        let volume_note = app
+            .volume
+            .as_ref()
+            .map(|volume| {
+                let report = crate::l10n::report_labels(app.locale);
+                let mut parts = Vec::new();
+                if let Some(filesystem) = &volume.filesystem {
+                    parts.push(filesystem.clone());
+                }
+                match (volume.available_bytes, volume.total_bytes) {
+                    (Some(available), Some(total)) => parts.push(format!(
+                        "{} {}/{}",
+                        report.free_space,
+                        app.size_format.format(available),
+                        app.size_format.format(total)
+                    )),
+                    (Some(available), None) => parts.push(format!(
+                        "{} {}",
+                        report.free_space,
+                        app.size_format.format(available)
+                    )),
+                    _ => {}
+                }
+                if parts.is_empty() {
+                    String::new()
+                } else {
+                    format!("  {}", parts.join("  "))
+                }
+            })
+            .unwrap_or_default();
         let line = format!(
-            "{} {} ({}){}  {} {}  {} {}  {} {} / {}{}  {:.1}{}  {} {}",
+            "{} {} ({}){}  {} {}  {} {}  {} {} / {}{}  {:.1}{}  {} {}{}",
             labels.total,
             app.size_format.format(metric),
             app.metric_display_label(),
@@ -199,6 +229,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
             labels.seconds,
             labels.sort_order,
             app.sort_label(),
+            volume_note,
         );
         lines.push(Line::from(fit_width(&line, area.width as usize)));
     } else {
@@ -2390,6 +2421,22 @@ mod tests {
             .unwrap_or_else(|| panic!("{text}"));
         // 指標名のほかに注記を重ねて出さない。
         assert_eq!(header.matches("共有ブロック").count(), 1, "{header}");
+    }
+
+    #[test]
+    fn header_shows_volume_filesystem_and_free_space() {
+        let mut app = test_app();
+        app.volume = Some(crate::scan::platform::VolumeInfo {
+            filesystem: Some("ReFS".into()),
+            total_bytes: Some(100 * 1024 * 1024),
+            available_bytes: Some(25 * 1024 * 1024),
+        });
+        app.finish(sample_outcome());
+
+        let text = render(&mut app, 160, 30);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("ReFS"), "{text}");
+        assert!(compact.contains("空き容量"), "{text}");
     }
 
     #[test]

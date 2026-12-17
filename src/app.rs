@@ -17,6 +17,7 @@ use crate::recursive_delete::{self, RecursiveDeleteInfo, RecursiveDeleteOptions}
 use crate::report;
 use crate::scan::engine::{Control, ControlState, Progress, ScanErrorKind, ScanOutcome};
 use crate::scan::node::{FileId, NodeKind, Tree};
+use crate::scan::platform::{self, VolumeInfo};
 use crate::sort::{self, SortDir, SortField};
 
 /// TUI の `e` で選べる保存形式。
@@ -102,6 +103,8 @@ pub struct App {
     pub root_display: String,
     pub root_kind: RootKind,
     pub profile_label: String,
+    /// 走査ルートが属するローカルボリュームの情報。取得できない場合は None。
+    pub volume: Option<VolumeInfo>,
     pub metric: Metric,
     /// allocated (ディスク使用量) を実際に取得済みか。
     /// Windows のネットワークプロファイルでは取得しないことがある。
@@ -441,11 +444,13 @@ impl App {
         locale: Locale,
     ) -> Self {
         let root_display = root.to_string_lossy().into_owned();
+        let volume = platform::volume_info(&root);
         App {
             root,
             root_display,
             root_kind,
             profile_label,
+            volume,
             metric,
             alloc_collected,
             allow_delete,

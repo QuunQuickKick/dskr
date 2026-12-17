@@ -480,7 +480,10 @@ characters and spreadsheet formulas. `incomplete` in JSON means some items could
 not be obtained; `errors_truncated` means the error list exceeded the limit
 (1,000) and was truncated. When `allocated_collected` is false, `allocated` is
 not the actual allocated size. `mtime` is `null` when it cannot be obtained.
-`schema_version` is the public schema version, and `blocked_folders` is the
+For local roots, the JSON `volume` object and the text / Markdown / HTML reports
+show the filesystem name and volume capacity / available space when obtainable;
+`volume` is `null` for network paths. The TUI header shows the same summary
+after a scan. `schema_version` is the public schema version, and `blocked_folders` is the
 number of excluded folders. Each CSV row also contains the scan-wide state:
 `cancelled` / `scan_truncated` / `scan_errors` / `allocated_collected` /
 `scan_blocked` / `schema_version`.

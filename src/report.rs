@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::scan::engine::ScanOutcome;
 use crate::scan::node::{NodeKind, Tree};
+use crate::scan::platform::{self, VolumeInfo};
 use crate::timefmt::civil_from_days;
 
 /// JSON / CSV の公開スキーマバージョン。
@@ -14,8 +15,10 @@ use crate::timefmt::civil_from_days;
 ///   CSV の列は不変だが、機械可読契約全体の版として同じ番号を共有する
 ///   (B-07-share)。旧 JSON をパースできることと、旧 schema として識別できる
 ///   ことは別問題であり、消費者は `schema_version` を読むこと。
+/// - 4: 共有ブロックのフィールドと CSV 列を追加。
+/// - 5: ルートのボリューム情報 `volume` を追加。
 /// - 1: 0.5.x まで。`errors[]` は `path` + `message`。
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 #[derive(Clone)]
 pub struct ReportMeta {
@@ -23,6 +26,8 @@ pub struct ReportMeta {
     pub generated_at: String,
     pub root: String,
     pub root_kind: &'static str,
+    /// 走査ルートが属するローカルボリュームの情報。取得できない場合は None。
+    pub volume: Option<VolumeInfo>,
     pub profile: String,
     pub metric: &'static str,
     /// allocated (ディスク使用量) を実際に取得したか。
@@ -136,6 +141,7 @@ pub fn build_meta(
         generated_at: iso_now(),
         root: root.to_string(),
         root_kind,
+        volume: platform::volume_info(std::path::Path::new(root)),
         profile: profile.to_string(),
         metric,
         allocated_collected,
@@ -148,6 +154,28 @@ pub fn build_meta(
         errors: outcome.error_count,
         elapsed_ms: outcome.elapsed.as_millis(),
     }
+}
+
+fn volume_to_json(volume: &Option<VolumeInfo>) -> String {
+    let Some(v) = volume else {
+        return "null".to_string();
+    };
+    let filesystem = v
+        .filesystem
+        .as_deref()
+        .map(jstr)
+        .unwrap_or_else(|| "null".to_string());
+    let number = |value: Option<u64>| {
+        value
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "null".to_string())
+    };
+    format!(
+        "{{\"filesystem\":{},\"total_bytes\":{},\"available_bytes\":{}}}",
+        filesystem,
+        number(v.total_bytes),
+        number(v.available_bytes)
+    )
 }
 
 pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -> io::Result<()> {
@@ -166,12 +194,13 @@ pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -
         .join(",");
     write!(
         w,
-        "{{\"schema_version\":{},\"dskr_version\":{},\"generated_at\":{},\"root\":{},\"root_kind\":{},\"profile\":{},\"metric\":{},\"allocated_collected\":{},\"cancelled\":{},\"truncated\":{},\"incomplete\":{},\"errors_truncated\":{},\"blocked_folders\":{},\"shared_blocks\":{},\"shared_blocks_once\":{},\"shared_blocks_exact\":{},\"shared_blocks_baseline\":{},\"shared_blocks_status\":[{}],\"stats\":{{\"entries\":{},\"dirs\":{},\"errors\":{},\"elapsed_ms\":{},\"threads\":{}}},\"options\":{},\"errors\":[",
+        "{{\"schema_version\":{},\"dskr_version\":{},\"generated_at\":{},\"root\":{},\"root_kind\":{},\"volume\":{},\"profile\":{},\"metric\":{},\"allocated_collected\":{},\"cancelled\":{},\"truncated\":{},\"incomplete\":{},\"errors_truncated\":{},\"blocked_folders\":{},\"shared_blocks\":{},\"shared_blocks_once\":{},\"shared_blocks_exact\":{},\"shared_blocks_baseline\":{},\"shared_blocks_status\":[{}],\"stats\":{{\"entries\":{},\"dirs\":{},\"errors\":{},\"elapsed_ms\":{},\"threads\":{}}},\"options\":{},\"errors\":[",
         SCHEMA_VERSION,
         jstr(meta.version),
         jstr(&meta.generated_at),
         jstr(&meta.root),
         jstr(meta.root_kind),
+        volume_to_json(&meta.volume),
         jstr(&meta.profile),
         jstr(meta.metric),
         meta.allocated_collected,

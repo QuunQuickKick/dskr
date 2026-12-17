@@ -192,11 +192,12 @@ JSON の例:
 
 ```json
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "dskr_version": "0.7.8",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
   "root_kind": "unc",
+  "volume": null,
   "profile": "network",
   "metric": "logical",
   "allocated_collected": false,
@@ -229,14 +230,19 @@ JSON の例:
 `--max-nodes` などの走査上限でノードの子が省略されたこと、`cancelled` は走査が
 中止されたことを示します。`schema_version` は JSON / CSV
 の公開スキーマのバージョン、`blocked_folders` は `-x` / `--local-only` で
-対象外にしたフォルダ数です。`options` は情報提供用で、キーは安定した
+対象外にしたフォルダ数です。`volume` はネットワークパスやボリューム情報を
+取得できない場合 `null`、ローカルの場合は `filesystem` (文字列または `null`)、
+`total_bytes` (数値または `null`)、`available_bytes` (数値または `null`) を
+持つオブジェクトです。text / Markdown / HTML レポートにもローカルの
+ファイルシステムと空き容量を表示し、TUI では走査後にヘッダへ表示します。
+`options` は情報提供用で、キーは安定した
 スキーマではありません。隠しファイル / フォルダは既定でツリーに含まれ、各ノードに隠し
 属性は付きません。出力自体に含めたくない場合は `--exclude-hidden` を
 指定してください。
 
 `errors[]` の各要素は `path` と `code` を持ちます。`code` は dskr が割り当てた
 固定の reason code (英語のスネークケース) で、OS のエラーコードやエラーメッセージ
-とは別物です。スキーマ 4 の `code` の値域は次のとおりです。
+とは別物です。スキーマ 5 (値域はスキーマ 4 と同じ) の `code` の値域は次のとおりです。
 
 | code | 意味 |
 |---|---|
@@ -251,9 +257,9 @@ JSON の例:
 | `worker_panicked` | 走査ワーカーが異常終了した |
 
 スキーマ履歴: 1 (0.5.x まで) は `errors[]` が `path` + `message`、2 からは
-`path` + `code`、4 で共有ブロックのフィールドと CSV 列を追加しました
-(3 は設計ドラフト用に予約)。消費者は `schema_version` を読んで未知の値を
-未知の schema として扱ってください。
+`path` + `code`、4 で共有ブロックのフィールドと CSV 列を追加、5 で JSON に
+ルートの `volume` オブジェクトを追加しました (CSV 列は不変。3 は設計ドラフト用に
+予約)。消費者は `schema_version` を読んで未知の値を未知の schema として扱ってください。
 
 CSV ヘッダ:
 `path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline`
@@ -813,6 +819,24 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   `FAT32` / `Other`) に分類し、割当サイズ選択、ネイティブディレクトリ列挙、
   ローカル / ネットワークのハンドル削除許可、リンク許可を共通モデルから引く
   ようにしました。ボリューム単位の FS キャッシュも種別を保持します。
-- 検証: `cargo test`（単体 390 件 + 統合テスト）、fmt、clippy 全ターゲット
+- 検証: `cargo test`（単体 393 件 + 統合テスト）、fmt、clippy 全ターゲット
   (`probe` 含む)、および上記の実ボリュームテスト (`windows_fs` はローカル
   ReFS / NTFS で各 22 件)。
+
+## 24. ローカルボリューム情報（未リリース）
+
+- ローカルの走査ルートについて、ファイルシステム名・合計容量・空き容量を
+  `platform::volume_info` で取得します。Windows は正規化した `LocalFsKind` 名と
+  `GetDiskFreeSpaceExW` を使い、UNC パス / ネットワークドライブでは追加の通信を
+  避けるため取得しません。Unix は `statvfs` の容量のみ取得し、FS 名は取得しません。
+- JSON スキーマ 5 でルートに `volume` オブジェクト
+  (`filesystem` / `total_bytes` / `available_bytes`、各値は null 可) または
+  `null` を追加しました。CSV の列は不変です (`schema_version` 列も 5)。
+- text / Markdown / HTML レポートにローカルのファイルシステムと空き容量 /
+  合計容量を表示し、TUI ヘッダにも走査後に同じ概要を表示します。
+- 検証: 単体テスト 393 件（ローカル / ネットワークのボリューム情報と
+  レポート / TUI 表示を含む）。ローカル ReFS ボリュームで JSON が
+  `schema_version=5`、`volume.filesystem=ReFS`、合計・空き容量が正の値で
+  空き <= 合計を返すことを確認しました。ローカル NTFS のレポートで
+  `Filesystem: NTFS` と空き / 合計容量を確認しました。`windows_fs` は
+  ローカル ReFS / NTFS で 22 件成功のままです。

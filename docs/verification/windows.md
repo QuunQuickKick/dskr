@@ -1,5 +1,34 @@
 # Windows
 
+## 2026-12-18 - Local volume information in reports and TUI
+
+- Environment: Windows 11 build 26300, x86_64; local ReFS volume
+  `<refs-volume>` and local NTFS volume
+- Privilege: standard user
+- dskr: main after `LocalFsKind` merge plus volume-info changes
+- Commands:
+  - `cargo test --lib volume`
+  - `cargo run -- --no-tui --format json --output <temp-json> <refs-root>`
+  - `cargo run -- --no-tui --format report --output <temp-report> <ntfs-root>`
+  - `cargo test --lib`
+  - `cargo test --release --test windows_fs -- --test-threads=1` with
+    `DSKR_TEST_FS=ReFS` and local NTFS
+- Result:
+  - JSON on local ReFS: `schema_version=5`,
+    `volume.filesystem=ReFS`, positive `total_bytes` / `available_bytes`,
+    and `available_bytes <= total_bytes`.
+  - Text report on local NTFS: `Filesystem: NTFS` and
+    `Free space: ... / Total capacity: ...`.
+  - Unit tests: `393 passed; 0 failed` (including volume-info report / TUI
+    rendering and network path returning no volume info).
+  - Local ReFS / NTFS `windows_fs`: `22 passed; 0 failed` each.
+- Limitations:
+  - Network volume paths were tested only through unit tests (`None` / JSON
+    `volume: null`); no SMB share was attached.
+  - TUI header rendering was tested through the widget test backend, not an
+    interactive terminal.
+- Logs are under `%TEMP%` and are not committed.
+
 ## 2026-12-18 - Local ReFS integrity stream check
 
 - Environment: Windows 11 build 26300, x86_64; local ReFS volume

@@ -83,6 +83,33 @@ pub(crate) fn write_html(
 
     writeln!(w, "<h1>{}</h1>", t.h1)?;
     writeln!(w, "<div class=\"meta\"><code>{root_label}</code></div>")?;
+    if let Some(volume) = &meta.volume {
+        if let Some(filesystem) = &volume.filesystem {
+            writeln!(
+                w,
+                "<div class=\"meta\">{}: {}</div>",
+                t.filesystem,
+                html_escape(filesystem)
+            )?;
+        }
+        match (volume.available_bytes, volume.total_bytes) {
+            (Some(available), Some(total)) => writeln!(
+                w,
+                "<div class=\"meta\">{}: {} / {}: {}</div>",
+                t.free_space,
+                html_escape(&human_bytes(opts, available)),
+                t.total_space,
+                html_escape(&human_bytes(opts, total))
+            )?,
+            (Some(available), None) => writeln!(
+                w,
+                "<div class=\"meta\">{}: {}</div>",
+                t.free_space,
+                html_escape(&human_bytes(opts, available))
+            )?,
+            _ => {}
+        }
+    }
     writeln!(
         w,
         "<div class=\"meta\">{}: {} / {} / {} {} / {:.2} {}</div>",

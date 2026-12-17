@@ -67,6 +67,112 @@ impl LocalFsKind {
     pub fn supports_local_link_delete(self) -> bool {
         matches!(self, Self::Ntfs | Self::Refs)
     }
+
+    /// 表示用の正規化されたファイルシステム名。未知の種別は None。
+    pub fn canonical_name(self) -> Option<&'static str> {
+        match self {
+            Self::Ntfs => Some("NTFS"),
+            Self::Refs => Some("ReFS"),
+            Self::ExFat => Some("exFAT"),
+            Self::Fat32 => Some("FAT32"),
+            Self::Other => None,
+        }
+    }
+}
+
+/// 走査ルートが属するボリュームの表示用情報。
+///
+/// ファイルシステム名や容量を取得できない環境では、各フィールドが `None` に
+/// なります。ネットワークパスは追加の通信を避けるため対象外です。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VolumeInfo {
+    /// OS が返すファイルシステム名 (既知の Windows FS は正規化)。
+    pub filesystem: Option<String>,
+    /// ボリューム全体の容量 (バイト)。
+    pub total_bytes: Option<u64>,
+    /// 現在の利用者が利用できる空き容量 (バイト)。
+    pub available_bytes: Option<u64>,
+}
+
+impl VolumeInfo {
+    /// 表示できる情報が何もないか。
+    pub fn is_empty(&self) -> bool {
+        self.filesystem.is_none() && self.total_bytes.is_none() && self.available_bytes.is_none()
+    }
+}
+
+/// パスが属するローカルボリュームの情報を取得する。
+///
+/// Windows は UNC / ネットワークドライブでは `None` を返します。Unix は
+/// `statvfs` から容量を取得し、ファイルシステム名は取得しません。
+#[cfg(windows)]
+pub fn volume_info(path: &Path) -> Option<VolumeInfo> {
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    if is_network_path(path) {
+        return None;
+    }
+    let check_path = local_volume_path_for_check(path)?;
+    let filesystem = filesystem_name(&check_path).map(|name| {
+        LocalFsKind::from_name(&name)
+            .canonical_name()
+            .map(str::to_string)
+            .unwrap_or(name)
+    });
+    let wide = to_wide(&check_path);
+    let mut available = 0u64;
+    let mut total = 0u64;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut available,
+            &mut total,
+            std::ptr::null_mut(),
+        )
+    };
+    let (total_bytes, available_bytes) = if ok != 0 {
+        (Some(total), Some(available))
+    } else {
+        (None, None)
+    };
+    let info = VolumeInfo {
+        filesystem,
+        total_bytes,
+        available_bytes,
+    };
+    if info.is_empty() {
+        None
+    } else {
+        Some(info)
+    }
+}
+
+#[cfg(unix)]
+pub fn volume_info(path: &Path) -> Option<VolumeInfo> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let cpath = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(cpath.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let block_size = if st.f_frsize > 0 {
+        st.f_frsize as u64
+    } else {
+        st.f_bsize as u64
+    };
+    let total = (st.f_blocks as u64).saturating_mul(block_size);
+    let available = (st.f_bavail as u64).saturating_mul(block_size);
+    Some(VolumeInfo {
+        filesystem: None,
+        total_bytes: Some(total),
+        available_bytes: Some(available),
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn volume_info(_path: &Path) -> Option<VolumeInfo> {
+    None
 }
 
 /// ファイル自体のサイズ情報。割当サイズとハードリンク重複排除用のキー。
@@ -1618,6 +1724,33 @@ mod tests {
         }
         assert!(LocalFsKind::Ntfs.supports_network_handle_delete());
         assert!(!LocalFsKind::Refs.supports_network_handle_delete());
+        assert_eq!(LocalFsKind::Ntfs.canonical_name(), Some("NTFS"));
+        assert_eq!(LocalFsKind::Refs.canonical_name(), Some("ReFS"));
+        assert_eq!(LocalFsKind::ExFat.canonical_name(), Some("exFAT"));
+        assert_eq!(LocalFsKind::Fat32.canonical_name(), Some("FAT32"));
+        assert_eq!(LocalFsKind::Other.canonical_name(), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn volume_info_reports_local_volume_and_skips_network_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = volume_info(dir.path()).expect("local volume info");
+        let filesystem = info.filesystem.expect("filesystem name");
+        assert!(!filesystem.is_empty());
+        let total = info.total_bytes.expect("total bytes");
+        let available = info.available_bytes.expect("available bytes");
+        assert!(total > 0, "total bytes must be positive");
+        assert!(available <= total, "available bytes exceed total");
+        assert_eq!(volume_info(Path::new(r"\\server\share\dir")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn volume_info_reports_unix_capacity() {
+        let info = volume_info(Path::new("/")).expect("unix volume info");
+        assert!(info.total_bytes.unwrap_or(0) > 0);
+        assert!(info.available_bytes.is_some());
     }
 
     #[cfg(windows)]
