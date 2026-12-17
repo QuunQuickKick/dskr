@@ -24,28 +24,71 @@ Set-StrictMode -Version Latest
 
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 $script:VhdScript = Join-Path $PSScriptRoot 'vhd-filesystem.ps1'
+$script:LogDir = Join-Path $env:TEMP 'dskr-harness'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$logDir = Join-Path $env:TEMP 'dskr-harness'
-New-Item -ItemType Directory -Path $logDir -Force | Out-Null
-$statePath = Join-Path $logDir ('state-readonly-' + $stamp + '.json')
-$setupLog = Join-Path $logDir ('vhd-setup-readonly-' + $stamp + '.log')
-$teardownLog = Join-Path $logDir ('vhd-teardown-readonly-' + $stamp + '.log')
-$testLog = Join-Path $logDir ('readonly-volume-test-' + $stamp + '.log')
+New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null
+$statePath = Join-Path $script:LogDir ('state-readonly-' + $stamp + '.json')
+$setupLog = Join-Path $script:LogDir ('vhd-setup-readonly-' + $stamp + '.log')
+$teardownLog = Join-Path $script:LogDir ('vhd-teardown-readonly-' + $stamp + '.log')
+$testLog = Join-Path $script:LogDir ('readonly-volume-test-' + $stamp + '.log')
+$runLog = Join-Path $script:LogDir ('readonly-volume-run-' + $stamp + '.log')
+
+function Write-RunLog {
+    param([string]$Message)
+    $line = '[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $Message
+    Add-Content -LiteralPath $runLog -Value $line -Encoding UTF8
+}
 
 function Write-Step {
     param([string]$Message)
     Write-Host ('==> ' + $Message) -ForegroundColor Cyan
+    Write-RunLog ('STEP ' + $Message)
 }
 
 function Write-Pass {
     param([string]$Message)
     Write-Host ('PASS ' + $Message) -ForegroundColor Green
+    Write-RunLog ('PASS ' + $Message)
+}
+
+function Write-Fail {
+    param([string]$Message)
+    Write-Host ('FAIL ' + $Message) -ForegroundColor Red
+    Write-RunLog ('FAIL ' + $Message)
 }
 
 function Test-IsAdmin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Set-VolumeReadOnly {
+    param(
+        [string]$DriveLetter,
+        [bool]$ReadOnly
+    )
+    try {
+        Set-Partition -DriveLetter $DriveLetter -IsReadOnly $ReadOnly -ErrorAction Stop
+        Write-RunLog ('Set-Partition -IsReadOnly ' + $ReadOnly + ' succeeded')
+        return
+    } catch {
+        Write-RunLog ('Set-Partition failed: ' + $_.Exception.Message + '; trying diskpart')
+    }
+    $dpFile = Join-Path $script:LogDir ('diskpart-readonly-' + $stamp + '.txt')
+    $attr = if ($ReadOnly) { 'set' } else { 'clear' }
+    $script = @(
+        ('select volume ' + $DriveLetter),
+        ('attributes volume ' + $attr + ' readonly')
+    )
+    Set-Content -LiteralPath $dpFile -Value $script -Encoding ASCII
+    $output = & diskpart /s $dpFile 2>&1
+    $code = $LASTEXITCODE
+    Remove-Item -LiteralPath $dpFile -Force -ErrorAction SilentlyContinue
+    Write-RunLog ('diskpart ' + $attr + ' readonly exit=' + $code + ' output=' + (($output | Out-String).Trim()))
+    if ($code -ne 0) {
+        throw ('diskpart attributes volume ' + $attr + ' readonly failed (exit ' + $code + ')')
+    }
 }
 
 if (-not (Test-IsAdmin)) {
@@ -58,6 +101,7 @@ $testCode = 1
 $letter = ''
 $testRoot = ''
 $fixtureRoot = ''
+$exitCode = 1
 
 try {
     Write-Step 'VHDX セットアップ (NTFS)'
@@ -84,10 +128,15 @@ try {
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $fixtureRoot 'file.txt') -Value 'dskr' -NoNewline -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $target 'keep.txt') -Value 'keep' -NoNewline -Encoding ASCII
-    New-Item -ItemType Junction -Path $link -Target $target -ErrorAction Stop | Out-Null
+    & $env:ComSpec /c mklink /J $link $target | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw ('ジャンクションを作成できません (exit ' + $LASTEXITCODE + ')')
+    }
+    Write-Pass 'フィクスチャ作成'
 
     Write-Step ('ボリュームを読み取り専用へ切り替え: ' + $letter + ':')
-    Set-Partition -DriveLetter $letter -IsReadOnly $true -ErrorAction Stop
+    Set-VolumeReadOnly -DriveLetter $letter -ReadOnly $true
+    Write-Pass '読み取り専用へ切り替え'
 
     Write-Step '読み取り専用ボリュームテスト'
     $env:DSKR_READONLY_TEST_ROOT = $fixtureRoot
@@ -100,16 +149,22 @@ try {
         Pop-Location
         Remove-Item Env:DSKR_READONLY_TEST_ROOT -ErrorAction SilentlyContinue
     }
+    Write-RunLog ('cargo test exit=' + $testCode)
 } catch {
-    Write-Host ('ERROR: 検証を継続できません: ' + $_.Exception.Message) -ForegroundColor Red
+    $lineNumber = $_.InvocationInfo.ScriptLineNumber
+    $message = 'ERROR line ' + $lineNumber + ': ' + $_.Exception.Message
+    Write-RunLog $message
+    Write-Host $message -ForegroundColor Red
     $testCode = 1
 } finally {
     if (-not [string]::IsNullOrEmpty($letter)) {
         try {
-            Set-Partition -DriveLetter $letter -IsReadOnly $false -ErrorAction Stop
+            Set-VolumeReadOnly -DriveLetter $letter -ReadOnly $false
             Write-Pass ('読み取り専用属性を解除: ' + $letter + ':')
         } catch {
-            Write-Warning ('読み取り専用属性を解除できません: ' + $_.Exception.Message)
+            $message = 'WARN 読み取り専用属性を解除できません: ' + $_.Exception.Message
+            Write-RunLog $message
+            Write-Warning $message
         }
     }
     if ($setupCode -eq 0) {
@@ -117,17 +172,21 @@ try {
             -Action Teardown -FileSystem NTFS -ClusterKB 0 `
             -StatePath $statePath -LogPath $teardownLog -Force
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning ('VHDX の Teardown に失敗しました。手動で確認してください: ' + $teardownLog)
+            $message = 'WARN VHDX の Teardown に失敗しました。手動で確認してください: ' + $teardownLog
+            Write-RunLog $message
+            Write-Warning $message
         }
     }
     if (-not $KeepLog) {
         Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue
     }
+    if ($testCode -eq 0) {
+        Write-Pass '読み取り専用ボリュームで削除が ReadOnlyFilesystem として拒否されました'
+        $exitCode = 0
+    } else {
+        Write-Fail ('読み取り専用ボリュームテスト (run log: ' + $runLog + ', test log: ' + $testLog + ')')
+        $exitCode = 1
+    }
 }
 
-if ($testCode -eq 0) {
-    Write-Pass '読み取り専用ボリュームで削除が ReadOnlyFilesystem として拒否されました'
-    exit 0
-}
-Write-Host ('FAIL: 読み取り専用ボリュームテスト (log: ' + $testLog + ')') -ForegroundColor Red
-exit 1
+exit $exitCode
