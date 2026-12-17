@@ -8,7 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::protected;
-use crate::scan::node::{FileId, IdentitySource, NodeKind};
+#[cfg(windows)]
+use crate::scan::node::IdentitySource;
+use crate::scan::node::{FileId, NodeKind};
 use crate::scan::platform;
 use capability::{CapabilityScope, DeleteCapabilities, DeleteOperation};
 
