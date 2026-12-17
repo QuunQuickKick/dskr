@@ -858,13 +858,17 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   ディレクトリ / ジャンクションのフィクスチャを配置してから
   `Set-Partition -IsReadOnly $true` で読み取り専用に切り替え、統合テストを
   実行します。終了時は必ず属性を解除して VHDX を Teardown します。
-- Windows 11 build 26300 の使い捨て読み取り専用 NTFS ボリュームで検証:
-  `windows_readonly` 1 件成功 / 0 件失敗、`cargo test exit=0`、
-  `platform::is_read_only_fs` が true を返し、通常ファイル・空ディレクトリ・
-  ジャンクションの削除がいずれも `Refused(read_only_filesystem)` で拒否され
-  対象 (リンク先を含む) が残りました。読み取り専用属性の解除と VHDX の
-  Teardown も成功しました。
+- Windows 11 build 26300 の使い捨て読み取り専用ボリュームで検証:
+  - NTFS: `windows_readonly` 1 件成功 / 0 件失敗。通常ファイル・空ディレクトリ・
+    ジャンクションの削除が `Refused(read_only_filesystem)` で拒否され、対象
+    (リンク先を含む) が残りました。
+  - exFAT / FAT32: 各 FS で `windows_readonly` 1 件成功 / 0 件失敗。通常
+    ファイル・空ディレクトリの削除が `Refused(read_only_filesystem)` で拒否され
+    対象が残りました。ジャンクション作成は非対応のためメッセージ付きで
+    スキップしました。
+  - いずれも `cargo test exit=0`、読み取り専用属性の解除、VHDX の Teardown が
+    成功しました。
 - VHDX ヘルパーは明示的な `-StatePath` / `-LogPath` を保持するよう修正しました
   (以前はスクリプトスコープの初期化で上書きされていました)。
-- 制限: 読み取り専用ボリュームは NTFS のみ検証しました。読み取り専用の
-  exFAT / FAT32 / ReFS ボリュームは未検証です。
+- 制限: 読み取り専用の ReFS ボリュームは未検証です。この Windows エディション
+  では新しい ReFS ボリュームを作成できず、既存ボリュームは変更していません。
