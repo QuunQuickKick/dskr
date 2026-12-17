@@ -144,9 +144,13 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   `exclude-hidden` / `min-size` / `max-depth` / `max-nodes` / `follow-links` /
   `one-file-system` / `local-only`) も指定でき、`exclude` は同一スコープで
   複数回指定できる。より具体的なスコープまたは CLI の `--exclude` が
-  リスト全体を置き換える。安全系オプション (`--allow-delete` /
-  `--allow-network-delete` / `--allow-recursive-delete`) は設定ファイルで
-  指定できない。
+  リスト全体を置き換える。動作・性能系 (`depth` / `ascii` /
+  `skip-cloud-placeholders` / `threads` / `nice` / `io-priority` /
+  `max-entries-per-sec` / `pause-on-start`) も指定できる。実行モードや
+  試験的集計を切り替える `format` / `output` / `json` / `csv` / `no-tui` /
+  `top` / `shared-blocks` は設定ファイルの対象外。安全系オプション
+  (`--allow-delete` / `--allow-network-delete` /
+  `--allow-recursive-delete`) は設定ファイルで指定できない。
 - `src/scan/engine.rs` — `crossbeam-channel` と `Control`/`Progress` による
   独自ワーカープール (一時停止・中止・レート制限)。rayon/tokio は使わない。
 - `src/scan/node.rs` — アリーナ型ツリー。ノードは `u32` インデックスで参照

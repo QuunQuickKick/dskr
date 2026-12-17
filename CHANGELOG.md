@@ -16,6 +16,12 @@
   記述でき、`[path ...]` セクションによるパス別上書きと CLI 優先の規則に従います。
   `exclude` のリストはより具体的なスコープまたは CLI の `--exclude` が全体を
   置き換えます。
+- 設定ファイルで `depth`、`ascii`、`skip-cloud-placeholders`、`threads`、
+  `nice`、`io-priority`、`max-entries-per-sec`、`pause-on-start` も指定できる
+  ようにしました。値は CLI と同じ表記で、優先順位とパス別上書きは既存の規則に
+  従います。`--format` / `--output` / `--json` / `--csv` / `--no-tui` / `--top`
+  と `--shared-blocks` は実行モードや試験的集計を切り替えるため CLI 専用の
+  ままです。
 
 ### 修正
 

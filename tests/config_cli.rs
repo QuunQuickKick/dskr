@@ -239,6 +239,71 @@ fn config_scan_conditions_apply_from_path_sections_and_cli_overrides() {
 }
 
 #[test]
+fn config_output_and_performance_defaults_apply() {
+    let work = tempdir().unwrap();
+    let root_dir = work.path().join("root");
+    let sub = root_dir.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(root_dir.join("top.txt"), b"top").unwrap();
+    fs::write(sub.join("deep.txt"), b"deep").unwrap();
+
+    let config = write_config(
+        work.path(),
+        "depth = 1\nascii = true\nthreads = 3\nmax-entries-per-sec = 50\n",
+    );
+    let config_arg = config.to_string_lossy().into_owned();
+    let root_arg = root_dir.to_string_lossy().into_owned();
+
+    let out = run_raw(
+        &[("DSKR_LANG", "en")],
+        &[
+            "--config",
+            &config_arg,
+            "--format",
+            "tree",
+            "--color",
+            "never",
+            &root_arg,
+        ],
+    );
+    assert!(out.status.success(), "{}", dump(&out));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("|--") || text.contains("`--"), "{text}");
+    assert!(text.contains("top.txt"), "{text}");
+    assert!(!text.contains("deep.txt"), "{text}");
+
+    // CLI の明示値は設定ファイルの出力既定値より優先する。
+    let out = run_raw(
+        &[("DSKR_LANG", "en")],
+        &[
+            "--config",
+            &config_arg,
+            "--format",
+            "tree",
+            "--depth",
+            "2",
+            "--color",
+            "never",
+            &root_arg,
+        ],
+    );
+    assert!(out.status.success(), "{}", dump(&out));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("deep.txt"), "{text}");
+
+    let json = work.path().join("out.json");
+    let json_arg = json.to_string_lossy().into_owned();
+    let out = run_raw(
+        &[("DSKR_LANG", "en")],
+        &["--config", &config_arg, "--json", &json_arg, &root_arg],
+    );
+    assert!(out.status.success(), "{}", dump(&out));
+    let data = fs::read_to_string(&json).unwrap();
+    assert!(data.contains("\"threads\":3"), "{data}");
+    assert!(data.contains("\"rate_limit\":50"), "{data}");
+}
+
+#[test]
 fn config_and_no_config_conflict() {
     let dir = tempdir().unwrap();
     let root_arg = dir.path().to_string_lossy().into_owned();
