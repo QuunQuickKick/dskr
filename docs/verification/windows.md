@@ -1,5 +1,32 @@
 # Windows
 
+## 2026-12-18 - Interactive TUI deletion manual check on local ReFS
+
+- Environment: Windows 11 build 26300, x86_64; local ReFS volume
+  `<refs-volume>` (4096 bytes/cluster)
+- Privilege: normal user PowerShell (not elevated)
+- dskr: main with read-only harness merged
+- Command:
+  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows.ps1 -TestRoot <refs-root> -ExpectedFileSystem ReFS -Manual -SkipUnc`
+- Result:
+  - `PASS: 51 FAIL: 0 SKIP: 1` (skip: UNC)
+  - TUI exited normally; all manual deletion checks passed:
+    - regular file / empty directory deletion
+    - non-empty directory refusal
+    - hidden file / hidden folder deletion
+    - system-attribute file deletion
+    - junction deletion with link target preserved
+    - recursive deletion of a normal directory
+    - recursive deletion of a directory containing a read-only file
+    - link target preserved after recursive deletion
+  - Harness JSON checks also passed on ReFS: `schema_version=5`,
+    `JSON volume`, allocation, long paths, and junction scan.
+- Limitations:
+  - Interactive TUI deletion was manually confirmed on local ReFS; other
+    filesystems were not manually rechecked in this run. Volume-header volume
+    rendering is exercised in this session but remains asserted by widget tests.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-18 - Read-only volume deletion refusal
 
 - Environment: Windows 11 build 26300, x86_64; disposable NTFS VHDX mounted as

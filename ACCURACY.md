@@ -872,8 +872,12 @@ deep hierarchies does not occur.
   recursive deletion, TUI key-flow deletion via `App::on_key`, sparse-file
   allocation / deletion, ReFS integrity-stream allocation / deletion and
   read-only refusal, and volume-root precheck refusal. Interactive terminal TUI
-  operation, Windows 10, other ReFS cluster sizes, block cloning, and network
-  ReFS share re-verification were not tested in this run.
+  operation was additionally confirmed manually on local ReFS with
+  `scripts\test-windows.ps1 -Manual` (`PASS: 51 FAIL: 0 SKIP: 1`), covering
+  file / empty folder / hidden / system attribute / junction /
+  recursive deletion / read-only recursive deletion and link-target
+  preservation. Windows 10, other ReFS cluster sizes, block cloning, and
+  network ReFS share re-verification were not tested in this run.
 - Local filesystem names are classified by `LocalFsKind` (`NTFS`, `ReFS`,
   `exFAT`, `FAT32`, `Other`). Allocation size selection, native directory
   enumeration, local/network handle-delete permission, and link permission use
