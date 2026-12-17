@@ -13,6 +13,10 @@
 //!   detail は OS 由来の文字列であり、Locale に依存しない。
 //!   ただし出力 (ファイル書き出し) のエラーは `StartupError::Output` として
 //!   型付き化済み。
+//! - TUI 向けの文章メッセージは、文の区切りを `\n` で表すことがある。
+//!   描画側 (`ui::wrap_message`) が文ごとに改行し、1 文が表示幅を超える
+//!   場合だけ幅に合わせて折り返す。非 TUI の 1 行出力では呼び出し側で
+//!   改行を除去する。
 
 use std::path::Path;
 
@@ -27,7 +31,14 @@ use crate::startup::{PathError, RootError, SortError, StartupError, StartupWarni
 /// `DeleteReason` のメッセージ。
 pub fn delete_reason_message(locale: Locale, reason: &DeleteReason) -> String {
     match locale {
-        Locale::Ja => reason.message(),
+        Locale::Ja => match reason {
+            // 正本の日本語は複数文を持つ場合がある。TUI の文境界のため、
+            // 1 文目の終わりに改行を入れる (文言そのものは正本に従う)。
+            DeleteReason::AlreadyGone { .. }
+            | DeleteReason::CloseFailed { .. }
+            | DeleteReason::LinkCloseFailed { .. } => reason.message().replacen('。', "。\n", 1),
+            _ => reason.message(),
+        },
         Locale::En => en_delete_reason(reason),
     }
 }
@@ -52,23 +63,25 @@ pub fn delete_error_message(locale: Locale, path: &Path, error: &DeleteError) ->
         },
         DeleteState::PendingDelete => match locale {
             Locale::Ja => {
-                format!("削除は保留中です。再走査してください: {target}: {reason}")
+                format!("削除は保留中です。\n再走査してください: {target}: {reason}")
             }
             Locale::En => {
-                format!("Deletion is pending. Rescan: {target}: {reason}")
+                format!("Deletion is pending.\nRescan: {target}: {reason}")
             }
         },
         DeleteState::Partial => match locale {
-            Locale::Ja => format!("一部のみ削除されました。再走査してください: {target}: {reason}"),
-            Locale::En => format!("Only part was deleted. Rescan: {target}: {reason}"),
+            Locale::Ja => {
+                format!("一部のみ削除されました。\n再走査してください: {target}: {reason}")
+            }
+            Locale::En => format!("Only part was deleted.\nRescan: {target}: {reason}"),
         },
         DeleteState::Unknown => match locale {
             Locale::Ja => {
-                format!("削除の最終状態を確認できません。再走査してください: {target}: {reason}")
+                format!("削除の最終状態を確認できません。\n再走査してください: {target}: {reason}")
             }
             Locale::En => {
                 format!(
-                    "The final state of the deletion cannot be confirmed. Rescan: {target}: {reason}"
+                    "The final state of the deletion cannot be confirmed.\nRescan: {target}: {reason}"
                 )
             }
         },
@@ -166,28 +179,28 @@ pub fn recursive_delete_block_message(locale: Locale, block: &RecursiveDeleteBlo
 pub fn recursive_delete_risk_message(locale: Locale, risk: RecursiveDeleteRisk) -> &'static str {
     match (locale, risk) {
         (Locale::Ja, RecursiveDeleteRisk::NetworkOrUnknown) => {
-            "ネットワーク / Unknown の可能性があります。OS の I/O で停止することがあり、中止できません。"
+            "ネットワーク / Unknown の可能性があります。\nOS の I/O で停止することがあり、中止できません。"
         }
         (Locale::En, RecursiveDeleteRisk::NetworkOrUnknown) => {
-            "The target may be on a network / Unknown filesystem. OS I/O may hang and cannot be cancelled."
+            "The target may be on a network / Unknown filesystem.\nOS I/O may hang and cannot be cancelled."
         }
         (Locale::Ja, RecursiveDeleteRisk::FilteredScan) => {
-            "フィルタ付きの走査です。非表示の項目も削除され、表示件数は実際より少ない可能性があります。"
+            "フィルタ付きの走査です。\n非表示の項目も削除され、表示件数は実際より少ない可能性があります。"
         }
         (Locale::En, RecursiveDeleteRisk::FilteredScan) => {
-            "This is a filtered scan. Hidden/excluded items are also deleted, and displayed counts may be lower than the actual targets."
+            "This is a filtered scan.\nHidden/excluded items are also deleted, and displayed counts may be lower than the actual targets."
         }
         (Locale::Ja, RecursiveDeleteRisk::IncompleteScan) => {
-            "走査が不完全です。件数と容量が実際と異なる可能性があります。"
+            "走査が不完全です。\n件数と容量が実際と異なる可能性があります。"
         }
         (Locale::En, RecursiveDeleteRisk::IncompleteScan) => {
-            "The scan is incomplete. Counts and sizes may be inaccurate."
+            "The scan is incomplete.\nCounts and sizes may be inaccurate."
         }
         (Locale::Ja, RecursiveDeleteRisk::UnixMountCross) => {
-            "Unix ではマウント先の内容も削除され得ます。マウントポイントの削除に失敗しても、内部データは削除済みの可能性があります。"
+            "Unix ではマウント先の内容も削除され得ます。\nマウントポイントの削除に失敗しても、内部データは削除済みの可能性があります。"
         }
         (Locale::En, RecursiveDeleteRisk::UnixMountCross) => {
-            "On Unix, contents of mounted filesystems may also be deleted. Even if removing the mount point fails, its contents may already be gone."
+            "On Unix, contents of mounted filesystems may also be deleted.\nEven if removing the mount point fails, its contents may already be gone."
         }
         (Locale::Ja, RecursiveDeleteRisk::WindowsReparse) => {
             "現在の Windows 実装では reparse point のリンクだけが削除され、ターゲットは残ります。"
@@ -196,10 +209,10 @@ pub fn recursive_delete_risk_message(locale: Locale, risk: RecursiveDeleteRisk) 
             "In the current Windows implementation, only the reparse link is removed; the target remains."
         }
         (Locale::Ja, RecursiveDeleteRisk::PartialDeletion) => {
-            "一部削除の可能性があります。削除済みの項目は復元されません。"
+            "一部削除の可能性があります。\n削除済みの項目は復元されません。"
         }
         (Locale::En, RecursiveDeleteRisk::PartialDeletion) => {
-            "Partial deletion is possible. Deleted items are not restored."
+            "Partial deletion is possible.\nDeleted items are not restored."
         }
         (Locale::Ja, RecursiveDeleteRisk::TargetReplacement) => {
             "確認から実行までの間に対象が差し替わる可能性があります。"
@@ -208,16 +221,16 @@ pub fn recursive_delete_risk_message(locale: Locale, risk: RecursiveDeleteRisk) 
             "The target may be replaced between confirmation and deletion."
         }
         (Locale::Ja, RecursiveDeleteRisk::NoCancel) => {
-            "削除は中止できません。停止した場合はプロセスを終了してください。強制終了後は reset / stty sane (Linux / macOS) または terminal の再起動 (Windows) で復旧してください。"
+            "削除は中止できません。\n停止した場合はプロセスを終了してください。\n強制終了後は reset / stty sane (Linux / macOS) または terminal の再起動 (Windows) で復旧してください。"
         }
         (Locale::En, RecursiveDeleteRisk::NoCancel) => {
-            "Deletion cannot be cancelled. If it hangs, terminate the process. After a forced termination, run reset / stty sane (Linux / macOS) or reopen the terminal (Windows)."
+            "Deletion cannot be cancelled.\nIf it hangs, terminate the process.\nAfter a forced termination, run reset / stty sane (Linux / macOS) or reopen the terminal (Windows)."
         }
         (Locale::Ja, RecursiveDeleteRisk::ElevationUnknown) => {
-            "管理者権限かどうかを判定できません。管理者権限で実行している場合は、確認画面で中止してください。"
+            "管理者権限かどうかを判定できません。\n管理者権限で実行している場合は、確認画面で中止してください。"
         }
         (Locale::En, RecursiveDeleteRisk::ElevationUnknown) => {
-            "Administrator privileges could not be determined. If you are running as an administrator, cancel at the confirmation screen."
+            "Administrator privileges could not be determined.\nIf you are running as an administrator, cancel at the confirmation screen."
         }
     }
 }
@@ -1009,6 +1022,26 @@ mod tests {
     }
 
     #[test]
+    fn japanese_delete_reason_multi_sentence_breaks_are_explicit() {
+        let reasons = [
+            DeleteReason::AlreadyGone {
+                source: OsError::new(None, "injected"),
+            },
+            DeleteReason::CloseFailed {
+                source: OsError::new(None, "injected"),
+            },
+            DeleteReason::LinkCloseFailed {
+                source: OsError::new(None, "injected"),
+            },
+        ];
+        for reason in reasons {
+            let message = delete_reason_message(Locale::Ja, &reason);
+            assert_eq!(message.matches('\n').count(), 1, "{message}");
+            assert_eq!(message.replace('\n', ""), reason.message());
+        }
+    }
+
+    #[test]
     fn config_error_messages_are_translated() {
         let error = crate::config::ConfigError {
             path: std::path::PathBuf::from("config"),
@@ -1169,12 +1202,23 @@ mod tests {
 }
 
 /// 削除ブロック理由の表示。Locale 別の文言。
+///
+/// 複数文がある場合は TUI 用に文の区切りへ `\n` を含める。stderr など
+/// 非 TUI の 1 行出力では呼び出し側で改行を空白に置き換える。
 pub fn delete_block_reason_message(
     locale: Locale,
     reason: &crate::delete::DeleteBlockReason,
 ) -> &'static str {
     match locale {
-        Locale::Ja => reason.message(),
+        Locale::Ja => match reason {
+            crate::delete::DeleteBlockReason::RootContainsParentDir => {
+                "走査ルートに `..` を含むため削除できません。\n正規化したパスを指定してください"
+            }
+            crate::delete::DeleteBlockReason::RootIsLink => {
+                "走査ルートがシンボリックリンク / ジャンクションのため削除できません。\n実体のパスを指定してください"
+            }
+            _ => reason.message(),
+        },
         Locale::En => match reason {
             crate::delete::DeleteBlockReason::CapabilityUnavailable => {
                 "Deletion capability cannot be verified in this environment; deletion is unavailable"
@@ -1183,10 +1227,10 @@ pub fn delete_block_reason_message(
                 "Network paths cannot be deleted (on Windows, network shares can be enabled with --allow-network-delete)"
             }
             crate::delete::DeleteBlockReason::RootContainsParentDir => {
-                "The scan root contains `..`; deletion is unavailable. Use a normalized path"
+                "The scan root contains `..`; deletion is unavailable.\nUse a normalized path"
             }
             crate::delete::DeleteBlockReason::RootIsLink => {
-                "The scan root is a symbolic link / junction; deletion is unavailable. Use the real path"
+                "The scan root is a symbolic link / junction; deletion is unavailable.\nUse the real path"
             }
         },
     }
@@ -1198,6 +1242,8 @@ pub mod tui {
     use crate::sort::SortField;
 
     /// TUI の固定ラベル。桁合わせに使われる前後の空白も含めて保持する。
+    /// 文章中の `\n` は文の区切りであり、表示幅に合わせた改行位置を
+    /// ラベル側に埋め込まない (折り返しは `ui::wrap_message` が行う)。
     #[derive(Debug, Clone, Copy)]
     pub struct Labels {
         // ヘッダ
@@ -1411,14 +1457,14 @@ pub mod tui {
                 blocked_kind: "走査対象外 (空のときのみ)",
                 close_hint: " [Esc] 閉じる",
                 irreversible: " この操作は取り消せません。",
-                dir_empty_only: " 空のフォルダのみ削除できます。中身は削除しません。",
+                dir_empty_only: " 空のフォルダのみ削除できます。\n中身は削除しません。",
                 truncated_delete_warn: " 表示されていない項目がある場合、空でも削除できないことがあります。",
                 link_target_kept: " リンク先は削除せず、リンク自体だけを削除します。",
-                blocked_delete_note: " 走査していない項目です。空のフォルダしか削除できません。",
+                blocked_delete_note: " 走査していない項目です。\n空のフォルダしか削除できません。",
                 network_item: " ネットワーク上の項目です。",
                 hidden_target_note: " 隠しファイル、隠しフォルダ、またはシステムファイルです。",
                 server_enforced_note: {
-                    " ネットワーク共有では読み取り専用属性を確認できない場合があります。サーバーの権限に従います。"
+                    " ネットワーク共有では読み取り専用属性を確認できない場合があります。\nサーバーの権限に従います。"
                 },
                 confirm_yes: " 確認のため yes と入力: ",
                 confirm_delete: " 確認のため delete と入力: ",
@@ -1519,14 +1565,14 @@ pub mod tui {
                 blocked_kind: "Not scanned (empty folders only)",
                 close_hint: " [Esc] Close",
                 irreversible: " This operation cannot be undone.",
-                dir_empty_only: " Only empty folders are deleted. Contents are not deleted.",
+                dir_empty_only: " Only empty folders are deleted.\nContents are not deleted.",
                 truncated_delete_warn: " If there are items not shown, the folder may not be deletable even when empty.",
                 link_target_kept: " The link target is not deleted; only the link itself is deleted.",
-                blocked_delete_note: " This item was not scanned. Only empty folders can be deleted.",
+                blocked_delete_note: " This item was not scanned.\nOnly empty folders can be deleted.",
                 network_item: " This item is on a network.",
                 hidden_target_note: " Hidden file, folder, or system item.",
                 server_enforced_note: {
-                    " On network shares, read-only attributes may not be observable. Server permissions apply."
+                    " On network shares, read-only attributes may not be observable.\nServer permissions apply."
                 },
                 confirm_yes: " Type yes to confirm: ",
                 confirm_delete: " Type delete to confirm: ",
@@ -1703,11 +1749,15 @@ pub mod tui {
 
                 if !options.allow_delete {
                     lines.extend([
-                        "  削除は無効です。TUI で削除するには --allow-delete を指定して起動してください",
+                        "  削除は無効です。",
+                        "  TUI で削除するには --allow-delete を指定して起動してください",
                         "  空でないフォルダの再帰削除には --allow-recursive-delete も必要です",
                     ]);
                 } else if options.delete_blocked {
-                    lines.push("  このルートでは削除できません。d を押すと理由を表示します");
+                    lines.extend([
+                        "  このルートでは削除できません。",
+                        "  d を押すと理由を表示します",
+                    ]);
                 } else if options.allow_recursive_delete {
                     lines.extend([
                         "  削除は確認ダイアログで確定します",
@@ -1722,17 +1772,17 @@ pub mod tui {
                     lines.extend([
                         "  削除は確認ダイアログで確定します",
                         "  ファイルは y、空のフォルダは yes の入力が必要です",
-                        "  削除は完全削除です。フォルダは空のときだけ削除されます",
+                        "  削除は完全削除です。",
+                        "  フォルダは空のときだけ削除されます",
                         "  空でないフォルダの再帰削除には --allow-recursive-delete が必要です",
                         "  削除できるのは現在のフォルダの子項目だけです (走査中は不可)",
                         "  削除確認が画面に収まらないときは Up/Down/PgUp/PgDn/Home/End でスクロールできます",
                     ]);
                 }
                 if !options.metric_toggle_enabled {
-                    lines.extend([
-                        "  このルートでは割当サイズを取得できないため、",
-                        "  a による合計の切替はできません",
-                    ]);
+                    lines.push(
+                        "  このルートでは割当サイズを取得できないため、a による合計の切替はできません",
+                    );
                 }
                 lines.extend([
                     "  走査中: Space=一時停止/再開, Esc=中止 (途中までの結果を表示), q=中止して終了",
@@ -1795,11 +1845,16 @@ pub mod tui {
                         "  Non-empty recursive deletion also requires --allow-recursive-delete",
                     ]);
                 } else if options.delete_blocked {
-                    lines.push("  Deletion is unavailable for this root. Press d for details");
+                    lines.extend([
+                        "  Deletion is unavailable for this root.",
+                        "  Press d for details",
+                    ]);
                 } else if options.allow_recursive_delete {
                     lines.extend([
                         "  Deletion is confirmed in a dialog.",
-                        "  Files: y. Empty folders: yes. Non-empty folders: type delete.",
+                        "  Files: y.",
+                        "  Empty folders: yes.",
+                        "  Non-empty folders: type delete.",
                         "  Deletion is permanent.",
                         "  Non-empty folders use OS-standard recursive deletion.",
                         "  Recursive deletion shows its risks in the confirmation dialog.",
@@ -1809,19 +1864,18 @@ pub mod tui {
                 } else {
                     lines.extend([
                         "  Deletion is confirmed in a dialog.",
-                        "  Files: y. Empty folders: type yes.",
+                        "  Files: y.",
+                        "  Empty folders: type yes.",
                         "  Deletion is permanent; folders are deleted only when empty.",
-                        "  Non-empty folders require --allow-recursive-delete",
-                        "  to delete recursively.",
+                        "  Non-empty folders require --allow-recursive-delete to delete recursively.",
                         "  Only children of the current folder can be deleted (not while scanning).",
                         "  If the confirmation does not fit, Up/Down/PgUp/PgDn/Home/End scroll it",
                     ]);
                 }
                 if !options.metric_toggle_enabled {
-                    lines.extend([
-                        "  Allocated size is unavailable for this root;",
-                        "  a cannot switch the total kind.",
-                    ]);
+                    lines.push(
+                        "  Allocated size is unavailable for this root; a cannot switch the total kind.",
+                    );
                 }
                 lines.extend([
                     "  Scanning: Space=pause/resume, Esc=cancel (shows partial results), q=cancel and quit",
@@ -2012,7 +2066,7 @@ fn ja_app_message(msg: &AppMsg) -> String {
         }
         AppMsg::RecursiveDeleteRescanning => "再帰削除後に再スキャンしています".into(),
         AppMsg::RecursiveDeleteRescanFailed { detail } => {
-            format!("再スキャンに失敗しました。表示中のツリーをクリアしました: {detail}")
+            format!("再スキャンに失敗しました。\n表示中のツリーをクリアしました: {detail}")
         }
         AppMsg::RecursiveDeleteWorkerPanicked => {
             "内部エラー: 削除スレッドが異常終了しました".into()
@@ -2102,7 +2156,7 @@ fn en_app_message(msg: &AppMsg) -> String {
         }
         AppMsg::RecursiveDeleteRescanning => "Rescanning after recursive deletion".into(),
         AppMsg::RecursiveDeleteRescanFailed { detail } => format!(
-            "Rescan failed. The displayed tree was cleared: {detail}"
+            "Rescan failed.\nThe displayed tree was cleared: {detail}"
         ),
         AppMsg::RecursiveDeleteWorkerPanicked => {
             "Internal error: the deletion worker thread panicked".into()
@@ -2567,10 +2621,17 @@ mod tui_tests {
         ] {
             let en = delete_block_reason_message(Locale::En, &reason);
             assert!(!has_cjk(en), "en ブロック理由に CJK: {en}");
-            assert_eq!(
-                delete_block_reason_message(Locale::Ja, &reason),
-                reason.message()
-            );
+            let ja = delete_block_reason_message(Locale::Ja, &reason);
+            if matches!(
+                reason,
+                crate::delete::DeleteBlockReason::RootContainsParentDir
+                    | crate::delete::DeleteBlockReason::RootIsLink
+            ) {
+                assert_eq!(ja.matches('\n').count(), 1);
+                assert_eq!(ja.replace('\n', ""), reason.message());
+            } else {
+                assert_eq!(ja, reason.message());
+            }
         }
 
         // ルート種別。ja/en とも既知の表示名と一致することを固定する。
