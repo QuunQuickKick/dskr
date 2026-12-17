@@ -791,9 +791,17 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   leave them behind (known limitation).
 - Windows link deletion is verified on Windows 11 / local NTFS. Windows 10,
   ReFS / FAT / exFAT, and UNC / network drives are out of scope.
-- On Windows local exFAT / FAT32, the VHDX tests confirmed that FileId is
+- On Windows local exFAT / FAT32, VHDX tests confirmed that FileId is
   available, parent-aware empty-directory deletion succeeds, and normal file
-  deletion is refused. ReFS is not verified.
+  deletion is refused.
+- On Windows 11 local ReFS (4096-byte-cluster VHDX), tests confirmed that
+  64-bit FileId is available and stable, parent-aware empty-directory deletion
+  succeeds, wrong parent identity is refused, normal file deletion is refused
+  (`unsupported_fs`), nested recursive deletion succeeds, and recursive deletion
+  removes a read-only file. ReFS allocation size uses OS `AllocationSize`
+  (8-byte rounding up to one cluster, cluster rounding above). TUI-level ReFS
+  deletion and remote SMB ReFS deletion are not verified; a loopback SMB ReFS
+  share safely refused deletion with `unsupported_fs`.
 - `IO_REPARSE_TAG_MOUNT_POINT` is treated as a junction with the DIRECTORY
   attribute. Volume mount points are not individually verified. Only the
   reparse point itself is deleted; the target volume and contents are not

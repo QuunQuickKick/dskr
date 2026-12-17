@@ -428,7 +428,8 @@ Windows 11 のローカル NTFS 上の通常ファイルは、`CreateFileW` で�
 TOCTOU を完全には排除しません。
 
 通常ファイル経路は、ハードリンク、読み取り専用、リンク / 再解析ポイント、
-ディレクトリ、NTFS 以外を対象外とします。Windows 10、ReFS、FAT / exFAT は
+ディレクトリ、NTFS 以外を対象外とします。ReFS と FAT / exFAT は、この経路で
+`UnsupportedFs` として拒否されることを VHDX で確認しました。Windows 10 は
 未検証です。UNC / ネットワーク共有は `--allow-network-delete` 指定時だけ
 同じハンドル経路で検証します（§22 参照）。Windows の通常ディレクトリ、および
 Windows 以外のリンクは従来の path-based 経路を維持します。
@@ -482,7 +483,7 @@ READONLY のリンク、NTFS 以外のリンクは拒否します。OneDrive プ
 扱います。ボリューム マウント ポイントは個別に検証していません。削除するのは
 再解析ポイント自身で、リンク先のボリュームや内容は削除しません。
 
-Windows 10、ReFS、FAT / exFAT は未検証です。UNC / ネットワーク共有では
+Windows 10、ReFS、FAT / exFAT はリンク削除では未検証です。UNC / ネットワーク共有では
 リンクノードを削除しません。Windows のリンクとして記録されていない特殊
 ファイルは、従来の path-based 経路を維持します。
 
@@ -652,11 +653,16 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   再オープンするまでの置換競合は残ります。相対オープンによる束縛は今後の
   課題です。
 - Windows ローカル exFAT / FAT32 の空ディレクトリ削除は VHDX で検証済みです。
-  FileId が取得でき、親 ID 付き削除は成功し、通常ファイル削除は拒否され
-  ました。ReFS、非 NTFS の TUI 削除、SMB / NFS、ネットワーク削除は未検証
-  または対象外です。
-- Windows ローカル NTFS の通常ファイル / リンク削除はハンドルベースのまま
-  で、path-based 削除へのフォールバックは行いません。
+  FileId が取得でき、親 ID 付き削除は成功し、通常ファイル削除は拒否されました。
+  Windows 11 ローカル ReFS の VHDX（4096 bytes/cluster）でも、64-bit FileId が
+  利用可能で安定し、親 ID 付き空ディレクトリ削除は成功、誤った親 ID は拒否、
+  通常ファイル削除は拒否（`unsupported_fs`）、入れ子の再帰削除は成功、
+  読み取り専用ファイルを含む再帰削除も成功しました。ReFS の割当サイズは OS の
+  `AllocationSize` で、1 クラスタ以下は 8 バイト境界、それ以上はクラスタ境界に
+  丸められます。非 NTFS の TUI 削除、SMB / NFS、ネットワーク削除は未検証
+  または対象外です（§22 の ReFS SMB を除く）。
+- Windows ローカル NTFS の通常ファイル / リンク削除はハンドルベースのままで、
+  path-based 削除へのフォールバックは行いません。
 - 検証: `cargo test` (単体 349 件 + 統合テスト)、fmt、clippy lib/bins。
   非 NTFS の VHDX 再実行は `PASS: 6 FAIL: 0 SKIP: 1` で、各ファイルシステムの
   ボリュームテスト 9 / 9、Windows ハーネスの非 SKIP 33 / 33 が成功しました。
@@ -726,7 +732,11 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   `Failed (disposition_failed)` でファイルが残り、`after-disposition` と
   `after-close` は `Unknown (status_check_failed)` で成功扱いせず、復旧後に
   ファイルが消えていました。即時再開の対照実行も 4 段階すべて成功しました。
-  NAS 再起動の `after-close` 以外の段階、フェイルオーバー、Windows NTFS の
-  SMB サービス再起動 / ホスト再起動、ReFS、非 NTFS の SMB 共有、DFS 紹介、
-  Unix の SMB マウント、Windows のその他のネットワークリダイレクタは
-  未検証です。
+  追加で ReFS のループバック SMB 管理共有を確認しました。FS 名は `ReFS` を
+  返し、64-bit / 128-bit FileId は利用可能でしたが、`FileRemoteProtocolInfo` は
+  利用不可（998）でした。ハンドルベースの通常ファイル / 空ディレクトリ削除、
+  opt-in、走査 ID、pending-delete はすべて `UnsupportedFs` で拒否され、
+  削除を成功として扱いませんでした。NAS 再起動の `after-close` 以外の段階、
+  フェイルオーバー、Windows NTFS の SMB サービス再起動 / ホスト再起動、
+  リモート SMB の ReFS 共有、非 NTFS の SMB 共有、DFS 紹介、Unix の SMB
+  マウント、Windows のその他のネットワークリダイレクタは未検証です。

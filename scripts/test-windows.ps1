@@ -756,8 +756,17 @@ function New-TestTree {
 }
 
 function Get-ExpectedAllocated {
-    param([uint64]$Logical, [uint64]$Cluster)
+    param([uint64]$Logical, [uint64]$Cluster, [string]$FileSystem = '')
     if ($Logical -eq 0 -or $Cluster -eq 0) { return [uint64]0 }
+    # ReFS は 1 クラスタ以下では 8 バイト境界、クラスタを超える場合は
+    # クラスタ境界に丸める (Windows 11 build 26300 / 4096 bytes/cluster)。
+    if ($FileSystem -ieq 'ReFS' -and $Logical -le $Cluster) {
+        $units = [uint64]($Logical / 8)
+        if (($Logical % 8) -ne 0) {
+            $units = $units + 1
+        }
+        return [uint64]($units * 8)
+    }
     # PowerShell の数値キャストは四捨五入するため、除算で切り上げない。
     $blocks = [uint64]($Logical / $Cluster)
     if (($Logical % $Cluster) -ne 0) {
@@ -766,9 +775,9 @@ function Get-ExpectedAllocated {
     return [uint64]($blocks * $Cluster)
 }
 
-# 非 NTFS はスパース / 圧縮がないため、割当サイズをクラスタ単位で
-# 独立に検証できる。GetCompressedFileSizeW の戻り値が論理サイズに
-# なっている場合はここで失敗する。
+# exFAT / FAT32 はスパース / 圧縮がなくクラスタ丸め、ReFS は小ファイルのみ
+# 8 バイト境界として、割当サイズをファイルシステムの割当単位から独立に検証できる。
+# GetCompressedFileSizeW の戻り値が論理サイズになっている場合はここで失敗する。
 function Test-NonNtfsAllocation {
     param(
         [Parameter(Mandatory = $true)][string]$Exe,
@@ -823,7 +832,7 @@ function Test-NonNtfsAllocation {
             $ok = $false
             continue
         }
-        $expected = Get-ExpectedAllocated -Logical ([uint64]$case.Size) -Cluster $cluster
+        $expected = Get-ExpectedAllocated -Logical ([uint64]$case.Size) -Cluster $cluster -FileSystem $script:ActualFileSystem
         $actual = [uint64]$node.allocated
         $logical = [uint64]$node.logical
         if ($logical -ne [uint64]$case.Size) {
@@ -836,7 +845,11 @@ function Test-NonNtfsAllocation {
         }
     }
     if ($ok) {
-        Write-Pass ('割当サイズ = クラスタ丸め (' + $cluster + ' bytes/cluster)')
+        if ($script:ActualFileSystem -ieq 'ReFS') {
+            Write-Pass ('割当サイズ = ReFS の小ファイル 8 バイト / クラスタ丸め (' + $cluster + ' bytes/cluster)')
+        } else {
+            Write-Pass ('割当サイズ = クラスタ丸め (' + $cluster + ' bytes/cluster)')
+        }
     }
 }
 

@@ -455,10 +455,11 @@ This is a best-effort check so that pending delete is not treated as success; it
 does not completely eliminate TOCTOU.
 
 The regular-file path excludes hard links, read-only files, links / reparse
-points, directories, and non-NTFS filesystems. Windows 10, ReFS, and FAT / exFAT
-are not verified. UNC / network shares are verified with the same handle path
-only when `--allow-network-delete` is specified (see §22). Normal Windows
-directories and non-Windows links keep the existing path-based path.
+points, directories, and non-NTFS filesystems. ReFS and FAT / exFAT were
+verified to be refused as `UnsupportedFs` on this path; Windows 10 is not
+verified. UNC / network shares are verified with the same handle path only when
+`--allow-network-delete` is specified (see §22). Normal Windows directories and
+non-Windows links keep the existing path-based path.
 
 ### Windows 11 handle-based deletion of links / junctions
 
@@ -511,9 +512,9 @@ TOCTOU.
 attribute. Volume mount points are not individually verified. Only the reparse
 point itself is deleted; the target volume and contents are not deleted.
 
-Windows 10, ReFS, and FAT / exFAT are not verified. UNC / network shares are not
-deleted as link nodes. Special files not recorded as Windows links keep the
-existing path-based path.
+Windows 10, ReFS, and FAT / exFAT are not verified for link deletion. UNC /
+network shares are not deleted as link nodes. Special files not recorded as
+Windows links keep the existing path-based path.
 
 ### Scope of normal directory deletion
 
@@ -698,8 +699,14 @@ deep hierarchies does not occur.
   future item.
 - Normal empty-directory deletion on Windows local exFAT / FAT32 was verified
   with VHDX: FileId was available, parent-aware deletion succeeded, and normal
-  file deletion was refused. ReFS, TUI-level non-NTFS deletion, SMB / NFS, and
-  network deletion remain out of scope or unverified.
+  file deletion was refused. ReFS on a Windows 11 local VHDX (4096 bytes/cluster)
+  was also verified: 64-bit FileId was available and stable, parent-aware empty
+  directory deletion succeeded, wrong parent identity was refused, normal file
+  deletion was refused (`unsupported_fs`), nested recursive deletion succeeded,
+  and recursive deletion removed a read-only file. ReFS reports OS
+  `AllocationSize` with 8-byte rounding up to one cluster and cluster rounding
+  above that. TUI-level non-NTFS deletion, SMB / NFS, and network deletion
+  remain out of scope or unverified unless noted in §22.
 - Windows local NTFS normal-file / link deletion remains handle-based;
   path-based fallback is not used.
 - Verification: `cargo test` (349 unit tests plus integration tests), fmt, and
@@ -775,7 +782,12 @@ deep hierarchies does not occur.
   remaining; `after-disposition` and `after-close` returned
   `Unknown (status_check_failed)` and the fixture was gone after recovery. None
   reported false success. On the Windows NTFS share, immediate-resume controls
-  also passed at all four stages. Whole NAS reboot stages other than
-  `after-close`, failover, Windows NTFS SMB service restart / host reboot, ReFS,
-  non-NTFS SMB shares, DFS referrals, Unix SMB mounts, and other Windows
-  redirectors remain unverified.
+  also passed at all four stages. A loopback SMB admin share backed by ReFS
+  reported `ReFS` as the filesystem name: 64-bit and 128-bit FileId were
+  available, `FileRemoteProtocolInfo` was unavailable (998), and handle-based
+  normal-file / empty-directory deletion was refused with `UnsupportedFs`
+  (opt-in, scanned-identity, and pending-delete probes were also refused with
+  `UnsupportedFs`); no deletion was reported as success. Whole NAS reboot stages
+  other than `after-close`, failover, Windows NTFS SMB service restart / host
+  reboot, remote SMB ReFS shares, non-NTFS SMB shares, DFS referrals, Unix SMB
+  mounts, and other Windows redirectors remain unverified.

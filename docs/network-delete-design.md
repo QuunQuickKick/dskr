@@ -280,9 +280,15 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   `before-disposition` は `Failed (disposition_failed)` でファイルが残り、
   `after-disposition` と `after-close` は `Unknown (status_check_failed)` で
   成功扱いせず、復旧後にファイルが消えていた。
+  Windows 11 ローカル ReFS VHDX とそのループバック SMB 管理共有も確認した。
+  ローカル ReFS は 64-bit FileId が利用可能で安定し、親 ID 付き空ディレクトリ
+  削除は成功、通常ファイル削除は `unsupported_fs` で拒否、入れ子と
+  読み取り専用ファイルを含む再帰削除は成功した。ループバック SMB ReFS 共有は
+  FS 名 `ReFS` を返し、通常ファイル / 空ディレクトリ削除を `unsupported_fs` で
+  拒否して成功扱いしなかった (`docs/verification/windows.md`)。
 - 残課題: フェイルオーバー、NAS 再起動の `after-close` 以外の段階、
-  Windows NTFS の SMB サービス再起動 / ホスト再起動、ReFS、非 NTFS の SMB
-  共有、Unix の SMB マウント、DFS 紹介、Windows のその他のネットワーク
-  リダイレクタ。
+  Windows NTFS の SMB サービス再起動 / ホスト再起動、リモート SMB の ReFS
+  共有、非 NTFS の SMB 共有、Unix の SMB マウント、DFS 紹介、Windows の
+  その他のネットワークリダイレクタ。
 - 次: 設定ファイル（`--config` / `--no-config` と `[path ...]` セクション）は
   別 PR で追加した。安全系オプションは設定ファイルで指定できない。
