@@ -703,13 +703,19 @@ fn identity_is_collected_only_when_requested() {
     let out = scan(dir.path(), c);
     let a = child(&out, "a.txt").unwrap();
     let md = fs::symlink_metadata(&file).unwrap();
-    let expected = dskr::scan::platform::file_id(&md, &file, false).unwrap();
-    assert_eq!(out.tree.id(a), expected);
+    let actual = out.tree.id(a);
+    assert!(actual.is_known());
+    let expected =
+        dskr::scan::platform::file_id_with_source(&md, &file, false, actual.source).unwrap();
+    assert_eq!(actual, expected);
 
     let sub_idx = child(&out, "sub").unwrap();
     let sub_md = fs::symlink_metadata(&sub).unwrap();
-    let sub_id = dskr::scan::platform::file_id(&sub_md, &sub, false).unwrap();
-    assert_eq!(out.tree.id(sub_idx), sub_id);
+    let actual = out.tree.id(sub_idx);
+    assert!(actual.is_known());
+    let sub_id =
+        dskr::scan::platform::file_id_with_source(&sub_md, &sub, false, actual.source).unwrap();
+    assert_eq!(actual, sub_id);
 
     // 既定 (--allow-delete なし) では ID を収集しない。
     let out = scan(dir.path(), cfg(dir.path()));

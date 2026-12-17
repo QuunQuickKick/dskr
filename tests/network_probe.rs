@@ -21,7 +21,9 @@ fn is_unc(path: &Path) -> bool {
 
 /// 生の FileId を出力せず、再接続前後の比較に使う安定した派生値。
 fn id_fingerprint(id: FileId) -> u64 {
-    let mut value = id.volume ^ id.index.rotate_left(32);
+    let low = id.index as u64;
+    let high = (id.index >> 64) as u64;
+    let mut value = id.volume ^ low.rotate_left(32) ^ high;
     value ^= value >> 33;
     value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
     value ^= value >> 33;
@@ -48,13 +50,17 @@ fn probe_path_is_read_only_and_stable() {
     let md = std::fs::symlink_metadata(&path).expect("metadata");
     let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
     let scan_id = platform::file_id(&md, &path, link_like);
-    assert_eq!(first.file_id_64, scan_id, "probe and scan FileId differ");
+    let expected_scan = match first.file_id_128 {
+        Some(id128) => Some(FileId::windows_id_128(id128.volume, id128.id)),
+        None => first.file_id_64,
+    };
+    assert_eq!(expected_scan, scan_id, "probe and scan FileId differ");
 
     let id128_low_le_matches = match (first.file_id_64, first.file_id_128) {
         (Some(id64), Some(id128)) => {
             let mut low = [0u8; 8];
             low.copy_from_slice(&id128.id[..8]);
-            u64::from_le_bytes(low) == id64.index
+            u64::from_le_bytes(low) == id64.index as u64
         }
         _ => false,
     };

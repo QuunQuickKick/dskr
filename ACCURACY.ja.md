@@ -86,8 +86,8 @@ dskr の合計は、ファイルとリンクのサイズを中心に集計しま
   プロファイルでは、同一ボリューム内のリンク先だけを辿ります。
 - ループや同一ディレクトリの重複は検出し、1回だけ集計します。
 - `-x` / `--local-only` 指定時はリンクを辿りません。
-- Windows 11 のローカル NTFS では、`--follow-links` で中身を辿ったリンク
-  ノードも、リンク自身だけを TUI から削除できます。リンク先のファイル・
+- Windows 11 のローカル NTFS / ReFS では、`--follow-links` で中身を辿った
+  リンクノードも、リンク自身だけを TUI から削除できます。リンク先のファイル・
   ディレクトリ・内容は削除しません。Windows 以外では、従来どおり集計ずれを
   避けるため TUI からの削除を拒否します。
 
@@ -291,7 +291,7 @@ CSV ヘッダ:
 これらの変更は、数値の意味が変わるため、将来変更する場合はマイナーバージョン
 アップとして扱います。
 
-> この表は 0.3.0 時点の履歴です。現在は Windows 11 のローカル NTFS に限り、
+> この表は 0.3.0 時点の履歴です。現在は Windows 11 のローカル NTFS / ReFS で、
 > `--follow-links` で辿ったリンクノードもリンク自身だけを削除できます。
 > Windows 以外では 0.3.0 と同じく拒否します。詳細は「15. 削除時の同一性検証」を
 > 参照してください。
@@ -397,16 +397,20 @@ TUI で `--allow-delete` を指定した場合、走査時に各ノードのフ�
 
 ### Windows 11 のハンドルベース削除
 
-Windows 11 のローカル NTFS 上の通常ファイルは、`CreateFileW` で削除用
-ハンドルを開き、同じハンドルで以下を検証してから
+Windows 11 のローカル NTFS / ReFS 上の通常ファイルは、`CreateFileW` で
+削除用ハンドルを開き、同じハンドルで以下を検証してから
 `SetFileInformationByHandle(FileDispositionInfo)` を実行します。
 
-- 走査時の 64-bit FileId (volume serial + file index) と一致
+- 走査時と同じ取得源の FileId と一致: 128-bit `FILE_ID_INFO`
+  (`WindowsFileId128`) または取得源付き 64-bit file index
+  (`WindowsFileIndex64`)。ローカル ReFS は `WindowsFileId128` を必須とし、
+  64-bit のみの ID は拒否します
 - ディレクトリ属性がない
 - 再解析ポイント属性がない
 - `FILE_ATTRIBUTE_READONLY` がない
 - `nNumberOfLinks == 1`
-- ファイルシステム名が `NTFS`
+- ファイルシステム名がローカルでは `NTFS` または `ReFS`。ネットワークでは
+  `NTFS` のみ許可し、ネットワーク ReFS 共有は拒否します
 
 ハンドルは次の条件で開きます。
 
@@ -433,15 +437,17 @@ Windows 11 のローカル NTFS 上の通常ファイルは、`CreateFileW` で�
 TOCTOU を完全には排除しません。
 
 通常ファイル経路は、ハードリンク、読み取り専用、リンク / 再解析ポイント、
-ディレクトリ、NTFS 以外を対象外とします。ReFS と FAT / exFAT は、この経路で
-`UnsupportedFs` として拒否されることを VHDX で確認しました。Windows 10 は
-未検証です。UNC / ネットワーク共有は `--allow-network-delete` 指定時だけ
-同じハンドル経路で検証します（§22 参照）。Windows の通常ディレクトリ、および
-Windows 以外のリンクは従来の path-based 経路を維持します。
+ディレクトリ、非対応ファイルシステムを対象外とします。ローカル ReFS は
+128-bit FileId 検証で対応します。FAT / exFAT とネットワーク ReFS は
+`UnsupportedFs` として拒否します。Windows 10 は未検証です。ローカルの空
+ディレクトリも NTFS / ReFS では同じハンドルで削除します。それ以外のローカル
+ファイルシステムと Windows 以外のリンクは従来の path-based 経路を維持します。
+UNC / ネットワーク NTFS 共有は `--allow-network-delete` 指定時だけ同じ
+ハンドル経路で検証します（§22 参照）。
 
 ### Windows 11 のリンク / ジャンクションのハンドルベース削除
 
-Windows 11 のローカル NTFS 上のファイルシンボリックリンク、
+Windows 11 のローカル NTFS / ReFS 上のファイルシンボリックリンク、
 ディレクトリシンボリックリンク、ジャンクションは、リンク自身の削除用
 ハンドルを開き、同じハンドルで検証してから
 `SetFileInformationByHandle(FileDispositionInfo)` を実行します。リンク先は
@@ -456,7 +462,8 @@ Windows 11 のローカル NTFS 上のファイルシンボリックリンク、
 
 同じハンドルで以下を検証します。
 
-- 走査時の 64-bit FileId (volume serial + file index) と一致
+- 走査時と同じ取得源の FileId と一致 (128-bit `FILE_ID_INFO` または
+  取得源付き 64-bit file index。ローカル ReFS は 128-bit 必須)
 - `FILE_ATTRIBUTE_REPARSE_POINT` がある
 - 再解析タグと `FILE_ATTRIBUTE_DIRECTORY` の組み合わせが次のいずれか
   - `IO_REPARSE_TAG_SYMLINK` + DIRECTORY なし (ファイルシンボリックリンク)
@@ -464,15 +471,16 @@ Windows 11 のローカル NTFS 上のファイルシンボリックリンク、
   - `IO_REPARSE_TAG_MOUNT_POINT` + DIRECTORY あり (ジャンクション)
 - `FILE_ATTRIBUTE_READONLY` がない
 - `nNumberOfLinks == 1`
-- ファイルシステム名が `NTFS`
+- ファイルシステム名が `NTFS` または `ReFS` (ローカルのみ。ネットワーク共有の
+  リンク削除は SMB ReFS を含めて許可しません)
 - `--follow-links` で `File` / `Dir` として記録されたリンクは、走査時の種別と
   `FILE_ATTRIBUTE_DIRECTORY` が一致する (`NodeKind::Other` のリンクは
   ファイルリンク / ディレクトリリンク / ジャンクションのいずれかを許可)
 
 `IO_REPARSE_TAG_SYMLINK` / `IO_REPARSE_TAG_MOUNT_POINT` 以外のタグ、
 DIRECTORY 属性が一致しない組み合わせ、ハードリンク数が 1 でないリンク、
-READONLY のリンク、NTFS 以外のリンクは拒否します。OneDrive プレースホルダ等の
-未知の再解析ポイントも拒否します。
+READONLY のリンク、非対応ファイルシステム上のリンク (ネットワーク ReFS を含む)
+は拒否します。OneDrive プレースホルダ等の未知の再解析ポイントも拒否します。
 
 ハンドル取得、情報取得、検証、disposition のいずれかが失敗した場合は削除を
 拒否し、`DeleteFileW` / `RemoveDirectoryW` などの path-based 削除へ
@@ -488,9 +496,11 @@ READONLY のリンク、NTFS 以外のリンクは拒否します。OneDrive プ
 扱います。ボリューム マウント ポイントは個別に検証していません。削除するのは
 再解析ポイント自身で、リンク先のボリュームや内容は削除しません。
 
-Windows 10、ReFS、FAT / exFAT はリンク削除では未検証です。UNC / ネットワーク共有では
-リンクノードを削除しません。Windows のリンクとして記録されていない特殊
-ファイルは、従来の path-based 経路を維持します。
+ローカル ReFS のリンク削除（ファイル / ディレクトリ symlink、切れた symlink、
+ジャンクション）は Windows 11 で検証済みです。Windows 10、FAT / exFAT は
+リンク削除では未検証です。UNC / ネットワーク共有ではリンクノードを削除しません。
+Windows のリンクとして記録されていない特殊ファイルは、従来の path-based 経路を
+維持します。
 
 ### 通常のディレクトリ削除の範囲
 
@@ -506,7 +516,7 @@ Windows 10、ReFS、FAT / exFAT はリンク削除では未検証です。UNC / 
   含むディレクトリは非空のため削除されません。これにより、スキャン時に
   見えていないマウントや別ボリュームへ削除範囲が広がりません。
 - `--follow-links` でリンク経由で到達した子孫は削除しません。リンク自身の
-  削除は、既存の検証済み経路 (Windows 11 / ローカル NTFS のリンク、
+  削除は、既存の検証済み経路 (Windows 11 / ローカル NTFS・ReFS のリンク、
   Unix の空リンク) だけを許可します。
 - OS のルート、システムディレクトリ、ホームディレクトリ本体などの保護パスは
   削除しません。保護範囲は Exact (そのパス自身) と Subtree (配下すべて) を
@@ -521,7 +531,7 @@ Windows 10、ReFS、FAT / exFAT はリンク削除では未検証です。UNC / 
 ファイル ID の検証と実際の削除は別の操作です。検証後、削除するまでの間に
 対象が置き換わる可能性は完全には排除できません。
 
-Windows 11 のローカル NTFS 通常ファイルとリンク / ジャンクションでは、
+Windows 11 のローカル NTFS / ReFS の通常ファイルとリンク / ジャンクションでは、
 `CreateFileW` で開いた同一ハンドルに対して ID 検証と
 `SetFileInformationByHandle` を行うため、開いた後のパス再解決による
 置き換えは防げます。ただし、走査時からハンドルを開くまでの間に FileId が
@@ -757,3 +767,37 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   Windows NTFS の SMB サービス再起動 / ホスト再起動、ReFS 以外の非 NTFS SMB
   共有（exFAT / FAT32 など）、DFS 紹介、Unix の SMB マウント、Windows の
   その他のネットワークリダイレクタは未検証です。
+
+## 23. ローカル ReFS 対応（未リリース）
+
+- Windows のファイル識別子に取得源 (`IdentitySource`) を持たせました。優先
+  取得源は 128-bit `FILE_ID_INFO` FileId (`WindowsFileId128`) で、NTFS の
+  ネイティブ列挙経路は取得源付き 64-bit file index (`WindowsFileIndex64`) を
+  維持します。削除時は走査時と同じ取得源を同一ハンドルから再取得して照合し、
+  取得源や値が一致しない場合は拒否します。`FileIdInfo` を取得できない場合だけ
+  従来の 64-bit を取得源付きフォールバックとして使います。
+- ハンドルベース削除の方針をパス基準で明示しました。
+  - ローカルパス: 通常ファイル・空ディレクトリ・リンク / 再解析ポイントで
+    `NTFS` と `ReFS` を許可する
+  - ネットワークパス: `NTFS` のみ許可する (`--allow-network-delete` 指定時)。
+    ネットワーク ReFS は `UnsupportedFs` / `LinkUnsupportedFs` で拒否を維持する
+  - ローカル ReFS は `WindowsFileId128` を必須とし、64-bit のみの ID は
+    `FileIdUnavailable` で拒否する
+  - exFAT / FAT32 の通常ファイル拒否と既存の path-based 空ディレクトリ経路は
+    変更しない
+- ローカル ReFS のリンク: ファイル / ディレクトリ symlink、切れた symlink、
+  ジャンクションをリンク自身のハンドルで検証し、リンク先を開かずに削除します。
+  未知の再解析タグ、READONLY のリンク、ハードリンク数が 1 でないリンク、
+  ローカル以外や非対応 FS は拒否を維持します。
+- Windows 11 build 26300 のローカル ReFS ボリューム（4096 bytes/cluster）と
+  ローカル NTFS での検証: `tests/windows_fs.rs` は両 FS で 19 件成功 / 0 件失敗。
+  128-bit ID の安定性、通常ファイル / 空ディレクトリ削除、走査 ID からの削除、
+  親 ID 照合、誤った ID / 64-bit 取得源の拒否、読み取り専用ファイル /
+  ディレクトリの属性を変更しない拒否、
+  非空ディレクトリ拒否、symlink / 切れた symlink / ジャンクション削除とリンク先
+  保持、再帰削除と読み取り専用ファイルを含む再帰削除、ボリュームルートの事前
+  検証拒否を確認しました。TUI での ReFS 削除、Windows 10、他の ReFS クラスタ
+  サイズ、整合性ストリーム、ブロッククローン、ネットワーク ReFS 共有の再検証は
+  今回の対象外です。
+- 検証: `cargo test`（単体 387 件 + 統合テスト）、fmt、clippy 全ターゲット
+  (`probe` 含む)、および上記の実ボリュームテスト。

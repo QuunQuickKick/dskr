@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::protected;
-use crate::scan::node::{FileId, NodeKind};
+use crate::scan::node::{FileId, IdentitySource, NodeKind};
 use crate::scan::platform;
 use capability::{CapabilityScope, DeleteCapabilities, DeleteOperation};
 
@@ -471,7 +471,7 @@ impl DeleteReason {
                 format!("ハードリンク数が {links} のため、削除を中止しました")
             }
             DeleteReason::UnsupportedFs { fs } => {
-                format!("NTFS以外のファイルシステムでは削除できません: {fs}")
+                format!("このファイルシステムでは削除できません: {fs}")
             }
             DeleteReason::DispositionFailed { source, close } => {
                 let mut message = format!("削除指示に失敗しました: {}", source.message());
@@ -522,7 +522,7 @@ impl DeleteReason {
                 format!("ハードリンク数が {links} のリンクは削除できません")
             }
             DeleteReason::LinkUnsupportedFs { fs } => {
-                format!("NTFS以外のファイルシステム上のリンクは削除できません: {fs}")
+                format!("このファイルシステム上のリンクは削除できません: {fs}")
             }
             DeleteReason::JunctionNotDirectory => {
                 "ジャンクションの DIRECTORY 属性がないため、削除を中止しました".into()
@@ -747,14 +747,20 @@ fn verify_parent_handle(parent: &Path, expected: FileId) -> Result<(), DeleteErr
 
     let is_dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
     let is_reparse = info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
-    let volume = info.dwVolumeSerialNumber as u64;
-    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
-    let mismatch = !is_dir
-        || is_reparse
-        || volume == 0
-        || index == 0
-        || volume != expected.volume
-        || index != expected.index;
+    let identity_ok = match expected.source {
+        IdentitySource::WindowsFileId128 => match platform::file_id_128_from_handle(handle.raw()) {
+            Ok(id) => id.volume == expected.volume && id.index == expected.index,
+            Err(code) => {
+                return Err(DeleteError::refused(DeleteReason::ParentInfoUnavailable {
+                    source: OsError::from_raw(code),
+                }));
+            }
+        },
+        IdentitySource::WindowsFileIndex64 => platform::file_id_64_from_info(&info)
+            .is_some_and(|id| id.volume == expected.volume && id.index == expected.index),
+        IdentitySource::UnixDevIno | IdentitySource::Unknown => false,
+    };
+    let mismatch = !is_dir || is_reparse || !identity_ok;
 
     let result = if mismatch {
         Err(DeleteError::refused(DeleteReason::ParentIdentityMismatch))
@@ -889,7 +895,8 @@ fn verify_target(
     if !expected.is_known() {
         return Err(DeleteError::refused(DeleteReason::ScanFileIdMissing));
     }
-    let Some(current) = platform::file_id(&md, &fs_path, link_like) else {
+    let Some(current) = platform::file_id_with_source(&md, &fs_path, link_like, expected.source)
+    else {
         return Err(DeleteError::refused(DeleteReason::FileIdUnavailable));
     };
     if current != expected {
@@ -1038,25 +1045,26 @@ pub fn remove_target_with_options(
         return remove_file_by_handle_impl(path, expected, allow_network);
     }
 
-    // Phase 2: Windows のローカル NTFS 空ディレクトリは、同一ハンドルで
-    // 検証して disposition を設定する。NTFS 以外は、走査時の FileId と
+    // Phase 2: Windows のローカル NTFS / ReFS 空ディレクトリは、同一ハンドルで
+    // 検証して disposition を設定する。それ以外の FS は、走査時の FileId と
     // ハンドルの対応をまだ検証していないため、従来の非再帰 rmdir を
     // 能力選択として使う。ハンドル削除の失敗後にこの経路へ切り替えるのでは
     // ない (フォールバック禁止)。
     #[cfg(windows)]
     if matches!(kind, NodeKind::Dir | NodeKind::Blocked)
-        && platform::filesystem_name(path).is_some_and(|name| name.eq_ignore_ascii_case("NTFS"))
+        && !platform::is_network_path(path)
+        && platform::filesystem_name(path).is_some_and(|name| HandleFsPolicy::Local.allows(&name))
     {
         return remove_empty_dir_by_handle_impl(path, expected, allow_network);
     }
 
     // ネットワーク上でハンドルベース削除の対象外になった種別は、
-    // path-based 削除へフォールバックしない。FS 名が取得でき、NTFS 以外と
-    // 確認できる場合は通常ファイル経路と同じ UnsupportedFs で拒否する。
+    // path-based 削除へフォールバックしない。FS 名が取得でき、ネットワーク
+    // 方針で許可されない FS と確認できる場合は UnsupportedFs で拒否する。
     #[cfg(windows)]
     if allow_network && platform::is_network_path(path) {
         if let Some(fs) = platform::filesystem_name(path) {
-            if !fs.eq_ignore_ascii_case("NTFS") {
+            if !HandleFsPolicy::NetworkServerEnforced.allows(&fs) {
                 return Err(DeleteError::refused(DeleteReason::UnsupportedFs { fs }));
             }
         }
@@ -1171,6 +1179,72 @@ fn is_mount_busy(e: &std::io::Error) -> bool {
     }
 }
 
+/// ハンドルベース削除を許可するファイルシステム方針。
+///
+/// ローカルでは NTFS と ReFS を許可する。ネットワーク共有では従来どおり
+/// NTFS だけを許可し、ReFS 共有は拒否する。
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HandleFsPolicy {
+    Local,
+    NetworkServerEnforced,
+}
+
+#[cfg(windows)]
+impl HandleFsPolicy {
+    /// 実際のパスがネットワーク上かを判定して方針を選ぶ。
+    ///
+    /// `allow_network` は呼び出し可否のゲートであり、ローカル / ネットワークの
+    /// 分類には使わない (プローブはローカル ReFS にも使われるため)。
+    fn for_path(path: &Path) -> Self {
+        if platform::is_network_path(path) {
+            Self::NetworkServerEnforced
+        } else {
+            Self::Local
+        }
+    }
+
+    /// 通常の削除で許可する FS 名か。
+    fn allows(self, fs_name: &str) -> bool {
+        match self {
+            Self::Local => {
+                fs_name.eq_ignore_ascii_case("NTFS") || fs_name.eq_ignore_ascii_case("ReFS")
+            }
+            Self::NetworkServerEnforced => fs_name.eq_ignore_ascii_case("NTFS"),
+        }
+    }
+
+    /// リンク削除で許可する FS 名か。リンクはネットワークで許可しない。
+    fn allows_link(self, fs_name: &str) -> bool {
+        self == Self::Local && self.allows(fs_name)
+    }
+}
+
+/// ハンドルから取得した同一性情報を、走査時の FileId と照合する。
+#[cfg(windows)]
+fn validate_handle_identity(
+    info: &BY_HANDLE_FILE_INFORMATION,
+    actual_128: Option<FileId>,
+    expected: FileId,
+) -> Result<(), DeleteReason> {
+    if !expected.is_known() {
+        return Err(DeleteReason::ScanFileIdMissing);
+    }
+    let actual = match expected.source {
+        IdentitySource::WindowsFileId128 => actual_128.ok_or(DeleteReason::Replaced)?,
+        IdentitySource::WindowsFileIndex64 => {
+            platform::file_id_64_from_info(info).ok_or(DeleteReason::Replaced)?
+        }
+        IdentitySource::UnixDevIno | IdentitySource::Unknown => {
+            return Err(DeleteReason::Replaced);
+        }
+    };
+    if actual.volume != expected.volume || actual.index != expected.index {
+        return Err(DeleteReason::Replaced);
+    }
+    Ok(())
+}
+
 /// ハンドルベース削除の対象検証。
 ///
 /// 実際の削除を行う前に、同じハンドルから取得した情報だけを使って
@@ -1178,18 +1252,12 @@ fn is_mount_busy(e: &std::io::Error) -> bool {
 #[cfg(windows)]
 fn validate_handle_info(
     info: &BY_HANDLE_FILE_INFORMATION,
+    actual_128: Option<FileId>,
     expected: FileId,
     fs_name: &str,
+    policy: HandleFsPolicy,
 ) -> Result<(), DeleteReason> {
-    if !expected.is_known() {
-        return Err(DeleteReason::ScanFileIdMissing);
-    }
-
-    let volume = info.dwVolumeSerialNumber as u64;
-    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
-    if volume != expected.volume || index != expected.index {
-        return Err(DeleteReason::Replaced);
-    }
+    validate_handle_identity(info, actual_128, expected)?;
 
     if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
         return Err(DeleteReason::KindNotFile);
@@ -1205,10 +1273,16 @@ fn validate_handle_info(
             links: info.nNumberOfLinks,
         });
     }
-    if !fs_name.eq_ignore_ascii_case("NTFS") {
+    if !policy.allows(fs_name) {
         return Err(DeleteReason::UnsupportedFs {
             fs: fs_name.to_owned(),
         });
+    }
+    if policy == HandleFsPolicy::Local
+        && fs_name.eq_ignore_ascii_case("ReFS")
+        && expected.source != IdentitySource::WindowsFileId128
+    {
+        return Err(DeleteReason::FileIdUnavailable);
     }
     Ok(())
 }
@@ -1216,22 +1290,16 @@ fn validate_handle_info(
 /// 空ディレクトリのハンドル検証。
 ///
 /// ファイル用の検証とは異なり、DIRECTORY 属性を要求し、ハードリンク数の
-/// 確認は行わない (NTFS のディレクトリに通常のハードリンクは作れない)。
+/// 確認は行わない (NTFS / ReFS のディレクトリに通常のハードリンクは作れない)。
 #[cfg(windows)]
 fn validate_dir_handle_info(
     info: &BY_HANDLE_FILE_INFORMATION,
+    actual_128: Option<FileId>,
     expected: FileId,
     fs_name: &str,
+    policy: HandleFsPolicy,
 ) -> Result<(), DeleteReason> {
-    if !expected.is_known() {
-        return Err(DeleteReason::ScanFileIdMissing);
-    }
-
-    let volume = info.dwVolumeSerialNumber as u64;
-    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
-    if volume != expected.volume || index != expected.index {
-        return Err(DeleteReason::Replaced);
-    }
+    validate_handle_identity(info, actual_128, expected)?;
 
     if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
         return Err(DeleteReason::KindNotDir);
@@ -1242,10 +1310,16 @@ fn validate_dir_handle_info(
     if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
         return Err(DeleteReason::ReadOnly);
     }
-    if !fs_name.eq_ignore_ascii_case("NTFS") {
+    if !policy.allows(fs_name) {
         return Err(DeleteReason::UnsupportedFs {
             fs: fs_name.to_owned(),
         });
+    }
+    if policy == HandleFsPolicy::Local
+        && fs_name.eq_ignore_ascii_case("ReFS")
+        && expected.source != IdentitySource::WindowsFileId128
+    {
+        return Err(DeleteReason::FileIdUnavailable);
     }
     Ok(())
 }
@@ -1430,12 +1504,10 @@ fn verify_deleted_status(
 
     let current_link_like = info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
     let current_dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-    let volume = info.dwVolumeSerialNumber as u64;
-    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
-    let current = if volume != 0 && index != 0 {
-        Some(FileId { volume, index })
-    } else {
-        None
+    let current = match expected.source {
+        IdentitySource::WindowsFileId128 => platform::file_id_128_from_handle(handle.raw()).ok(),
+        IdentitySource::WindowsFileIndex64 => platform::file_id_64_from_info(&info),
+        IdentitySource::UnixDevIno | IdentitySource::Unknown => None,
     };
     let kind_changed = current_link_like != expected_link_like
         || expected_dir.is_some_and(|dir| dir != current_dir);
@@ -1549,7 +1621,26 @@ fn remove_file_by_handle_impl(
         }));
     }
     let fs_name = volume_fs_name(handle.raw()).map_err(DeleteError::Refused)?;
-    validate_handle_info(&info, expected, &fs_name).map_err(DeleteError::Refused)?;
+    let id_128 = if expected.source == IdentitySource::WindowsFileId128 {
+        match platform::file_id_128_from_handle(handle.raw()) {
+            Ok(id) => Some(id),
+            Err(code) => {
+                return Err(DeleteError::refused(DeleteReason::HandleInfoUnavailable {
+                    source: OsError::from_raw(code),
+                }));
+            }
+        }
+    } else {
+        None
+    };
+    validate_handle_info(
+        &info,
+        id_128,
+        expected,
+        &fs_name,
+        HandleFsPolicy::for_path(path),
+    )
+    .map_err(DeleteError::Refused)?;
 
     probe_pause("before-disposition");
     if let Err(code) = set_delete_disposition(handle.raw()) {
@@ -1625,7 +1716,26 @@ fn remove_empty_dir_by_handle_impl(
         }));
     }
     let fs_name = volume_fs_name(handle.raw()).map_err(DeleteError::Refused)?;
-    validate_dir_handle_info(&info, expected, &fs_name).map_err(DeleteError::Refused)?;
+    let id_128 = if expected.source == IdentitySource::WindowsFileId128 {
+        match platform::file_id_128_from_handle(handle.raw()) {
+            Ok(id) => Some(id),
+            Err(code) => {
+                return Err(DeleteError::refused(DeleteReason::HandleInfoUnavailable {
+                    source: OsError::from_raw(code),
+                }));
+            }
+        }
+    } else {
+        None
+    };
+    validate_dir_handle_info(
+        &info,
+        id_128,
+        expected,
+        &fs_name,
+        HandleFsPolicy::for_path(path),
+    )
+    .map_err(DeleteError::Refused)?;
 
     probe_pause("before-disposition");
     if let Err(code) = set_delete_disposition(handle.raw()) {
@@ -1660,7 +1770,7 @@ fn remove_empty_dir_by_handle_impl(
     }
 }
 
-/// Windows ローカル NTFS のリンク / ジャンクションの検証。
+/// Windows ローカル NTFS / ReFS のリンク / ジャンクションの検証。
 ///
 /// 走査時の `NodeKind::Other` はファイルリンク・ディレクトリリンク・
 /// ジャンクションをまとめて表すため、再解析タグと DIRECTORY 属性の
@@ -1676,19 +1786,13 @@ fn remove_empty_dir_by_handle_impl(
 fn validate_link_handle_info(
     info: &BY_HANDLE_FILE_INFORMATION,
     tag: &FILE_ATTRIBUTE_TAG_INFO,
+    actual_128: Option<FileId>,
     expected: FileId,
     fs_name: &str,
+    policy: HandleFsPolicy,
     recorded_kind: NodeKind,
 ) -> Result<(), DeleteReason> {
-    if !expected.is_known() {
-        return Err(DeleteReason::ScanFileIdMissing);
-    }
-
-    let volume = info.dwVolumeSerialNumber as u64;
-    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
-    if volume != expected.volume || index != expected.index {
-        return Err(DeleteReason::Replaced);
-    }
+    validate_handle_identity(info, actual_128, expected)?;
 
     let info_reparse = info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
     let tag_reparse = tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
@@ -1725,10 +1829,16 @@ fn validate_link_handle_info(
             links: info.nNumberOfLinks,
         });
     }
-    if !fs_name.eq_ignore_ascii_case("NTFS") {
+    if !policy.allows_link(fs_name) {
         return Err(DeleteReason::LinkUnsupportedFs {
             fs: fs_name.to_owned(),
         });
+    }
+    if policy == HandleFsPolicy::Local
+        && fs_name.eq_ignore_ascii_case("ReFS")
+        && expected.source != IdentitySource::WindowsFileId128
+    {
+        return Err(DeleteReason::FileIdUnavailable);
     }
 
     match tag.ReparseTag {
@@ -1811,8 +1921,28 @@ fn remove_link_by_handle(
     }
 
     let fs_name = volume_fs_name(handle.raw()).map_err(DeleteError::Refused)?;
-    validate_link_handle_info(&info, &tag, expected, &fs_name, recorded_kind)
-        .map_err(DeleteError::Refused)?;
+    let id_128 = if expected.source == IdentitySource::WindowsFileId128 {
+        match platform::file_id_128_from_handle(handle.raw()) {
+            Ok(id) => Some(id),
+            Err(code) => {
+                return Err(DeleteError::refused(DeleteReason::LinkInfoUnavailable {
+                    source: OsError::from_raw(code),
+                }));
+            }
+        }
+    } else {
+        None
+    };
+    validate_link_handle_info(
+        &info,
+        &tag,
+        id_128,
+        expected,
+        &fs_name,
+        HandleFsPolicy::for_path(path),
+        recorded_kind,
+    )
+    .map_err(DeleteError::Refused)?;
 
     if let Err(code) = set_delete_disposition(handle.raw()) {
         let close = handle.close();
@@ -1954,8 +2084,8 @@ mod tests {
         let (id, link_like) = id_of(&file);
         let parent = parent_id_of(&file);
         let wrong = FileId {
-            volume: parent.volume,
             index: parent.index.wrapping_add(1).max(1),
+            ..parent
         };
 
         let err =
@@ -2011,8 +2141,8 @@ mod tests {
         let (id, link_like) = id_of(&victim);
         let parent = parent_id_of(&victim);
         let wrong = FileId {
-            volume: parent.volume,
             index: parent.index.wrapping_add(1).max(1),
+            ..parent
         };
 
         let err =
@@ -2028,9 +2158,9 @@ mod tests {
     fn removes_empty_directory_by_handle() {
         let dir = tempfile::tempdir().unwrap();
         if !platform::filesystem_name(dir.path())
-            .is_some_and(|name| name.eq_ignore_ascii_case("NTFS"))
+            .is_some_and(|name| HandleFsPolicy::Local.allows(&name))
         {
-            // ハンドルベースの空ディレクトリ削除は NTFS だけを対象にする。
+            // ハンドルベースの空ディレクトリ削除はローカル NTFS / ReFS を対象にする。
             return;
         }
         let victim = dir.path().join("victim");
@@ -2061,8 +2191,8 @@ mod tests {
         fs::create_dir_all(&victim).unwrap();
         let (id, link_like) = id_of(&victim);
         let wrong = FileId {
-            volume: id.volume,
             index: id.index.wrapping_add(1).max(1),
+            ..id
         };
 
         let err = remove_target(&victim, NodeKind::Dir, wrong, link_like, false).unwrap_err();
@@ -2806,45 +2936,113 @@ mod tests {
 
         fn info_for(id: FileId) -> BY_HANDLE_FILE_INFORMATION {
             let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            let low = id.index as u64;
             info.dwVolumeSerialNumber = id.volume as u32;
-            info.nFileIndexHigh = (id.index >> 32) as u32;
-            info.nFileIndexLow = id.index as u32;
+            info.nFileIndexHigh = (low >> 32) as u32;
+            info.nFileIndexLow = low as u32;
             info.nNumberOfLinks = 1;
             info
         }
 
         fn id() -> FileId {
-            FileId {
-                volume: 0x1234_5678,
-                index: 0x0000_0001_2345_6789,
-            }
+            let mut bytes = [0u8; 16];
+            bytes[..8].copy_from_slice(&0x0000_0001_2345_6789u64.to_le_bytes());
+            FileId::windows_id_128(0x1234_5678, bytes)
+        }
+
+        fn id_64() -> FileId {
+            FileId::windows_index_64(0x1234_5678, 0x0000_0001_2345_6789)
+        }
+
+        fn local_validate(
+            info: &BY_HANDLE_FILE_INFORMATION,
+            actual_128: Option<FileId>,
+            expected: FileId,
+            fs: &str,
+        ) -> Result<(), DeleteReason> {
+            validate_handle_info(info, actual_128, expected, fs, HandleFsPolicy::Local)
+        }
+
+        fn validate_link(
+            info: &BY_HANDLE_FILE_INFORMATION,
+            tag: &FILE_ATTRIBUTE_TAG_INFO,
+            expected: FileId,
+            fs: &str,
+            kind: NodeKind,
+        ) -> Result<(), DeleteReason> {
+            validate_link_handle_info(
+                info,
+                tag,
+                Some(id()),
+                expected,
+                fs,
+                HandleFsPolicy::Local,
+                kind,
+            )
         }
 
         #[test]
-        fn handle_validation_accepts_ntfs_regular_file() {
+        fn handle_fs_policy_is_path_based_for_local_and_network() {
+            assert_eq!(
+                HandleFsPolicy::for_path(Path::new(r"C:\data\file.txt")),
+                HandleFsPolicy::Local
+            );
+            assert_eq!(
+                HandleFsPolicy::for_path(Path::new(r"\\server\share\file.txt")),
+                HandleFsPolicy::NetworkServerEnforced
+            );
+            assert!(HandleFsPolicy::Local.allows("NTFS"));
+            assert!(HandleFsPolicy::Local.allows("ReFS"));
+            assert!(HandleFsPolicy::Local.allows_link("ReFS"));
+            assert!(!HandleFsPolicy::Local.allows("FAT32"));
+            assert!(HandleFsPolicy::NetworkServerEnforced.allows("NTFS"));
+            assert!(!HandleFsPolicy::NetworkServerEnforced.allows("ReFS"));
+            assert!(!HandleFsPolicy::NetworkServerEnforced.allows_link("NTFS"));
+        }
+
+        #[test]
+        fn handle_validation_accepts_ntfs_and_refs_regular_file() {
             let info = info_for(id());
-            validate_handle_info(&info, id(), "NTFS").unwrap();
+            local_validate(&info, Some(id()), id(), "NTFS").unwrap();
+            local_validate(&info, Some(id()), id(), "ReFS").unwrap();
+            // ローカル ReFS は 128-bit 取得源を必須とし、64-bit では許可しない。
+            assert_eq!(
+                local_validate(&info, None, id_64(), "ReFS")
+                    .unwrap_err()
+                    .code(),
+                "file_id_unavailable"
+            );
         }
 
         #[test]
-        fn handle_validation_rejects_id_mismatch() {
+        fn handle_validation_rejects_source_or_value_mismatch() {
             let info = info_for(id());
             let other = FileId {
-                volume: id().volume,
                 index: id().index + 1,
+                ..id()
             };
-            assert!(validate_handle_info(&info, other, "NTFS").is_err());
+            assert!(local_validate(&info, Some(id()), other, "ReFS").is_err());
             let other_volume = FileId {
                 volume: id().volume + 1,
-                index: id().index,
+                ..id()
             };
-            assert!(validate_handle_info(&info, other_volume, "NTFS").is_err());
+            assert!(local_validate(&info, Some(id()), other_volume, "ReFS").is_err());
+            // 128-bit を要求されたのに 128-bit が取得できない場合は拒否する。
+            assert!(local_validate(&info, None, id(), "ReFS").is_err());
+            // 64-bit を要求された場合は 64-bit 情報で照合する。
+            local_validate(&info, None, id_64(), "NTFS").unwrap();
+            // 64-bit 情報は一致しない。
+            let wrong_64 = FileId {
+                index: id_64().index + 1,
+                ..id_64()
+            };
+            assert!(local_validate(&info, None, wrong_64, "NTFS").is_err());
         }
 
         #[test]
         fn handle_validation_rejects_unknown_expected_id() {
             let info = info_for(id());
-            assert!(validate_handle_info(&info, FileId::UNKNOWN, "NTFS").is_err());
+            assert!(local_validate(&info, Some(id()), FileId::UNKNOWN, "NTFS").is_err());
         }
 
         #[test]
@@ -2852,7 +3050,7 @@ mod tests {
             let mut info = info_for(id());
             info.dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
             assert_eq!(
-                validate_handle_info(&info, id(), "NTFS")
+                local_validate(&info, Some(id()), id(), "ReFS")
                     .unwrap_err()
                     .code(),
                 "kind_not_file"
@@ -2861,7 +3059,7 @@ mod tests {
             info = info_for(id());
             info.dwFileAttributes = FILE_ATTRIBUTE_REPARSE_POINT;
             assert_eq!(
-                validate_handle_info(&info, id(), "NTFS")
+                local_validate(&info, Some(id()), id(), "ReFS")
                     .unwrap_err()
                     .code(),
                 "reparse_point"
@@ -2870,7 +3068,7 @@ mod tests {
             info = info_for(id());
             info.dwFileAttributes = FILE_ATTRIBUTE_READONLY;
             assert_eq!(
-                validate_handle_info(&info, id(), "NTFS")
+                local_validate(&info, Some(id()), id(), "ReFS")
                     .unwrap_err()
                     .code(),
                 "read_only"
@@ -2879,7 +3077,7 @@ mod tests {
             info = info_for(id());
             info.nNumberOfLinks = 2;
             assert_eq!(
-                validate_handle_info(&info, id(), "NTFS")
+                local_validate(&info, Some(id()), id(), "ReFS")
                     .unwrap_err()
                     .code(),
                 "hard_linked"
@@ -2887,16 +3085,61 @@ mod tests {
         }
 
         #[test]
-        fn handle_validation_rejects_non_ntfs() {
+        fn handle_validation_rejects_unsupported_filesystem_policies() {
             let info = info_for(id());
+            for fs in ["FAT32", "exFAT", ""] {
+                assert_eq!(
+                    local_validate(&info, Some(id()), id(), fs)
+                        .unwrap_err()
+                        .code(),
+                    "unsupported_fs"
+                );
+            }
+            // ネットワーク方針では ReFS を許可しない (NTFS のみ)。
             assert_eq!(
-                validate_handle_info(&info, id(), "FAT32")
-                    .unwrap_err()
-                    .code(),
+                validate_handle_info(
+                    &info,
+                    Some(id()),
+                    id(),
+                    "ReFS",
+                    HandleFsPolicy::NetworkServerEnforced
+                )
+                .unwrap_err()
+                .code(),
+                "unsupported_fs"
+            );
+            validate_handle_info(
+                &info,
+                Some(id()),
+                id(),
+                "NTFS",
+                HandleFsPolicy::NetworkServerEnforced,
+            )
+            .unwrap();
+        }
+
+        #[test]
+        fn handle_validation_accepts_local_refs_empty_directory() {
+            let mut info = info_for(id());
+            info.dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
+            validate_dir_handle_info(&info, Some(id()), id(), "ReFS", HandleFsPolicy::Local)
+                .unwrap();
+            assert_eq!(
+                validate_dir_handle_info(
+                    &info,
+                    Some(id()),
+                    id(),
+                    "ReFS",
+                    HandleFsPolicy::NetworkServerEnforced
+                )
+                .unwrap_err()
+                .code(),
                 "unsupported_fs"
             );
             assert_eq!(
-                validate_handle_info(&info, id(), "").unwrap_err().code(),
+                validate_dir_handle_info(&info, Some(id()), id(), "FAT32", HandleFsPolicy::Local)
+                    .unwrap_err()
+                    .code(),
                 "unsupported_fs"
             );
         }
@@ -3036,25 +3279,25 @@ mod tests {
             ] {
                 let info = link_info(id(), directory, false, 1);
                 let tag = link_tag(tag, directory, false);
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap();
+                validate_link(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap();
             }
 
             // --follow-links で File / Dir として記録されたリンクは、
             // 走査時の種別と DIRECTORY 属性が一致する必要がある。
             let info = link_info(id(), false, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
-            validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::File).unwrap();
+            validate_link(&info, &tag, id(), "NTFS", NodeKind::File).unwrap();
             let info = link_info(id(), true, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, true, false);
-            validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Dir).unwrap();
+            validate_link(&info, &tag, id(), "NTFS", NodeKind::Dir).unwrap();
+            validate_link(&info, &tag, id(), "ReFS", NodeKind::Dir).unwrap();
         }
 
         #[test]
         fn link_validation_rejects_mount_point_without_directory() {
             let info = link_info(id(), false, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_MOUNT_POINT, false, false);
-            let err =
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
+            let err = validate_link(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
             assert_eq!(err.code(), "junction_not_directory");
         }
 
@@ -3062,8 +3305,7 @@ mod tests {
         fn link_validation_rejects_unknown_tag() {
             let info = link_info(id(), true, false, 1);
             let tag = link_tag(0x9000_001A, true, false);
-            let err =
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
+            let err = validate_link(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
             assert_eq!(err.code(), "unknown_reparse_tag");
         }
 
@@ -3075,8 +3317,7 @@ mod tests {
                 FileAttributes: FILE_ATTRIBUTE_ARCHIVE,
                 ReparseTag: IO_REPARSE_TAG_SYMLINK,
             };
-            let err =
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
+            let err = validate_link(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
             assert_eq!(err.code(), "not_reparse_point");
         }
 
@@ -3084,18 +3325,15 @@ mod tests {
         fn link_validation_rejects_directory_attribute_mismatch() {
             let info = link_info(id(), true, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
-            let err =
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
+            let err = validate_link(&info, &tag, id(), "NTFS", NodeKind::Other).unwrap_err();
             assert_eq!(err.code(), "link_directory_mismatch");
 
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, true, false);
-            let err =
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::File).unwrap_err();
+            let err = validate_link(&info, &tag, id(), "NTFS", NodeKind::File).unwrap_err();
             assert_eq!(err.code(), "link_kind_mismatch");
             let info = link_info(id(), false, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
-            let err =
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Dir).unwrap_err();
+            let err = validate_link(&info, &tag, id(), "NTFS", NodeKind::Dir).unwrap_err();
             assert_eq!(err.code(), "link_kind_mismatch");
         }
 
@@ -3104,7 +3342,7 @@ mod tests {
             let info = link_info(id(), false, true, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, true);
             assert_eq!(
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other)
+                validate_link(&info, &tag, id(), "NTFS", NodeKind::Other)
                     .unwrap_err()
                     .code(),
                 "link_read_only"
@@ -3113,7 +3351,7 @@ mod tests {
             let info = link_info(id(), false, false, 2);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
             assert_eq!(
-                validate_link_handle_info(&info, &tag, id(), "NTFS", NodeKind::Other)
+                validate_link(&info, &tag, id(), "NTFS", NodeKind::Other)
                     .unwrap_err()
                     .code(),
                 "link_hard_linked"
@@ -3122,7 +3360,7 @@ mod tests {
             let info = link_info(id(), false, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
             assert_eq!(
-                validate_link_handle_info(&info, &tag, id(), "FAT32", NodeKind::Other)
+                validate_link(&info, &tag, id(), "FAT32", NodeKind::Other)
                     .unwrap_err()
                     .code(),
                 "link_unsupported_fs"
@@ -3134,20 +3372,41 @@ mod tests {
             let info = link_info(id(), false, false, 1);
             let tag = link_tag(IO_REPARSE_TAG_SYMLINK, false, false);
             let other = FileId {
-                volume: id().volume,
                 index: id().index + 1,
+                ..id()
             };
-            assert!(
-                validate_link_handle_info(&info, &tag, other, "NTFS", NodeKind::Other).is_err()
+            assert!(validate_link(&info, &tag, other, "NTFS", NodeKind::Other).is_err());
+            assert!(validate_link(&info, &tag, FileId::UNKNOWN, "NTFS", NodeKind::Other).is_err());
+            // ローカル ReFS のリンクは 128-bit 取得源を必須とする。
+            assert_eq!(
+                validate_link_handle_info(
+                    &info,
+                    &tag,
+                    None,
+                    id_64(),
+                    "ReFS",
+                    HandleFsPolicy::Local,
+                    NodeKind::Other
+                )
+                .unwrap_err()
+                .code(),
+                "file_id_unavailable"
             );
-            assert!(validate_link_handle_info(
-                &info,
-                &tag,
-                FileId::UNKNOWN,
-                "NTFS",
-                NodeKind::Other
-            )
-            .is_err());
+            // ネットワーク方針では ReFS のリンクを許可しない。
+            assert_eq!(
+                validate_link_handle_info(
+                    &info,
+                    &tag,
+                    Some(id()),
+                    id(),
+                    "ReFS",
+                    HandleFsPolicy::NetworkServerEnforced,
+                    NodeKind::Other
+                )
+                .unwrap_err()
+                .code(),
+                "link_unsupported_fs"
+            );
         }
 
         #[test]

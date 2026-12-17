@@ -352,7 +352,7 @@ gh release edit vX.Y.Z \
 
 ### Windows
 
-Windows 11 / ローカル NTFS では `scripts\test-windows.ps1` を実行してください。
+Windows 11 / ローカル NTFS またはローカル ReFS では `scripts\test-windows.ps1` を実行してください。
 リリーステスト、zip の作成、同梱物（日英両方）とハッシュ、Windows の OS Locale
 （既定英語 / `--lang ja`）、JSON / CSV、長いパス、ジャンクション、UNC パスを
 検証し、PASS / FAIL / SKIP を集計します。`-Manual` を付けると、ハーネスが
@@ -401,9 +401,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test-windows-fs.ps1 `
 
 `-KeepAttached` を付けると後片付けを省略します。`-Manual` を付けない場合は
 管理者シェルから実行してください。ReFS もスクリプトに含まれますが、
-Windows 11 Home / Pro では ReFS を作成できないため、理由付きで SKIP に
-なります。ReFS を検証できるのは Windows 11 Pro for Workstations /
-Enterprise / Windows Server だけです。
+エディションによっては ReFS ボリュームを作成できず、理由付きで SKIP に
+なります。既存のローカル ReFS ボリュームを `-TestRoot` と
+`-ExpectedFileSystem ReFS` で指定して検証することもできます。
+`tests/windows_fs.rs` は削除テストの前に、実際のファイルシステム名が
+`DSKR_TEST_FS` と一致することを確認します。
 
 トラブルシュート用に、個別に実行する手順も残しています。
 
@@ -439,10 +441,12 @@ VHDX のディスクオブジェクトから得たパーティションだけを
 - クラスタ丸めに対する割当サイズ。
   `Get-Volume.AllocationUnitSize` を使い、exFAT / FAT32 ではスパースも
   圧縮もないため、1 バイトファイルが 1 クラスタを占めることを確認する
-- 通常ファイル削除が拒否され、ファイルが残ること
+- ローカル NTFS / ReFS の通常ファイル・空ディレクトリ・リンク削除が成功すること
+  (親 ID 照合、読み取り専用属性を変更しない拒否、ReFS のリンク先保持を含む)。
+  exFAT / FAT32 では通常ファイル削除が拒否され、ファイルが残ること
 - `std::fs::remove_dir_all` による再帰削除
-- FileId が取得できる場合は安定していること。取得できない場合は
-  安全側で削除を拒否する
+- FileId が取得できる場合は安定していること (ローカル ReFS は 128-bit
+  `FILE_ID_INFO` 必須)。取得できない場合は安全側で削除を拒否する
 
 `tests/windows_fs.rs` はオーケストレーターが各プロファイルで自動実行します。
 単独でデバッグする場合は、VHDX を接続したまま `DSKR_TEST_ROOT` と
@@ -455,9 +459,10 @@ cargo test --release --test windows_fs -- --nocapture
 ```
 
 検証状況: Windows 11 の VHDX 上で NTFS / exFAT / FAT32 を検証済みです。
-ReFS は未検証で、Windows 11 Home / Pro では作成できません。詳細は
-[Windows の記録](docs/verification/windows.md) を参照し、生ログはリポジトリ外で
-管理してください。
+ローカル ReFS は、接続済みのローカル ReFS ボリュームを
+`DSKR_TEST_ROOT` / `DSKR_TEST_FS=ReFS` で指定して Windows 11 で検証済みです。
+詳細は [Windows の記録](docs/verification/windows.md) を参照し、生ログは
+リポジトリ外で管理してください。
 
 制限: VHDX は固定ディスクであり、リムーバブル媒体ではありません。
 USB / SD カード特有の挙動 (サプライズリムーバル、書き込みキャッシュ、

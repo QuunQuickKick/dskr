@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::path::Path;
 
-use super::node::FileId;
+use super::node::{FileId, IdentitySource};
 
 #[cfg(windows)]
 use crate::cli::IoPriority;
@@ -179,10 +179,11 @@ fn file_size_info_by_handle(
             return None;
         }
         if want_identity {
-            id = Some(FileId {
-                volume: info.dwVolumeSerialNumber as u64,
-                index,
-            });
+            // 128 ビット FileId を優先し、取得できない場合だけ 64 ビットへ
+            // フォールバックする。取得源は FileId に保持する。
+            id = file_id_128_from_handle(handle)
+                .ok()
+                .or_else(|| file_id_64_from_info(&info));
         }
         // リンク数 1 のファイルは重複排除の対象外。
         if want_hardlink && info.nNumberOfLinks > 1 {
@@ -277,16 +278,84 @@ pub fn file_id(md: &Metadata, _path: &Path, _link_like: bool) -> Option<FileId> 
     if volume == 0 || index == 0 {
         return None;
     }
-    Some(FileId { volume, index })
+    Some(FileId::unix(volume, index))
+}
+
+/// 指定した取得源でファイル ID を取得する。
+///
+/// 削除時は走査時に記録した取得源と同じ方法で再取得して照合する。
+/// 取得源が現在のプラットフォームで利用できない場合は `None` を返す。
+#[cfg(unix)]
+pub fn file_id_with_source(
+    md: &Metadata,
+    path: &Path,
+    link_like: bool,
+    source: IdentitySource,
+) -> Option<FileId> {
+    if source != IdentitySource::UnixDevIno {
+        return None;
+    }
+    file_id(md, path, link_like)
+}
+
+#[cfg(windows)]
+pub fn file_id_with_source(
+    _md: &Metadata,
+    path: &Path,
+    link_like: bool,
+    source: IdentitySource,
+) -> Option<FileId> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let handle = open_file_id_handle(path, link_like)?;
+    let result = match source {
+        IdentitySource::WindowsFileId128 => file_id_128_from_handle(handle).ok(),
+        IdentitySource::WindowsFileIndex64 => {
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+                None
+            } else {
+                file_id_64_from_info(&info)
+            }
+        }
+        IdentitySource::UnixDevIno | IdentitySource::Unknown => None,
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    result
 }
 
 #[cfg(windows)]
 pub fn file_id(_md: &Metadata, path: &Path, link_like: bool) -> Option<FileId> {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let handle = open_file_id_handle(path, link_like)?;
+    let mut result = file_id_128_from_handle(handle).ok();
+    if result.is_none() {
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(handle, &mut info) } != 0 {
+            result = file_id_64_from_info(&info);
+        }
+    }
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    result
+}
+
+#[cfg(windows)]
+fn open_file_id_handle(path: &Path, link_like: bool) -> Option<HANDLE> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
 
     let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
@@ -297,7 +366,7 @@ pub fn file_id(_md: &Metadata, path: &Path, link_like: bool) -> Option<FileId> {
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
-            0,
+            FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             std::ptr::null(),
             OPEN_EXISTING,
@@ -306,24 +375,57 @@ pub fn file_id(_md: &Metadata, path: &Path, link_like: bool) -> Option<FileId> {
         )
     };
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-        return None;
+        None
+    } else {
+        Some(handle)
     }
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
-    unsafe {
-        let _ = CloseHandle(handle);
-    }
-    if ok == 0 || info.dwVolumeSerialNumber == 0 {
-        return None;
-    }
+}
+
+/// `GetFileInformationByHandle` の 64 ビット file index から ID を作る。
+#[cfg(windows)]
+pub(crate) fn file_id_64_from_info(
+    info: &windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
+) -> Option<FileId> {
+    let volume = info.dwVolumeSerialNumber as u64;
     let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
-    if index == 0 {
+    if volume == 0 || index == 0 {
         return None;
     }
-    Some(FileId {
-        volume: info.dwVolumeSerialNumber as u64,
-        index,
-    })
+    Some(FileId::windows_index_64(volume, index))
+}
+
+/// 同一ハンドルから `FILE_ID_INFO` の 128 ビット FileId を取得する。
+///
+/// 失敗時は OS エラーコードを返す。値が 0 の場合は `ERROR_INVALID_DATA` として扱う。
+#[cfg(windows)]
+pub(crate) fn file_id_128_from_handle(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<FileId, u32> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_INVALID_DATA};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
+    };
+
+    let mut info: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileIdInfo,
+            &mut info as *mut _ as *mut c_void,
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    if info.VolumeSerialNumber == 0 || info.FileId.Identifier.iter().all(|b| *b == 0) {
+        return Err(ERROR_INVALID_DATA);
+    }
+    Ok(FileId::windows_id_128(
+        info.VolumeSerialNumber,
+        info.FileId.Identifier,
+    ))
 }
 
 /// ディレクトリが属するボリュームの識別子 (--one-file-system 用)。

@@ -101,8 +101,9 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   ホスト名・絶対パスをコミットしない。
 - **リリースノート:** `.github/RELEASE_NOTES_TEMPLATE.md` の構成に従う。
   先頭に「対象環境」を置き、Windows のハンドルベース削除は
-  Windows 11 / ローカル NTFS に限定されることを明記する。Windows 全般で
-  安全に削除できると誤解されないよう、対象外の環境・操作も書く。
+  Windows 11 / ローカル NTFS またはローカル ReFS (128-bit FileId 必須) に
+  限定されることを明記する。Windows 全般で安全に削除できると誤解されないよう、
+  対象外の環境・操作も書く。
   本文は日本語とし、末尾に英語サマリ (安全情報を含む) を置く。
   `CHANGELOG.md` とコミット履歴から作成し、タグ push 後に Release ワークフローが
   作成したリリースへ `gh release edit --notes-file` で反映する。
@@ -161,7 +162,8 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
 - `src/scan/node.rs` — アリーナ型ツリー。ノードは `u32` インデックスで参照
   するため、ノード数と `MAX_NODES_DEFAULT` の上限が重要。
 - `src/scan/platform.rs` — Unix/Windows の割当サイズ、ハードリンク重複排除、
-  ボリューム識別、マウントポイント / 読み取り専用 FS の判定、優先度処理を
+  FileId 取得 (Windows は 128-bit `FILE_ID_INFO` 優先、NTFS 高速列挙は取得源付き
+  64-bit)、ボリューム識別、マウントポイント / 読み取り専用 FS の判定、優先度処理を
   `cfg` で分岐。Linux の FUSE と macOS の macFUSE は、ローカル block device
   上のものだけ `Local` として扱う。
 - `src/output/` — report/tree/flat/Markdown/HTML。`src/report.rs` —
@@ -182,16 +184,18 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   親ディレクトリ ID も照合する。リンク先は辿らない。空のディレクトリだけを
   削除する。マウントポイントと読み取り専用 FS は OS の削除 API を呼ぶ前に拒否する。
   リンク経由の子孫は削除しない。保護パスは Exact / Subtree で判定し、削除しない。
-  Windows 11 ローカル NTFS の通常ファイルは同一ハンドルで FileId・種別・属性・
-  ハードリンク数・FS を再検証してから disposition を設定し、close 後に新規
-  ハンドルで不在を確認する。`NotFound` のみ成功とし、pending delete・置換・
-  ID 取得失敗などは `Unknown` として扱う。ファイルシンボリックリンク /
-  ディレクトリシンボリックリンク / ジャンクションも、
+  Windows 11 ローカル NTFS / ReFS の通常ファイルと空ディレクトリは同一ハンドルで
+  FileId (走査時と同じ取得源)・種別・属性・ハードリンク数・FS を再検証してから
+  disposition を設定し、close 後に新規ハンドルで不在を確認する。ローカル ReFS は
+  128-bit FileId を必須とし、64-bit のみの ID では拒否する。`NotFound` のみ成功と
+  し、pending delete・置換・ ID 取得失敗などは `Unknown` として扱う。
+  ファイルシンボリックリンク / ディレクトリシンボリックリンク / ジャンクションも、
   `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS` でリンク自身の
   ハンドルを開き、ID・再解析タグ・DIRECTORY 属性・READONLY・ハードリンク数・
-  NTFS を同じハンドルで検証してから disposition を設定する。対応タグは
-  `IO_REPARSE_TAG_SYMLINK` と `IO_REPARSE_TAG_MOUNT_POINT` (DIRECTORY あり)
-  だけで、失敗時に path-based 削除へフォールバックしない。
+  FS (ローカル NTFS / ReFS) を同じハンドルで検証してから disposition を設定する。
+  対応タグは `IO_REPARSE_TAG_SYMLINK` と `IO_REPARSE_TAG_MOUNT_POINT`
+  (DIRECTORY あり) だけで、失敗時に path-based 削除へフォールバックしない。
+  ネットワーク上の ReFS とリンクは拒否する。
 - `src/recursive_delete.rs` — 再帰削除の事前判定と実行。root / 保護パス /
   symlink / reparse / マウントポイント起点 / 読み取り専用 FS をハード拒否し、
   ネットワーク / `Unknown` / フィルタ / 不完全走査をリスクとして返す。実行は

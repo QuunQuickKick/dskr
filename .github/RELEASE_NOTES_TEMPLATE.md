@@ -2,9 +2,10 @@
 
 ## 対象環境
 
-- Windows のハンドルベース削除（通常ファイル / リンク）は
-  **Windows 11 / ローカル NTFS** を対象とする。Windows 10、ReFS、
-  FAT / exFAT はこの経路の対象外。Windows 全般で安全に削除できるものではない。
+- Windows のハンドルベース削除（通常ファイル / 空フォルダ / リンク）は
+  **Windows 11 / ローカル NTFS とローカル ReFS** を対象とする。ローカル ReFS は
+  128-bit FileId を必須とする。Windows 10、ネットワーク上の ReFS、FAT / exFAT は
+  この経路の対象外。Windows 全般で安全に削除できるものではない。
 - Windows のネットワーク共有（UNC / ネットワークドライブ）の通常削除は
   `--allow-delete` と `--allow-network-delete` を指定した TUI 専用操作で、
   SMB 共有でのみ検証済み。読み取り専用属性を観測できる共有では拒否し、
@@ -14,11 +15,11 @@
   `--allow-recursive-delete` の両方を必要とする。
   - Unix: マウント先の内容も削除される場合がある。走査順により残る場合もある。
   - Windows: reparse point のリンク自体を削除し、リンク先は残す。
-  - Windows NTFS: 読み取り専用ファイルも削除できる。
+  - Windows のローカル NTFS / ReFS: 読み取り専用ファイルも削除できる。
   - Windows exFAT / FAT32: 読み取り専用ファイルを含むと
     `std::fs::remove_dir_all` がアクセス拒否で失敗し、部分削除になることが
     ある（既知の制限）。
-  - ReFS、Windows 10、未対応の再解析ポイントは未検証または対象外。
+  - Windows 10、未対応の再解析ポイントは未検証または対象外。
     ネットワーク上の再帰削除は警告付きで許可されるが、サーバー再起動・
     フェイルオーバー・共有設定変更は未検証。
 - ヘッドレス削除は提供しない。
@@ -45,7 +46,7 @@
 
 ## 既知の制限・未検証（該当する場合）
 
-- 例: Windows 10 / ReFS / UNC の再帰削除、exFAT / FAT32 の読み取り専用ファイルを
+- 例: Windows 10 / ネットワーク ReFS / UNC の再帰削除、exFAT / FAT32 の読み取り専用ファイルを
   含む再帰削除、CloseHandle 失敗の強制検証など。
 - exFAT / FAT32 では、読み取り専用ファイルを含む再帰削除が部分削除になる
   ことがある。dskr は読み取り専用属性を変更しない。
@@ -59,9 +60,10 @@
 
 ### Supported environment
 
-- Windows handle-based deletion (regular files / links) applies to
-  **Windows 11 / local NTFS**. Windows 10, ReFS, and FAT / exFAT are out of
-  scope for that path. It is not a general Windows deletion guarantee.
+- Windows handle-based deletion (regular files / empty folders / links) applies
+  to **Windows 11 / local NTFS and local ReFS**. Local ReFS requires a 128-bit
+  FileId. Windows 10, network ReFS, and FAT / exFAT are out of scope for that
+  path. It is not a general Windows deletion guarantee.
 - Normal deletion on Windows SMB shares (UNC / network drives) is TUI-only and
   requires both `--allow-delete` and `--allow-network-delete`. It was verified
   on SMB shares. Read-only handling is server-enforced: read-only items are
@@ -73,11 +75,10 @@
   - Unix: mounted contents may also be deleted; depending on traversal order,
     they may remain.
   - Windows: reparse links are removed, but their targets remain.
-  - Windows NTFS can delete read-only files.
+  - Windows local NTFS / ReFS can delete read-only files.
   - Windows exFAT / FAT32 can fail with access denied when the tree contains a
     read-only file, leaving a partial deletion (known limitation).
-  - ReFS, Windows 10, and unsupported reparse points are unverified or out of
-    scope. Recursive deletion on network mounts is allowed with warnings, but
+  - Windows 10 and unsupported reparse points are unverified or out of scope. Recursive deletion on network mounts is allowed with warnings, but
     server restart / failover / share reconfiguration are unverified.
 - Headless deletion is not provided.
 - Even for releases that do not touch deletion, list user-visible environment

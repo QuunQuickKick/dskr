@@ -10,6 +10,7 @@
 //! cargo test --release --test windows_fs -- --nocapture
 //! ```
 #![cfg(windows)]
+#![allow(clippy::permissions_set_readonly_false)]
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -35,7 +36,21 @@ fn test_root() -> Option<(PathBuf, String)> {
         );
         return None;
     }
-    Some((root, fs_name))
+    // 環境変数の申告だけで削除テストを実行しない。実際の FS 名が一致しなければ
+    // 破壊的操作を行わずに失敗させる。
+    let actual = platform::filesystem_name(&root)
+        .unwrap_or_else(|| panic!("テストルートのファイルシステム名を取得できません"));
+    assert!(
+        actual.eq_ignore_ascii_case(&fs_name),
+        "DSKR_TEST_FS ({fs_name}) と実際のファイルシステム ({actual}) が一致しません"
+    );
+    Some((root, actual))
+}
+
+/// ローカル NTFS / ReFS でハンドルベース削除が許可されるか。
+fn supports_local_handle_delete(root: &Path, fs_name: &str) -> bool {
+    !platform::is_network_path(root)
+        && (fs_name.eq_ignore_ascii_case("NTFS") || fs_name.eq_ignore_ascii_case("ReFS"))
 }
 
 /// `X:\dir` から `X:\` を取り出す。
@@ -148,7 +163,7 @@ fn allocation_matches_cluster_rounding_for_non_ntfs() {
 /// FileId が取得できる場合、同じ対象に対して安定していることを確認する。
 #[test]
 fn file_id_is_stable_when_available() {
-    let Some((root, _fs_name)) = test_root() else {
+    let Some((root, fs_name)) = test_root() else {
         return;
     };
     let dir = temp_dir(&root, "dskr-winf-id-");
@@ -159,6 +174,14 @@ fn file_id_is_stable_when_available() {
     let first = platform::file_id(&md, &file, false);
     let second = platform::file_id(&md, &file, false);
     assert_eq!(first, second, "ファイルの FileId が呼び出しごとに変わる");
+    if fs_name.eq_ignore_ascii_case("ReFS") {
+        let id = first.expect("ReFS では 128-bit FileId を取得できる");
+        assert_eq!(
+            id.source,
+            dskr::scan::node::IdentitySource::WindowsFileId128,
+            "ローカル ReFS は 128-bit FileId を使う"
+        );
+    }
     println!("file id: {first:?}");
 
     let sub = dir.path().join("sub");
@@ -173,16 +196,16 @@ fn file_id_is_stable_when_available() {
     println!("dir id: {first:?}");
 }
 
-/// 非 NTFS では通常ファイル削除が拒否され、ファイルが残ることを確認する。
+/// テストボリュームの通常ファイル削除の挙動を確認する。
+///
+/// ローカル NTFS / ReFS では成功してファイルが消える。exFAT / FAT32 や
+/// ネットワーク共有では拒否されてファイルが残る。
 #[test]
-fn normal_file_deletion_is_refused_on_non_ntfs() {
+fn normal_file_deletion_behavior_on_test_volume() {
     let Some((root, fs_name)) = test_root() else {
         return;
     };
-    if fs_name.eq_ignore_ascii_case("NTFS") {
-        println!("スキップ: NTFS の通常削除は対象外");
-        return;
-    }
+    let expect_success = supports_local_handle_delete(&root, &fs_name);
 
     let dir = temp_dir(&root, "dskr-winf-delete-");
     let file = dir.path().join("victim.txt");
@@ -191,23 +214,25 @@ fn normal_file_deletion_is_refused_on_non_ntfs() {
     let expected = platform::file_id(&md, &file, false).unwrap_or(FileId::UNKNOWN);
 
     let result = delete::remove_target(&file, NodeKind::File, expected, false, false);
-    match result {
-        Err(DeleteError::Refused(_)) => {}
-        other => panic!("非 NTFS の通常ファイル削除が拒否されませんでした: {other:?}"),
+    if expect_success {
+        result.unwrap_or_else(|e| panic!("{fs_name} の通常ファイル削除に失敗しました: {e:?}"));
+        assert!(!file.exists(), "成功したのにファイルが残っています");
+    } else {
+        match result {
+            Err(DeleteError::Refused(_)) => {}
+            other => panic!("{fs_name} の通常ファイル削除が拒否されませんでした: {other:?}"),
+        }
+        assert!(file.exists(), "拒否されたのにファイルが消えています");
     }
-    assert!(file.exists(), "拒否されたのにファイルが消えています");
 }
 
-/// 非 NTFS では親 ID を渡しても通常ファイル削除を拒否する。
+/// 親 ID 付きの通常ファイル削除の挙動を確認する。
 #[test]
-fn normal_file_deletion_with_parent_is_refused_on_non_ntfs() {
+fn normal_file_deletion_with_parent_behavior_on_test_volume() {
     let Some((root, fs_name)) = test_root() else {
         return;
     };
-    if fs_name.eq_ignore_ascii_case("NTFS") {
-        println!("スキップ: NTFS の通常削除は対象外");
-        return;
-    }
+    let expect_success = supports_local_handle_delete(&root, &fs_name);
 
     let dir = temp_dir(&root, "dskr-winf-parent-delete-");
     let file = dir.path().join("victim.txt");
@@ -225,11 +250,109 @@ fn normal_file_deletion_with_parent_is_refused_on_non_ntfs() {
         false,
         Some(parent),
     );
-    match result {
-        Err(DeleteError::Refused(_)) => {}
-        other => panic!("非 NTFS の親 ID 付き通常ファイル削除が拒否されませんでした: {other:?}"),
+    if expect_success {
+        result.unwrap_or_else(|e| {
+            panic!("{fs_name} の親 ID 付き通常ファイル削除に失敗しました: {e:?}")
+        });
+        assert!(!file.exists(), "成功したのにファイルが残っています");
+    } else {
+        match result {
+            Err(DeleteError::Refused(_)) => {}
+            other => {
+                panic!("{fs_name} の親 ID 付き通常ファイル削除が拒否されませんでした: {other:?}")
+            }
+        }
+        assert!(file.exists(), "拒否されたのにファイルが消えています");
     }
+}
+
+/// ローカル NTFS / ReFS では読み取り専用ディレクトリを属性変更せず拒否する。
+#[test]
+fn readonly_directory_is_refused_without_changing_attributes_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+
+    let dir = temp_dir(&root, "dskr-winf-ro-dir-");
+    let victim = dir.path().join("readonly-dir");
+    fs::create_dir(&victim).unwrap();
+    let mut permissions = fs::metadata(&victim).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&victim, permissions).unwrap();
+    let md = fs::symlink_metadata(&victim).unwrap();
+    let expected = platform::file_id(&md, &victim, false).expect("FileId を取得できる");
+
+    let err = delete::remove_target(&victim, NodeKind::Dir, expected, false, false).unwrap_err();
+    assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
+    assert!(victim.exists());
+    assert!(fs::metadata(&victim).unwrap().permissions().readonly());
+
+    let mut permissions = fs::metadata(&victim).unwrap().permissions();
+    permissions.set_readonly(false);
+    fs::set_permissions(&victim, permissions).unwrap();
+}
+
+/// ローカル ReFS では 64-bit FileId 由来の削除を拒否し、対象を残す。
+#[test]
+fn refs_rejects_64_bit_identity_for_deletion() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+
+    let dir = temp_dir(&root, "dskr-winf-id64-");
+    let file = dir.path().join("victim.txt");
+    fs::write(&file, b"x").unwrap();
+    let md = fs::symlink_metadata(&file).unwrap();
+    let id_64 = platform::file_id_with_source(
+        &md,
+        &file,
+        false,
+        dskr::scan::node::IdentitySource::WindowsFileIndex64,
+    )
+    .expect("64-bit FileId を取得できる");
+
+    let err = delete::remove_target(&file, NodeKind::File, id_64, false, false).unwrap_err();
+    assert_eq!(err.code(), "file_id_unavailable", "{err:?}");
     assert!(file.exists(), "拒否されたのにファイルが消えています");
+}
+
+/// ローカル NTFS / ReFS では読み取り専用ファイルを属性変更せず拒否する。
+#[test]
+fn readonly_file_is_refused_without_changing_attributes_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+
+    let dir = temp_dir(&root, "dskr-winf-ro-delete-");
+    let file = dir.path().join("readonly.txt");
+    fs::write(&file, b"x").unwrap();
+    let mut permissions = fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions).unwrap();
+    let md = fs::symlink_metadata(&file).unwrap();
+    let expected = platform::file_id(&md, &file, false).expect("FileId を取得できる");
+
+    let err = delete::remove_target(&file, NodeKind::File, expected, false, false).unwrap_err();
+    assert!(err.contains("読み取り専用"), "{err}");
+    assert!(file.exists());
+    assert_eq!(fs::read(&file).unwrap(), b"x");
+    assert!(fs::metadata(&file).unwrap().permissions().readonly());
+
+    let mut permissions = fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(false);
+    fs::set_permissions(&file, permissions).unwrap();
 }
 
 /// 空ディレクトリ削除は、成功なら消えている、拒否なら残っていることを確認する。
@@ -238,7 +361,7 @@ fn normal_file_deletion_with_parent_is_refused_on_non_ntfs() {
 /// どちらの結果も許容し、状態の整合性だけを検証する。
 #[test]
 fn empty_directory_outcome_is_consistent() {
-    let Some((root, _fs_name)) = test_root() else {
+    let Some((root, fs_name)) = test_root() else {
         return;
     };
     let dir = temp_dir(&root, "dskr-winf-empty-");
@@ -249,7 +372,14 @@ fn empty_directory_outcome_is_consistent() {
 
     let result = delete::remove_target(&empty, NodeKind::Dir, expected, false, false);
     println!("空ディレクトリ削除の結果: {result:?}");
-    if expected.is_known() {
+    if supports_local_handle_delete(&root, &fs_name) {
+        assert!(
+            expected.is_known(),
+            "ローカル {fs_name} では FileId を取得できる"
+        );
+        result.unwrap_or_else(|e| panic!("{fs_name} の空ディレクトリ削除に失敗しました: {e:?}"));
+        assert!(!empty.exists(), "成功したのに空ディレクトリが残っています");
+    } else if expected.is_known() {
         result
             .unwrap_or_else(|e| panic!("FileId があるのに空ディレクトリ削除が失敗しました: {e:?}"));
         assert!(!empty.exists(), "成功したのに空ディレクトリが残っています");
@@ -290,7 +420,13 @@ fn empty_directory_with_parent_identity_is_consistent() {
         Some(parent),
     );
     println!("{fs_name}: 親 ID 付き空ディレクトリ削除: {result:?}");
-    if expected.is_known() && parent.is_known() {
+    if supports_local_handle_delete(&root, &fs_name) {
+        assert!(expected.is_known() && parent.is_known());
+        result.unwrap_or_else(|e| {
+            panic!("{fs_name}: 親 ID 付き空ディレクトリ削除に失敗しました: {e:?}")
+        });
+        assert!(!empty.exists(), "成功したのに空ディレクトリが残っています");
+    } else if expected.is_known() && parent.is_known() {
         result.unwrap_or_else(|e| {
             panic!("{fs_name}: FileId があるのに親 ID 付き空ディレクトリ削除が失敗しました: {e:?}")
         });
@@ -320,8 +456,8 @@ fn wrong_parent_identity_is_refused_on_test_volume() {
     let parent_md = fs::symlink_metadata(dir.path()).unwrap();
     let parent = platform::file_id(&parent_md, dir.path(), false).unwrap_or(FileId::UNKNOWN);
     let wrong = FileId {
-        volume: parent.volume,
         index: parent.index.wrapping_add(1).max(1),
+        ..parent
     };
 
     let result = delete::remove_target_with_parent(
@@ -383,9 +519,14 @@ fn remove_tree_read_only_file_behavior_on_test_volume() {
 
     let result = recursive_delete::remove_tree(&victim);
     println!("読み取り専用ファイルを含む再帰削除 ({fs_name}): {result:?}");
-    if fs_name.eq_ignore_ascii_case("NTFS") && !platform::is_network_path(&victim) {
-        result.expect("NTFS では読み取り専用ファイルを再帰削除できる");
-        assert!(!victim.exists(), "NTFS なのにディレクトリが残っています");
+    if supports_local_handle_delete(&root, &fs_name) {
+        result.unwrap_or_else(|e| {
+            panic!("{fs_name} では読み取り専用ファイルを再帰削除できる: {e:?}")
+        });
+        assert!(
+            !victim.exists(),
+            "{fs_name} なのにディレクトリが残っています"
+        );
     } else if result.is_err() {
         assert!(
             readonly.exists(),
@@ -394,4 +535,284 @@ fn remove_tree_read_only_file_behavior_on_test_volume() {
     } else {
         assert!(!victim.exists(), "成功したのにディレクトリが残っています");
     }
+}
+
+fn link_id(path: &Path) -> (FileId, bool) {
+    let md = fs::symlink_metadata(path).unwrap();
+    let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+    let id = platform::file_id(&md, path, link_like).expect("リンクの FileId を取得できる");
+    (id, link_like)
+}
+
+/// ローカル NTFS / ReFS で空ディレクトリの誤った FileId を拒否する。
+#[test]
+fn wrong_file_id_is_refused_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-wrong-id-");
+    let empty = dir.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    let md = fs::symlink_metadata(&empty).unwrap();
+    let expected = platform::file_id(&md, &empty, false).expect("FileId を取得できる");
+    let wrong = FileId {
+        index: expected.index.wrapping_add(1).max(1),
+        ..expected
+    };
+    let err = delete::remove_target(&empty, NodeKind::Dir, wrong, false, false).unwrap_err();
+    assert!(err.contains("置き換わ"), "{err}");
+    assert!(empty.exists());
+}
+
+/// ローカル NTFS / ReFS で非空ディレクトリを拒否し、中身を残す。
+#[test]
+fn non_empty_directory_is_refused_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-nonempty-");
+    let victim = dir.path().join("victim");
+    fs::create_dir(&victim).unwrap();
+    let keep = victim.join("keep.txt");
+    fs::write(&keep, b"keep").unwrap();
+    let md = fs::symlink_metadata(&victim).unwrap();
+    let expected = platform::file_id(&md, &victim, false).expect("FileId を取得できる");
+    let err = delete::remove_target(&victim, NodeKind::Dir, expected, false, false).unwrap_err();
+    assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
+    assert!(victim.exists());
+    assert_eq!(fs::read(&keep).unwrap(), b"keep");
+}
+
+/// ローカル NTFS / ReFS でファイル / ディレクトリ symlink を削除し、リンク先を残す。
+#[test]
+fn symlink_deletion_keeps_target_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-symlink-");
+
+    let file_target = dir.path().join("target.txt");
+    fs::write(&file_target, b"keep").unwrap();
+    let file_link = dir.path().join("file-link.txt");
+    if let Err(e) = std::os::windows::fs::symlink_file(&file_target, &file_link) {
+        println!("スキップ: ファイル symlink を作成できない: {e}");
+        return;
+    }
+    let (id, link_like) = link_id(&file_link);
+    assert!(link_like);
+    delete::remove_target(&file_link, NodeKind::Other, id, link_like, false)
+        .expect("ファイル symlink を削除できる");
+    assert!(fs::symlink_metadata(&file_link).is_err());
+    assert_eq!(fs::read(&file_target).unwrap(), b"keep");
+
+    // --follow-links で File として記録されたリンクも、リンク自身だけを削除する。
+    let followed_link = dir.path().join("followed-link.txt");
+    std::os::windows::fs::symlink_file(&file_target, &followed_link)
+        .expect("2 つ目のファイル symlink を作成できる");
+    let (id, link_like) = link_id(&followed_link);
+    delete::remove_target(&followed_link, NodeKind::File, id, link_like, false)
+        .expect("File 記録のファイル symlink を削除できる");
+    assert!(fs::symlink_metadata(&followed_link).is_err());
+    assert_eq!(fs::read(&file_target).unwrap(), b"keep");
+
+    let dir_target = dir.path().join("target-dir");
+    fs::create_dir(&dir_target).unwrap();
+    fs::write(dir_target.join("keep.txt"), b"keep").unwrap();
+    let dir_link = dir.path().join("dir-link");
+    std::os::windows::fs::symlink_dir(&dir_target, &dir_link)
+        .expect("ディレクトリ symlink を作成できる");
+    let (id, link_like) = link_id(&dir_link);
+    delete::remove_target(&dir_link, NodeKind::Dir, id, link_like, false)
+        .expect("ディレクトリ symlink を削除できる");
+    assert!(fs::symlink_metadata(&dir_link).is_err());
+    assert!(dir_target.is_dir());
+    assert_eq!(fs::read(dir_target.join("keep.txt")).unwrap(), b"keep");
+}
+
+/// ローカル NTFS / ReFS で切れた symlink を削除できる。
+#[test]
+fn dangling_symlink_deletion_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-dangling-");
+    let missing = dir.path().join("does-not-exist.txt");
+    let link = dir.path().join("dangling-link.txt");
+    if let Err(e) = std::os::windows::fs::symlink_file(&missing, &link) {
+        println!("スキップ: 切れた symlink を作成できない: {e}");
+        return;
+    }
+    let (id, link_like) = link_id(&link);
+    delete::remove_target(&link, NodeKind::Other, id, link_like, false)
+        .expect("切れた symlink を削除できる");
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert!(!missing.exists());
+}
+
+/// ローカル NTFS / ReFS でジャンクションを削除し、リンク先を残す。
+///
+/// ReFS でジャンクションを作成できない環境では理由を表示してスキップする。
+#[test]
+fn junction_deletion_keeps_target_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-junction-");
+    let target = dir.path().join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("keep.txt"), b"keep").unwrap();
+    let link = dir.path().join("junction");
+    let output = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(&target)
+        .output()
+        .expect("mklink /J を起動できる");
+    if !output.status.success() {
+        println!(
+            "スキップ: {fs_name} でジャンクションを作成できない (status={:?})",
+            output.status.code()
+        );
+        return;
+    }
+    let (id, link_like) = link_id(&link);
+    delete::remove_target(&link, NodeKind::Other, id, link_like, false)
+        .expect("ジャンクションを削除できる");
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert!(target.is_dir());
+    assert_eq!(fs::read(target.join("keep.txt")).unwrap(), b"keep");
+}
+
+/// ボリュームルートは削除の事前検証で拒否される。
+#[test]
+fn volume_root_is_refused_by_precheck_on_test_volume() {
+    let Some((root, _fs_name)) = test_root() else {
+        return;
+    };
+    let Some(volume) = volume_root(&root) else {
+        return;
+    };
+    let md = fs::symlink_metadata(&volume).unwrap();
+    let id = platform::file_id(&md, &volume, false).expect("ルートの FileId を取得できる");
+    let err = delete::check_target(&volume, NodeKind::Dir, id, false, false).unwrap_err();
+    assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
+    assert!(volume.is_dir());
+}
+
+/// 走査で収集した FileId と親 ID を使って公開削除経路を通す。
+#[test]
+fn scanned_identity_delete_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-scan-delete-");
+    let file = dir.path().join("victim.txt");
+    fs::write(&file, b"x").unwrap();
+    let sub = dir.path().join("empty");
+    fs::create_dir(&sub).unwrap();
+
+    let cfg = dskr::scan::EngineConfig {
+        root: dir.path().to_path_buf(),
+        follow_links: false,
+        one_file_system: false,
+        excludes: Vec::new(),
+        skip_hidden: false,
+        min_size: 0,
+        max_depth: None,
+        max_nodes: dskr::scan::MAX_NODES_DEFAULT,
+        threads: 2,
+        rate_limit: 0,
+        skip_cloud_placeholders: false,
+        want_allocated: true,
+        shared_blocks: false,
+        want_identity: true,
+        skip_pseudo: false,
+        network: false,
+        root_is_network: false,
+        allow_network_delete: false,
+        local_only: false,
+    };
+    let out = dskr::scan::run(
+        cfg,
+        std::sync::Arc::new(dskr::scan::Progress::new()),
+        std::sync::Arc::new(dskr::scan::Control::new()),
+    );
+    assert_eq!(out.error_count, 0);
+    let find = |name: &str| {
+        out.tree
+            .children(out.tree.root)
+            .iter()
+            .copied()
+            .find(|&i| out.tree.name(i).to_string_lossy() == name)
+            .unwrap_or_else(|| panic!("node {name} not found"))
+    };
+
+    let file_idx = find("victim.txt");
+    let sub_idx = find("empty");
+    let file_id = out.tree.id(file_idx);
+    let sub_id = out.tree.id(sub_idx);
+    assert!(file_id.is_known());
+    assert!(sub_id.is_known());
+    if fs_name.eq_ignore_ascii_case("ReFS") {
+        assert_eq!(
+            file_id.source,
+            dskr::scan::node::IdentitySource::WindowsFileId128
+        );
+        assert_eq!(
+            sub_id.source,
+            dskr::scan::node::IdentitySource::WindowsFileId128
+        );
+    }
+
+    // ルートディレクトリは親として照合される。
+    let root_id = out.tree.id(out.tree.root);
+    assert!(root_id.is_known());
+    let parent = out.tree.node(file_idx).parent;
+    assert_eq!(out.tree.id(parent), root_id);
+
+    delete::remove_target_with_parent(
+        &file,
+        NodeKind::File,
+        file_id,
+        out.tree.id_link_like(file_idx),
+        false,
+        Some(root_id),
+    )
+    .expect("走査 ID でファイルを削除できる");
+    assert!(!file.exists());
+
+    delete::remove_target_with_parent(
+        &sub,
+        NodeKind::Dir,
+        sub_id,
+        out.tree.id_link_like(sub_idx),
+        false,
+        Some(root_id),
+    )
+    .expect("走査 ID で空ディレクトリを削除できる");
+    assert!(!sub.exists());
 }

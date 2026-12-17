@@ -680,6 +680,7 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::scan::node::IdentitySource;
         use std::collections::BTreeSet;
         use std::ffi::OsStr;
         use std::fs;
@@ -733,16 +734,17 @@ mod windows {
             let entries = read_all(dir.path(), 0);
             assert_eq!(entries.len(), 5);
 
-            let root_id = platform::file_id(
+            let root_id_64 = platform::file_id_with_source(
                 &fs::symlink_metadata(dir.path()).unwrap(),
                 dir.path(),
                 false,
+                IdentitySource::WindowsFileIndex64,
             )
-            .expect("root id");
+            .expect("root id 64");
             let mut buffer = Vec::new();
             let reader = NativeDirReader::open(dir.path(), &mut buffer).expect("reopen");
-            assert_eq!(reader.volume(), root_id.volume);
-            assert_eq!(reader.dir_file_id(), root_id.index);
+            assert_eq!(reader.volume(), root_id_64.volume);
+            assert_eq!(reader.dir_file_id(), root_id_64.index as u64);
             drop(reader);
 
             for entry in entries {
@@ -775,9 +777,15 @@ mod windows {
                     "kind: {:?}",
                     entry.name
                 );
-                let id = platform::file_id(&md, &path, false).expect("file id");
+                let id = platform::file_id_with_source(
+                    &md,
+                    &path,
+                    false,
+                    IdentitySource::WindowsFileIndex64,
+                )
+                .expect("file id 64");
                 assert_eq!(entry.volume, id.volume, "volume: {:?}", entry.name);
-                assert_eq!(entry.file_id, id.index, "file id: {:?}", entry.name);
+                assert_eq!(entry.file_id, id.index as u64, "file id: {:?}", entry.name);
                 assert_ne!(entry.file_id, 0, "file id must be known: {:?}", entry.name);
             }
         }

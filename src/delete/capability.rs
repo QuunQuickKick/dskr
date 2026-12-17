@@ -11,29 +11,12 @@ use std::path::Path;
 
 use crate::scan::platform;
 
-/// スキャン時と削除時で共有する FileId の取得源。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IdentitySource {
-    /// Unix の `(device, inode)`。
-    UnixDevIno,
-    /// Windows の `BY_HANDLE_FILE_INFORMATION` の 64 ビット file index。
-    WindowsFileIndex64,
-    /// Windows の `FILE_ID_INFO` の 128 ビット FileId。未使用。
-    WindowsFileId128,
-    /// 取得源を特定できない。
-    Unknown,
-}
+pub use crate::scan::node::IdentitySource;
 
 impl IdentitySource {
-    /// 現在のプラットフォームで既定の取得源。
+    /// 現在のプラットフォームで優先する取得源。
     pub const fn current() -> Self {
-        #[cfg(unix)]
-        let source = Self::UnixDevIno;
-        #[cfg(windows)]
-        let source = Self::WindowsFileIndex64;
-        #[cfg(not(any(unix, windows)))]
-        let source = Self::Unknown;
-        source
+        Self::preferred()
     }
 }
 
@@ -136,7 +119,7 @@ impl DeleteCapabilities {
     /// 属性が観測できない場合はサーバーの ACL / パーミッションに従う。
     pub const fn network_server_enforced() -> Self {
         Self {
-            identity_source: IdentitySource::WindowsFileIndex64,
+            identity_source: IdentitySource::WindowsFileId128,
             identity_trust: IdentityTrust::ServerEnforced,
             file_delete: OperationPolicy::Approved,
             empty_dir_delete: OperationPolicy::Approved,
@@ -295,7 +278,7 @@ mod tests {
         let caps = DeleteCapabilities::network_server_enforced();
         assert_eq!(caps.scope, CapabilityScope::NetworkShare);
         assert_eq!(caps.identity_trust, IdentityTrust::ServerEnforced);
-        assert_eq!(caps.identity_source, IdentitySource::WindowsFileIndex64);
+        assert_eq!(caps.identity_source, IdentitySource::WindowsFileId128);
         assert!(caps.allows(DeleteOperation::File));
         assert!(caps.allows(DeleteOperation::EmptyDir));
     }

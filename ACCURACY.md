@@ -93,8 +93,9 @@ dskr's totals focus on file and link sizes.
   network profile, only targets within the same volume are followed.
 - Loops and duplicates of the same directory are detected and counted once.
 - With `-x` / `--local-only`, links are not followed.
-- On Windows 11 / local NTFS, link nodes whose contents were followed with
-  `--follow-links` can also be deleted from the TUI as the link itself only.
+- On Windows 11 / local NTFS and local ReFS, link nodes whose contents were
+  followed with `--follow-links` can also be deleted from the TUI as the link
+  itself only.
   The link target's files, directories, and contents are not deleted. On
   non-Windows platforms, TUI deletion is still refused to avoid inconsistent
   counts.
@@ -302,9 +303,9 @@ The following were fixed as the specification as of 0.3.0.
 These changes alter the meaning of the numbers, so any future change is treated
 as a minor version upgrade.
 
-> This table is history as of 0.3.0. Currently, only on Windows 11 / local NTFS,
-link nodes followed with `--follow-links` can be deleted as the link itself
-only. On non-Windows platforms, deletion is refused as in 0.3.0. See
+> This table is history as of 0.3.0. Currently, on Windows 11 / local NTFS and
+local ReFS, link nodes followed with `--follow-links` can be deleted as the
+link itself only. On non-Windows platforms, deletion is refused as in 0.3.0. See
 "15. Identity verification during deletion" for details.
 
 ## 14. Changes in 0.4.0
@@ -421,17 +422,20 @@ described above.
 
 ### Windows 11 handle-based deletion
 
-Regular files on Windows 11 / local NTFS are opened with a deletion handle via
-`CreateFileW`, verified on the same handle, and then
+Regular files on Windows 11 / local NTFS and local ReFS are opened with a
+deletion handle via `CreateFileW`, verified on the same handle, and then
 `SetFileInformationByHandle(FileDispositionInfo)` is executed.
 
-- Matches the 64-bit FileId (volume serial + file index) recorded during the
-  scan
+- Matches the FileId recorded during the scan using the same identity source:
+  128-bit `FILE_ID_INFO` (`WindowsFileId128`) or the tagged 64-bit file index
+  (`WindowsFileIndex64`). Local ReFS requires `WindowsFileId128`; a 64-bit-only
+  identity is refused.
 - Has no DIRECTORY attribute
 - Has no reparse point attribute
 - Has no `FILE_ATTRIBUTE_READONLY`
 - `nNumberOfLinks == 1`
-- The filesystem name is `NTFS`
+- The filesystem name is `NTFS` or `ReFS` for local paths. On network paths only
+  `NTFS` is accepted; network ReFS shares are refused.
 
 The handle is opened under the following conditions:
 
@@ -460,18 +464,21 @@ This is a best-effort check so that pending delete is not treated as success; it
 does not completely eliminate TOCTOU.
 
 The regular-file path excludes hard links, read-only files, links / reparse
-points, directories, and non-NTFS filesystems. ReFS and FAT / exFAT were
-verified to be refused as `UnsupportedFs` on this path; Windows 10 is not
-verified. UNC / network shares are verified with the same handle path only when
-`--allow-network-delete` is specified (see §22). Normal Windows directories and
-non-Windows links keep the existing path-based path.
+points, directories, and unsupported filesystems. Local ReFS is supported with
+128-bit FileId verification. FAT / exFAT and network ReFS remain refused as
+`UnsupportedFs`; Windows 10 is not verified. UNC / network NTFS shares are
+verified with the same handle path only when `--allow-network-delete` is
+specified (see §22). Local empty directories on NTFS / ReFS are also deleted on
+the same handle; other local filesystems and non-Windows links keep the existing
+path-based path.
 
 ### Windows 11 handle-based deletion of links / junctions
 
 File symbolic links, directory symbolic links, and junctions on Windows 11 /
-local NTFS are opened with a deletion handle to the link itself, verified on the
-same handle, and then `SetFileInformationByHandle(FileDispositionInfo)` is
-executed. The link target is not opened.
+local NTFS and local ReFS are opened with a deletion handle to the link itself,
+verified on the same handle, and then
+`SetFileInformationByHandle(FileDispositionInfo)` is executed. The link target is
+not opened.
 
 The handle is opened under the following conditions:
 
@@ -482,8 +489,9 @@ The handle is opened under the following conditions:
 
 The same handle is used to verify:
 
-- Matches the 64-bit FileId (volume serial + file index) recorded during the
-  scan
+- Matches the FileId recorded during the scan using the same identity source
+  (128-bit `FILE_ID_INFO` or tagged 64-bit file index; local ReFS requires
+  128-bit)
 - Has `FILE_ATTRIBUTE_REPARSE_POINT`
 - The combination of reparse tag and `FILE_ATTRIBUTE_DIRECTORY` is one of:
   - `IO_REPARSE_TAG_SYMLINK` + no DIRECTORY (file symbolic link)
@@ -491,15 +499,17 @@ The same handle is used to verify:
   - `IO_REPARSE_TAG_MOUNT_POINT` + DIRECTORY (junction)
 - Has no `FILE_ATTRIBUTE_READONLY`
 - `nNumberOfLinks == 1`
-- The filesystem name is `NTFS`
+- The filesystem name is `NTFS` or `ReFS` (local only; network link deletion is
+  not allowed, including SMB ReFS)
 - For links recorded as `File` / `Dir` with `--follow-links`, the kind recorded
   during the scan matches `FILE_ATTRIBUTE_DIRECTORY` (`NodeKind::Other` links
   may be a file link / directory link / junction)
 
 Tags other than `IO_REPARSE_TAG_SYMLINK` / `IO_REPARSE_TAG_MOUNT_POINT`,
 combinations whose DIRECTORY attribute does not match, links with a hard-link
-count other than 1, READONLY links, and non-NTFS links are refused. Unknown
-reparse points such as OneDrive placeholders are also refused.
+count other than 1, READONLY links, and links on unsupported filesystems
+(including network ReFS) are refused. Unknown reparse points such as OneDrive
+placeholders are also refused.
 
 If handle acquisition, information retrieval, verification, or disposition
 fails, deletion is refused and dskr does not fall back to path-based deletion
@@ -517,9 +527,10 @@ TOCTOU.
 attribute. Volume mount points are not individually verified. Only the reparse
 point itself is deleted; the target volume and contents are not deleted.
 
-Windows 10, ReFS, and FAT / exFAT are not verified for link deletion. UNC /
-network shares are not deleted as link nodes. Special files not recorded as
-Windows links keep the existing path-based path.
+Local ReFS link deletion (file / directory symlinks, dangling symlinks, and
+junctions) is verified on Windows 11. Windows 10 and FAT / exFAT are not
+verified for link deletion. UNC / network shares are not deleted as link nodes.
+Special files not recorded as Windows links keep the existing path-based path.
 
 ### Scope of normal directory deletion
 
@@ -538,7 +549,7 @@ normal directories. Only empty directories can be deleted. dskr uses
   during the scan.
 - Descendants reached through a link with `--follow-links` are not deleted.
   Deleting the link itself is allowed only through the existing verified paths
-  (Windows 11 / local NTFS links, Unix empty links).
+  (Windows 11 / local NTFS and ReFS links, Unix empty links).
 - Protected paths such as the OS root, system directories, and the home
   directory itself are not deleted. The protection scope distinguishes Exact
   (the path itself) from Subtree (everything below it).
@@ -553,8 +564,9 @@ File identity verification and the actual deletion are separate operations. It
 is impossible to completely eliminate the possibility that the target is
 replaced between verification and deletion.
 
-For regular files and links / junctions on Windows 11 / local NTFS, identity
-verification and `SetFileInformationByHandle` are performed on the same handle
+For regular files and links / junctions on Windows 11 / local NTFS and ReFS,
+identity verification and `SetFileInformationByHandle` are performed on the same
+handle
 opened with `CreateFileW`, so replacement through path re-resolution after the
 open is prevented. However, if a FileId is reused between the scan and opening
 the handle, an identity match alone cannot detect it.
@@ -811,3 +823,38 @@ deep hierarchies does not occur.
   restart / host reboot, non-NTFS SMB shares other than ReFS (for example
   exFAT / FAT32), DFS referrals, Unix SMB mounts, and other Windows redirectors
   remain unverified.
+
+## 23. Local ReFS support (unreleased)
+
+- Windows file identities now record their source (`IdentitySource`). The
+  preferred source is the 128-bit `FILE_ID_INFO` FileId (`WindowsFileId128`);
+  the NTFS native directory-enumeration path keeps the tagged 64-bit file index
+  (`WindowsFileIndex64`). Deletion re-queries the same source on the same
+  handle; mixed sources or value mismatches are refused. The previous
+  `64-bit`-only behavior is retained only as the tagged fallback where
+  `FileIdInfo` is unavailable.
+- Handle-based deletion policy is explicit and path-based:
+  - Local paths: `NTFS` and `ReFS` are allowed for regular files, empty
+    directories, and links / reparse points.
+  - Network paths: only `NTFS` is allowed (with `--allow-network-delete`).
+    Network ReFS remains refused with `UnsupportedFs` / `LinkUnsupportedFs`.
+  - Local ReFS requires `WindowsFileId128`; a 64-bit-only identity is refused
+    with `FileIdUnavailable`.
+  - exFAT / FAT32 normal-file refusal and the existing path-based empty
+    directory path are unchanged.
+- Local ReFS links: file / directory symlinks, dangling symlinks, and junctions
+  are verified on the link's own handle and deleted without opening the target.
+  Unknown reparse tags, READONLY links, hard-link counts other than 1, and
+  non-local or unsupported filesystems remain refused.
+- Local ReFS verification on Windows 11 build 26300 (local ReFS volume,
+  4096 bytes/cluster and local NTFS regression): `tests/windows_fs.rs` 19
+  passed / 0 failed on both filesystems. Checks covered 128-bit stability,
+  normal file / empty directory deletion, scanned-identity deletion, parent-ID
+  matching, wrong ID / 64-bit source refusal, read-only file / directory refusal
+  without attribute changes, non-empty directory refusal, symlink / dangling symlink /
+  junction deletion with target preservation, recursive deletion and read-only
+  recursive deletion, and volume-root precheck refusal. TUI-level ReFS
+  deletion, Windows 10, other ReFS cluster sizes, integrity streams, block
+  cloning, and network ReFS share re-verification were not tested in this run.
+- Verification: `cargo test` (387 unit tests plus integration tests), fmt,
+  clippy all targets (including `probe`), and the real-volume tests above.

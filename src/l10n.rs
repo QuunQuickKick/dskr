@@ -435,7 +435,7 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
             format!("The file has {links} hard links; deletion was aborted")
         }
         DeleteReason::UnsupportedFs { fs } => {
-            format!("Deletion is not supported on non-NTFS filesystems: {fs}")
+            format!("Deletion is not supported on this filesystem: {fs}")
         }
         DeleteReason::DispositionFailed { source, close } => {
             let mut message =
@@ -489,7 +489,7 @@ fn en_delete_reason(reason: &DeleteReason) -> String {
             format!("Links with {links} hard links cannot be deleted")
         }
         DeleteReason::LinkUnsupportedFs { fs } => {
-            format!("Links on non-NTFS filesystems cannot be deleted: {fs}")
+            format!("Links on this filesystem cannot be deleted: {fs}")
         }
         DeleteReason::JunctionNotDirectory => {
             "The junction does not have the DIRECTORY attribute; deletion was aborted".into()
@@ -1101,7 +1101,7 @@ mod tests {
             (DeleteReason::HardLinked { links: 2 }, "hard links"),
             (
                 DeleteReason::UnsupportedFs { fs: "FAT32".into() },
-                "non-NTFS",
+                "filesystem",
             ),
             (DeleteReason::ReadOnly, "Read-only"),
             (DeleteReason::ReadOnlyFilesystem, "read-only filesystem"),

@@ -642,7 +642,7 @@ attribute, read-only files and folders are refused. When it does not (for
 example Samba with DOS attribute support disabled), the confirmation dialog
 shows a warning and dskr follows the share's server-side ACL / permissions.
 The "read-only items are never deleted" guarantee is therefore weaker on network
-shares than on local NTFS.
+shares than on local NTFS / ReFS.
 
 - Only Windows UNC paths and network drives are supported. Other network
   filesystems (NFS, SMB mounts on Unix, and so on) remain refused for deletion.
@@ -696,30 +696,38 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   shown (for example with `--exclude-hidden`) also prevent deletion.
 - Symbolic links / junctions are not followed; only the link itself is deleted.
 - Immediately before deletion, dskr re-reads the file identity recorded during
-  the scan (Unix: device / inode, Windows: volume serial / file index) and the
-  link kind, and compares them. If they do not match, deletion is refused.
+  the scan (Unix: device / inode, Windows: 128-bit `FILE_ID_INFO` FileId or the
+  tagged 64-bit file index fallback) and the link kind, and compares them. If
+  they do not match, deletion is refused. Local ReFS requires the 128-bit FileId
+  and does not fall back to the 64-bit index.
 - A directory that is a mount point is refused before the OS removal call, even
   when the parent directory is not writable. On Unix, a target on a read-only
   filesystem is refused without attempting deletion where the mount reports it;
   Linux also detects read-only bind mounts. On Windows, local read-only volumes
   are checked before deletion, and network paths report the write-protect error
   with the same reason.
-- On Windows 11 / local NTFS, regular files are opened with a deletion handle
-  and re-verified on the same handle (FileId, kind, attributes, hard-link
-  count, filesystem) before the delete request is issued.
+- On Windows 11 / local NTFS and local ReFS, regular files are opened with a
+  deletion handle and re-verified on the same handle (FileId matched to the
+  recorded source, kind, attributes, hard-link count, filesystem) before the
+  delete request is issued. Local ReFS requires the 128-bit FileId.
 - File symbolic links, directory symbolic links, and junctions on Windows 11 /
-  local NTFS are opened with a handle to the link itself and re-verified on the
-  same handle (FileId, volume, reparse tag, DIRECTORY attribute, READONLY,
-  hard-link count, filesystem) before the delete request is issued. The link
-  target is not opened.
+  local NTFS and local ReFS are opened with a handle to the link itself and
+  re-verified on the same handle (FileId, volume, reparse tag, DIRECTORY
+  attribute, READONLY, hard-link count, filesystem) before the delete request
+  is issued. The link target is not opened.
 - Windows link deletion accepts only the reparse tags
   `IO_REPARSE_TAG_SYMLINK` (file / directory) and
   `IO_REPARSE_TAG_MOUNT_POINT` (junction with the DIRECTORY attribute). Unknown
   reparse tags such as OneDrive placeholders, links whose attribute combination
   does not match, links with a hard-link count other than 1, READONLY links, and
-  links on non-NTFS filesystems are refused.
+  links on unsupported filesystems are refused. Network shares never allow link
+  deletion, including SMB ReFS shares.
 - Windows 11 handle-based deletion refuses regular files whose hard-link count
-  is not 1, read-only files, directories, and non-NTFS filesystems.
+  is not 1, read-only files, directories, and unsupported filesystems (network
+  ReFS shares and FAT / exFAT are refused).
+- On Windows local NTFS / ReFS, empty directories are also verified and deleted
+  on the same handle. Other local filesystems keep the existing non-recursive
+  directory path.
 - Windows 10 handle-based deletion is not verified. It is not guaranteed to work
   on Windows 10.
 - Normal Windows directories are also deleted only when empty. Non-Windows links
@@ -793,23 +801,24 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   behind (known limitation). On Windows network shares, the recursive-delete
   confirmation warns about this, and an access-denied failure includes a hint
   that read-only files on SMB can cause failure and are not changed.
-- Windows link deletion is verified on Windows 11 / local NTFS. Windows 10,
-  ReFS / FAT / exFAT, and UNC / network drives are out of scope.
+- Windows link deletion is verified on Windows 11 / local NTFS and local ReFS
+  (file / directory symlinks, dangling symlinks, and junctions). Windows 10,
+  FAT / exFAT, and UNC / network drives are out of scope.
 - On Windows local exFAT / FAT32, VHDX tests confirmed that FileId is
   available, parent-aware empty-directory deletion succeeds, and normal file
   deletion is refused.
-- On Windows 11 local ReFS (4096-byte-cluster VHDX), tests confirmed that
-  64-bit FileId is available and stable, parent-aware empty-directory deletion
-  succeeds, wrong parent identity is refused, normal file deletion is refused
-  (`unsupported_fs`), nested recursive deletion succeeds, and recursive deletion
-  removes a read-only file. ReFS allocation size uses OS `AllocationSize`
-  (8-byte rounding up to one cluster, cluster rounding above). A remote SMB
-  ReFS share also returned `ReFS`, provided 64-bit / 128-bit FileId,
-  reported `FileRemoteProtocolInfo` unavailable (998), and refused handle-based
-  normal-file / empty-directory deletion with `unsupported_fs`. TUI-level ReFS
-  deletion was not verified. Recursive-delete API probes deleted nested folders
-  on remote SMB ReFS and NTFS shares, while a directory containing a read-only
-  file failed with access denied (OS error 5) and contents remained.
+- On Windows 11 local ReFS, tests confirmed that 128-bit `FILE_ID_INFO` FileId
+  is available and stable, normal file and empty-directory deletion (including
+  parent-ID checks) succeed, wrong IDs are refused, read-only files are refused
+  without changing attributes, links and junctions are deleted while keeping
+  their targets, nested recursive deletion succeeds, and recursive deletion
+  removes a read-only file. A 64-bit-only identity is refused for local ReFS
+  deletion. ReFS allocation size uses OS `AllocationSize` (8-byte rounding up to
+  one cluster, cluster rounding above). On local NTFS, the native directory
+  enumeration path keeps tagged 64-bit IDs and deletion revalidates them with
+  the same source. A remote SMB ReFS share still returns `ReFS`, reports
+  `FileRemoteProtocolInfo` unavailable (998), and refuses handle-based
+  normal-file / empty-directory deletion with `unsupported_fs`.
 - `IO_REPARSE_TAG_MOUNT_POINT` is treated as a junction with the DIRECTORY
   attribute. Volume mount points are not individually verified. Only the
   reparse point itself is deleted; the target volume and contents are not

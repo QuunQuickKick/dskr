@@ -1,15 +1,46 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 
+/// ファイル識別子の取得源。
+///
+/// 64 ビット値と 128 ビット値は同じ数値でも別物として扱うため、
+/// [`FileId`] の同一性比較にも取得源を含めます。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IdentitySource {
+    /// Unix の `(device, inode)`。
+    UnixDevIno,
+    /// Windows の `BY_HANDLE_FILE_INFORMATION` の 64 ビット file index。
+    WindowsFileIndex64,
+    /// Windows の `FILE_ID_INFO` の 128 ビット FileId。
+    WindowsFileId128,
+    /// 取得源を特定できない。
+    Unknown,
+}
+
+impl IdentitySource {
+    /// 現在のプラットフォームで優先する取得源。
+    pub const fn preferred() -> Self {
+        #[cfg(unix)]
+        let source = Self::UnixDevIno;
+        #[cfg(windows)]
+        let source = Self::WindowsFileId128;
+        #[cfg(not(any(unix, windows)))]
+        let source = Self::Unknown;
+        source
+    }
+}
+
 /// 走査時と削除時の同一性を確認するためのファイル識別子。
 ///
-/// Unix では `(device, inode)`、Windows では
-/// `(volume serial, file index)` を保持します。値が取得できない場合は
-/// [`FileId::UNKNOWN`] を使い、削除時は安全側に倒して拒否します。
+/// Unix では `(device, inode)`、Windows では `(volume serial, file index)` を
+/// 保持します。Windows の 128 ビット FileId (`FILE_ID_INFO`) は `index` の
+/// 下位 128 ビットに格納し、取得源を `source` に記録します。値が取得できない
+/// 場合は [`FileId::UNKNOWN`] を使い、削除時は安全側に倒して拒否します。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FileId {
     pub volume: u64,
-    pub index: u64,
+    pub index: u128,
+    pub source: IdentitySource,
 }
 
 impl FileId {
@@ -17,11 +48,40 @@ impl FileId {
     pub const UNKNOWN: FileId = FileId {
         volume: 0,
         index: 0,
+        source: IdentitySource::Unknown,
     };
 
-    /// 有効な識別情報か。0 は OS が返さない無効値として扱う。
+    /// 取得源を指定してファイル識別子を作る。
+    pub const fn new(volume: u64, index: u128, source: IdentitySource) -> Self {
+        Self {
+            volume,
+            index,
+            source,
+        }
+    }
+
+    /// Unix の `(device, inode)` から作る。
+    pub const fn unix(device: u64, inode: u64) -> Self {
+        Self::new(device, inode as u128, IdentitySource::UnixDevIno)
+    }
+
+    /// Windows の 64 ビット file index から作る。
+    pub const fn windows_index_64(volume: u64, index: u64) -> Self {
+        Self::new(volume, index as u128, IdentitySource::WindowsFileIndex64)
+    }
+
+    /// Windows の 128 ビット FileId から作る。
+    pub const fn windows_id_128(volume: u64, identifier: [u8; 16]) -> Self {
+        Self::new(
+            volume,
+            u128::from_le_bytes(identifier),
+            IdentitySource::WindowsFileId128,
+        )
+    }
+
+    /// 有効な識別情報か。0 または取得源不明は無効値として扱う。
     pub fn is_known(self) -> bool {
-        self.volume != 0 && self.index != 0
+        self.volume != 0 && self.index != 0 && self.source != IdentitySource::Unknown
     }
 }
 
@@ -492,14 +552,16 @@ mod tests {
         assert_eq!(t.id(0), FileId::UNKNOWN);
         assert_eq!(t.id(99), FileId::UNKNOWN);
 
-        let id = FileId {
-            volume: 1,
-            index: 2,
-        };
+        let id = FileId::new(1, 2, IdentitySource::UnixDevIno);
         t.set_id(0, id, false);
         assert_eq!(t.id(0), id);
         assert!(!t.id_link_like(0));
         assert_eq!(t.id(99), FileId::UNKNOWN);
+
+        // 同じ数値でも取得源が違えば別の ID として扱う。
+        let other_source = FileId::new(id.volume, id.index, IdentitySource::WindowsFileIndex64);
+        assert_ne!(id, other_source);
+        assert!(!FileId::new(1, 2, IdentitySource::Unknown).is_known());
 
         // リンク種別も記録する。
         t.set_id(0, id, true);
