@@ -105,7 +105,10 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   ハンドル削除の失敗後にこの経路へ切り替えるフォールバックは行わない。
   Windows では非再帰 rmdir の成功後も新規ハンドルで状態を確認する。
   exFAT / FAT32 の VHDX 検証では FileId が取得でき、親 ID 付き空ディレクトリ
-  削除は成功し、通常ファイル削除は拒否された。ReFS は未検証。
+  削除は成功し、通常ファイル削除は拒否された。Windows 11 ローカル ReFS では
+  64-bit FileId が利用可能で、親 ID 付き空ディレクトリ削除は成功、通常ファイル
+  削除は拒否された。リモート SMB ReFS 共有では通常ファイル / 空ディレクトリ
+  削除が `UnsupportedFs` で拒否され、偽成功はなかった。
 - `check_target` / `remove_target` は `DeleteCapabilities` を参照し、
   ネットワーク / 未知の環境を拒否する。Unix は削除時に `classify_fs` で
   再分類し、リンクは親ディレクトリのファイルシステムで判定する。
@@ -176,6 +179,15 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
     structure version=4, size=116, server capabilities=111) を返したが、
     再実行では `ERROR_NOACCESS (998)` となり再現しなかった。
   - ループバック UNC は実 SMB の能力判定に使えない。
+- リモート SMB (Windows 11 クライアント、標準ユーザー):
+  - ReFS 共有は FS 名 `ReFS`、64-bit / 128-bit FileId 利用可、
+    `FileRemoteProtocolInfo` は `ERROR_NOACCESS (998)`。ハンドルベースの
+    通常ファイル / 空ディレクトリ削除は `UnsupportedFs` で拒否された。
+  - NTFS 共有は FS 名 `NTFS`、128-bit low-64 一致、remote protocol info は
+    `998`。削除プローブ 11 件はすべて成功した。
+  - 再帰削除 API プローブは両共有で入れ子ディレクトリ削除に成功し、
+    読み取り専用ファイルを含むディレクトリはアクセス拒否 (os error 5) で
+    失敗して内容が残った。
 - 実 SMB（OpenMediaVault / Samba、バックエンド Btrfs RAID1）:
   - 専用テストフォルダの root / 通常ファイル / 空ディレクトリで、
     64 ビット FileId は取得でき、2 回の呼び出しで安定した。
@@ -286,9 +298,13 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   読み取り専用ファイルを含む再帰削除は成功した。ループバック SMB ReFS 共有は
   FS 名 `ReFS` を返し、通常ファイル / 空ディレクトリ削除を `unsupported_fs` で
   拒否して成功扱いしなかった (`docs/verification/windows.md`)。
+  別ホストの SMB 共有でも確認し、ReFS 共有は通常ファイル / 空ディレクトリ削除を
+  `unsupported_fs` で拒否、同じホストの NTFS 共有は削除プローブ 11 件すべて
+  成功した。両共有で再帰削除 API プローブを行い、入れ子ディレクトリ削除は
+  成功、読み取り専用ファイルを含むディレクトリはアクセス拒否 (os error 5) で
+  失敗して内容が残った。
 - 残課題: フェイルオーバー、NAS 再起動の `after-close` 以外の段階、
-  Windows NTFS の SMB サービス再起動 / ホスト再起動、リモート SMB の ReFS
-  共有、非 NTFS の SMB 共有、Unix の SMB マウント、DFS 紹介、Windows の
-  その他のネットワークリダイレクタ。
+  Windows NTFS の SMB サービス再起動 / ホスト再起動、非 NTFS の SMB 共有、
+  Unix の SMB マウント、DFS 紹介、Windows のその他のネットワークリダイレクタ。
 - 次: 設定ファイル（`--config` / `--no-config` と `[path ...]` セクション）は
   別 PR で追加した。安全系オプションは設定ファイルで指定できない。

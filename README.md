@@ -131,9 +131,9 @@ verification are not deleted (fail-closed).
   Read-only items are refused when the share exposes the attribute; otherwise the
   server ACL applies (server-enforced). Links on network shares are not deleted.
   Verification covered SMB shares; other Windows redirectors are unverified.
-- On Windows exFAT / FAT32, recursive deletion can fail if the tree contains a
-  read-only file; the read-only file may remain (known limitation). See
-  [USAGE.md](USAGE.md) §8.
+- On Windows exFAT / FAT32, and on tested SMB NTFS / ReFS shares, recursive
+  deletion can fail if the tree contains a read-only file; the read-only file
+  may remain (known limitation). See [USAGE.md](USAGE.md) §8.
 - Normal deletion refuses protected paths, network paths without
   `--allow-network-delete`, and unknown filesystems. Recursive deletion allows
   network / unknown targets with strong warnings.

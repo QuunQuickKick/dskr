@@ -403,10 +403,13 @@ described above.
   `remove_dir_all` where the mount reports it. On Windows, local read-only
   volumes are refused; network paths rely on the OS error.
 - Network / `Unknown` filesystems and filtered scans are allowed with warnings.
-- On Windows, NTFS can delete read-only files through `remove_dir_all`. On
-  exFAT / FAT32, recursive deletion can fail with access denied when the tree
-  contains a read-only file. dskr does not change attributes, so the read-only
-  file may remain (known limitation).
+- On Windows 11, local NTFS and local ReFS can delete read-only files through
+  `remove_dir_all`. On exFAT / FAT32, recursive deletion can fail with access
+  denied when the tree contains a read-only file. On remote SMB NTFS / ReFS
+  shares in the 2026-12-17 probe, recursive deletion failed with access denied
+  (OS error 5) when the tree contained a read-only file; the read-only file and
+  directory contents remained. dskr does not change attributes, so the
+  read-only file may remain (known limitation).
 - Child file identities are not verified. The target may be replaced between
   confirmation and deletion.
 - Partial deletion is possible. Progress and cancellation are not provided.
@@ -787,7 +790,17 @@ deep hierarchies does not occur.
   available, `FileRemoteProtocolInfo` was unavailable (998), and handle-based
   normal-file / empty-directory deletion was refused with `UnsupportedFs`
   (opt-in, scanned-identity, and pending-delete probes were also refused with
-  `UnsupportedFs`); no deletion was reported as success. Whole NAS reboot stages
-  other than `after-close`, failover, Windows NTFS SMB service restart / host
-  reboot, remote SMB ReFS shares, non-NTFS SMB shares, DFS referrals, Unix SMB
-  mounts, and other Windows redirectors remain unverified.
+  `UnsupportedFs`); no deletion was reported as success. On the remote SMB
+  host, the ReFS share reported `ReFS` as the filesystem name: 64-bit and
+  128-bit FileId were available, `FileRemoteProtocolInfo` was unavailable (998),
+  and handle-based normal-file / empty-directory deletion (including opt-in,
+  scanned-identity, and pending-delete probes) was refused with
+  `UnsupportedFs`; no deletion was reported as success. The remote SMB NTFS
+  share passed all 11 deletion-probe tests, including normal file, empty
+  directory, opt-in, scanned identity, pending delete, read-only refusal, and
+  sharing-violation refusal. A recursive-delete API probe on both shares
+  deleted nested directories (`Ok(())`); a directory containing a read-only
+  file returned `PermissionDenied` (OS error 5) on both shares. Whole NAS
+  reboot stages other than `after-close`, failover, Windows NTFS SMB service
+  restart / host reboot, non-NTFS SMB shares, DFS referrals, Unix SMB mounts,
+  and other Windows redirectors remain unverified.
