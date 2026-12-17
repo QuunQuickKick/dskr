@@ -754,6 +754,6 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   行い、入れ子ディレクトリは `Ok(())` で削除されましたが、読み取り専用
   ファイルを含むディレクトリは `PermissionDenied` (os error 5) で失敗し
   内容が残りました。NAS 再起動の `after-close` 以外の段階、フェイルオーバー、
-  Windows NTFS の SMB サービス再起動 / ホスト再起動、非 NTFS の SMB 共有、
-  DFS 紹介、Unix の SMB マウント、Windows のその他のネットワーク
-  リダイレクタは未検証です。
+  Windows NTFS の SMB サービス再起動 / ホスト再起動、ReFS 以外の非 NTFS SMB
+  共有（exFAT / FAT32 など）、DFS 紹介、Unix の SMB マウント、Windows の
+  その他のネットワークリダイレクタは未検証です。

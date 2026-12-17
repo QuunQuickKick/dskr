@@ -22,6 +22,19 @@
   従います。`--format` / `--output` / `--json` / `--csv` / `--no-tui` / `--top`
   と `--shared-blocks` は実行モードや試験的集計を切り替えるため CLI 専用の
   ままです。
+- Windows 検証ハーネス `scripts\test-windows.ps1` に `-UncTestPath` を追加しました。
+  任意の UNC 共有を指定して UNC スモークテストを実行でき、指定した共有に
+  アクセスできない場合は SKIP ではなく FAIL になります。
+
+### 変更
+
+- CI の macOS テスト / パッケージジョブを Intel ランナー `macos-26-intel` に
+  変更し、Draft PR では CI ジョブを実行しないようにしました。CI は Ready な
+  PR への push / Ready for review への変更と main への push で実行されます。
+- Windows のネットワークパスで FS 名を取得できる非 NTFS の空ディレクトリは、
+  通常ファイル経路と同じ `unsupported_fs` で拒否するようにしました。
+  FS 名を取得できない場合は `capability_unavailable` で拒否し、path-based
+  削除へはフォールバックしません。
 
 ### 修正
 
@@ -31,6 +44,35 @@
   保持します。削除確認ダイアログ、再帰削除のリスク表示、終了確認、走査中
   メッセージ、フッタメッセージ、エラー一覧の詳細、ヘルプ、保存フォームの
   エラーに適用します（キー案内の列レイアウトは従来どおり維持します）。
+- Windows のネットワーク共有で再帰削除の確認画面に読み取り専用ファイルの
+  注意を表示し、アクセス拒否 (`PermissionDenied`) で失敗した場合は
+  SMB / 読み取り専用ファイルの補足をエラー詳細に表示するようにしました。
+  dskr は属性を変更しません。
+
+### 検証
+
+- Windows 11 実機のローカル ReFS VHDX と、ローカル / リモート SMB の ReFS・
+  NTFS 共有で、ReFS の割当サイズ境界、FileId、通常削除拒否、空ディレクトリ /
+  再帰削除、読み取り専用ファイルの挙動を確認しました。ローカル ReFS の
+  ボリュームテストは 9 件、リモート SMB の削除プローブは ReFS / NTFS 各 14 件が
+  成功しました。`network_delete_probe` は ReFS の拒否と対象残存、公開経路の
+  空ディレクトリ拒否、SMB 再帰削除を検証するよう更新しています。
+- 読み取り専用ファイルを含む再帰削除は、Windows 11 のローカル NTFS / ReFS では
+  成功し、検証したリモート SMB NTFS / ReFS 共有ではアクセス拒否 (os error 5) で
+  失敗して内容が残ることを確認しました。
+- SMB サービスの再起動・共有設定変更・NAS 全体再起動中の削除プローブ記録を
+  `docs/verification/windows.md` に追加しました。プローブ一時停止フック
+  (`probe` feature / debug ビルド限定) も追加しています。
+- 未検証: フェイルオーバー、NAS 再起動の `after-close` 以外の段階、Windows
+  NTFS の SMB サービス再起動 / ホスト再起動、TUI での ReFS 削除、
+  ReFS 以外の非 NTFS SMB 共有（exFAT / FAT32 など）、DFS 紹介、Unix の SMB
+  マウント、その他の Windows リダイレクタ。
+
+### ドキュメント
+
+- `AGENTS.md` / `DEVELOPMENT` 日英に 2 回の自己レビュー、Draft PR の CI 規則、
+  `macos-26-intel`、`-UncTestPath` を追記しました。README / USAGE / ACCURACY
+  日英、設計メモ、検証記録を最新の実装と実機検証に合わせて更新しました。
 
 ## [0.7.7](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.7) (2026-12-15)
 
