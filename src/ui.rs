@@ -282,7 +282,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect) {
         };
         // 長い日本語メッセージが切れないように折り返す。
         let text_w = area.width.saturating_sub(2) as usize;
-        let lines: Vec<Line<'static>> = wrap_display(msg, text_w)
+        let lines: Vec<Line<'static>> = wrap_message(msg, text_w)
             .into_iter()
             .map(Line::from)
             .collect();
@@ -560,6 +560,15 @@ fn row(
 /// フッタに表示する操作メッセージの最大行数。
 const FOOTER_MESSAGE_MAX_LINES: usize = 6;
 
+/// TUI メッセージ用の無害化。l10n の文区切り (`\n`) は残し、
+/// 各文の中の制御文字や行区切り文字は `sanitize_display` で無害化する。
+fn sanitize_message_lines(text: &str) -> String {
+    text.split('\n')
+        .map(sanitize_display)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// フッタのメッセージを表示幅で折り返す。
 ///
 /// `max_lines` を超える場合は末尾を `...` で省略し、本文の表示領域を
@@ -571,7 +580,7 @@ fn footer_message_lines(app: &App, width: usize, max_lines: usize) -> Vec<String
     if width == 0 || max_lines == 0 {
         return Vec::new();
     }
-    let mut lines = wrap_display(&format!(" {}", sanitize_display(msg)), width);
+    let mut lines = wrap_message(&format!(" {}", sanitize_message_lines(msg)), width);
     if lines.len() > max_lines {
         lines.truncate(max_lines);
         if let Some(last) = lines.last_mut() {
@@ -867,7 +876,7 @@ fn draw_errors(f: &mut Frame, app: &App, area: Rect) {
         .errors
         .get(sel_idx)
         .map(|e| {
-            wrap_display(
+            wrap_message(
                 &format!(
                     "{}: {}",
                     sanitize_display(&e.path),
@@ -970,7 +979,7 @@ fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from(""));
         lines.push(Line::from(keys));
     } else {
-        for piece in wrap_display(body, inner_w) {
+        for piece in wrap_message(body, inner_w) {
             lines.push(Line::from(piece));
         }
         lines.push(Line::from(""));
@@ -995,8 +1004,9 @@ fn draw_confirm_quit(f: &mut Frame, app: &App, area: Rect) {
 ///
 /// 全ロケール共通の仕様:
 ///
-/// - パス以外の行 (安全注意・ブロック理由・エラー) は表示幅で折り返し、
-///   `...` で切らない。
+/// - パス以外の行 (安全注意・ブロック理由・エラー) は文章メッセージとして
+///   文の区切りで改行し、1 文が表示幅を超える場合だけ表示幅で折り返す
+///   (`...` で切らない)。
 /// - 高さは内容に応じて伸縮し、端末高さを超える分は中央をスクロールする
 ///   (`Up/Down` / `PgUp` / `PgDn` / `Home` / `End`)。スクロール中はタイトルに
 ///   位置を表示する。
@@ -1425,13 +1435,14 @@ fn draw_export_form(f: &mut Frame, app: &App, area: Rect) {
             )));
         }
     }
-    lines.push(match &app.export_error {
-        Some(err) => Line::from(Span::styled(
-            fit_width(&format!(" ! {err}"), inner_w),
-            Style::new().fg(Color::Red),
-        )),
-        None => Line::from(""),
-    });
+    match &app.export_error {
+        Some(err) => {
+            for piece in wrap_message(&format!(" ! {err}"), inner_w) {
+                lines.push(Line::from(Span::styled(piece, Style::new().fg(Color::Red))));
+            }
+        }
+        None => lines.push(Line::from("")),
+    }
 
     let needed_h = lines.len() as u16 + 2;
     let height = if inner_w >= 56 {
@@ -1606,9 +1617,54 @@ fn wrap_display(s: &str, max: usize) -> Vec<String> {
     out
 }
 
+/// 文章メッセージを表示幅で折り返す。
+///
+/// - `\n` は文・段落の論理的な区切りとして扱い、各区画は必ず新しい行から始める。
+/// - 先頭の空白はインデントとして折り返し後の各行にも保持する。
+/// - 1 区画が表示幅を超える場合は `wrap_display` により語/文字境界で折り返す。
+/// - キー案内など、空白のレイアウトを保つ文字列には使わず `wrap_display` を使う。
+fn wrap_message(s: &str, max: usize) -> Vec<String> {
+    if max == 0 {
+        return s.split('\n').map(str::to_string).collect();
+    }
+    let indent: String = s.chars().take_while(|&c| c == ' ').collect();
+    let indent_w = indent.len();
+    let mut out = Vec::new();
+    for raw_segment in s.split('\n') {
+        // 後続の文はインデントを持たない生の文面でも、全体のインデントを
+        // 付け直す。文面側が同じインデントを持っている場合も二重にならないよう外す。
+        let segment = raw_segment
+            .strip_prefix(indent.as_str())
+            .unwrap_or(raw_segment);
+        if segment.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let avail = max.saturating_sub(indent_w);
+        let (prefix, wrap_w) = if avail == 0 {
+            ("", max)
+        } else {
+            (indent.as_str(), avail)
+        };
+        for piece in wrap_display(segment, wrap_w) {
+            // 極端に狭い幅ではインデントを付けると幅を超えるため、
+            // その行だけインデントを省略する。
+            if prefix.is_empty() || piece.is_empty() || indent_w + piece.width() <= max {
+                out.push(format!("{prefix}{piece}"));
+            } else {
+                out.push(piece);
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
 /// 単一スタイルの行を表示幅で折り返して追加する。
 fn push_wrapped(lines: &mut Vec<Line<'static>>, text: &str, style: Style, width: usize) {
-    for piece in wrap_display(text, width) {
+    for piece in wrap_message(text, width) {
         lines.push(Line::from(Span::styled(piece, style)));
     }
 }
@@ -1999,6 +2055,69 @@ mod tests {
         assert_eq!(lines.concat(), "abcdefghij");
         // 先頭のインデントは保持される。
         assert_eq!(wrap_display(" x", 10), vec![" x"]);
+    }
+
+    #[test]
+    fn wrap_message_breaks_at_explicit_sentence_boundaries() {
+        let ja = " 空のフォルダのみ削除できます。\n中身は削除しません。";
+        assert_eq!(
+            wrap_message(ja, 74),
+            vec![" 空のフォルダのみ削除できます。", " 中身は削除しません。"]
+        );
+        let en = " Only empty folders are deleted.\nContents are not deleted.";
+        assert_eq!(
+            wrap_message(en, 74),
+            vec![
+                " Only empty folders are deleted.",
+                " Contents are not deleted."
+            ]
+        );
+        // 文の区切り以外の `.` や `...`、パスは改行に使わない。
+        let path_text = " path /tmp/a.bin: e.g. bad...";
+        assert_eq!(wrap_message(path_text, 74), vec![path_text]);
+    }
+
+    #[test]
+    fn wrap_message_wraps_long_sentences_and_keeps_indent() {
+        let text = " 一文目です。\n二文目は長い文章で、表示幅を超える場合に折り返されます。";
+        let lines = wrap_message(text, 20);
+        assert!(lines.len() > 2, "{lines:?}");
+        assert_eq!(lines[0], " 一文目です。");
+        for line in &lines {
+            assert!(line.starts_with(' '), "インデントが消えた: {line:?}");
+            assert!(
+                line.width() <= 20 || line.trim_start().chars().count() == 1,
+                "幅を超えた: {line:?}"
+            );
+        }
+        assert!(lines.iter().any(|l| l.starts_with(" 二文目")), "{lines:?}");
+        let joined: String = lines.concat().chars().filter(|c| *c != ' ').collect();
+        let original: String = text.chars().filter(|c| *c != ' ' && *c != '\n').collect();
+        assert_eq!(joined, original);
+    }
+
+    #[test]
+    fn wrap_message_preserves_content_at_tiny_widths() {
+        let texts = [
+            " この操作は取り消せません。",
+            " 一文目です。\n二文目です。",
+            "abcdef ghij",
+        ];
+        for text in texts {
+            for max in [1usize, 2, 3, 5, 8] {
+                let lines = wrap_message(text, max);
+                assert!(!lines.is_empty());
+                for line in &lines {
+                    assert!(
+                        line.width() <= max || line.chars().count() == 1,
+                        "{text:?} max={max}: {line:?}"
+                    );
+                }
+                let joined: String = lines.concat().chars().filter(|c| *c != ' ').collect();
+                let original: String = text.chars().filter(|c| *c != ' ' && *c != '\n').collect();
+                assert_eq!(joined, original, "{text:?} max={max}");
+            }
+        }
     }
 
     /// 極小端末 (40x10) でも、スクロールすれば安全注意を最後まで読め、
@@ -2490,6 +2609,88 @@ mod tests {
     }
 
     #[test]
+    fn delete_dialog_puts_each_sentence_on_its_own_line() {
+        for (locale, pairs) in [
+            (
+                crate::locale::Locale::Ja,
+                [
+                    ("空のフォルダのみ削除できます。", "中身は削除しません。"),
+                    (
+                        "ネットワーク共有では読み取り専用属性を確認できない場合があります。",
+                        "サーバーの権限に従います。",
+                    ),
+                ],
+            ),
+            (
+                crate::locale::Locale::En,
+                [
+                    (
+                        "Only empty folders are deleted.",
+                        "Contents are not deleted.",
+                    ),
+                    (
+                        "On network shares, read-only attributes may not be observable.",
+                        "Server permissions apply.",
+                    ),
+                ],
+            ),
+        ] {
+            let mut app = en_app();
+            app.locale = locale;
+            app.allow_delete = true;
+            app.mode = Mode::ConfirmDelete;
+            let mut target = delete_target(NodeKind::Dir, true, None);
+            target.server_enforced = true;
+            app.delete_target = Some(target);
+            let text = render(&mut app, 80, 24);
+            let squash =
+                |value: &str| -> String { value.chars().filter(|c| !c.is_whitespace()).collect() };
+            let rows: Vec<String> = text.lines().map(&squash).collect();
+            for (first, second) in pairs {
+                let first = squash(first);
+                let second = squash(second);
+                let first_row = rows
+                    .iter()
+                    .position(|row| row.contains(&first))
+                    .unwrap_or_else(|| panic!("{first:?} が見つかりません: {text}"));
+                let second_row = rows
+                    .iter()
+                    .position(|row| row.contains(&second))
+                    .unwrap_or_else(|| panic!("{second:?} が見つかりません: {text}"));
+                assert_ne!(first_row, second_row, "{first:?} / {second:?}\n{text}");
+                assert!(!rows[first_row].contains(&second), "{text}");
+                assert!(!rows[second_row].contains(&first), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn delete_dialog_error_breaks_sentences() {
+        let mut app = test_app();
+        app.allow_delete = true;
+        app.mode = Mode::ConfirmDelete;
+        let mut target = delete_target(NodeKind::File, false, None);
+        target.error = Some("削除は保留中です。\n再走査してください: /tmp/a.bin".to_string());
+        app.delete_target = Some(target);
+        let text = render(&mut app, 80, 24);
+        let squash =
+            |value: &str| -> String { value.chars().filter(|c| !c.is_whitespace()).collect() };
+        let rows: Vec<String> = text.lines().map(&squash).collect();
+        let first = squash("削除は保留中です。");
+        let second = squash("再走査してください: /tmp/a.bin");
+        let first_row = rows
+            .iter()
+            .position(|row| row.contains(&first))
+            .unwrap_or_else(|| panic!("{first:?} が見つかりません: {text}"));
+        let second_row = rows
+            .iter()
+            .position(|row| row.contains(&second))
+            .unwrap_or_else(|| panic!("{second:?} が見つかりません: {text}"));
+        assert_ne!(first_row, second_row, "{text}");
+        assert!(!rows[first_row].contains(&second), "{text}");
+    }
+
+    #[test]
     fn recursive_delete_dialog_shows_risks_and_delete_prompt() {
         let mut app = test_app();
         app.allow_delete = true;
@@ -2764,6 +2965,14 @@ mod tests {
         assert_eq!(lines.len(), 4, "{lines:?}");
         assert!(!lines.iter().any(|l| l.contains("TAIL")), "{lines:?}");
         assert!(lines.last().unwrap().ends_with("..."), "{lines:?}");
+    }
+
+    #[test]
+    fn footer_message_preserves_sentence_breaks_and_sanitizes_controls() {
+        let mut app = en_app();
+        app.message = Some("First sentence.\nSecond sentence\u{1b}[31m".to_string());
+        let lines = footer_message_lines(&app, 80, FOOTER_MESSAGE_MAX_LINES);
+        assert_eq!(lines, vec![" First sentence.", " Second sentence?[31m"]);
     }
 
     #[test]
@@ -3164,6 +3373,22 @@ mod tests {
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(matches!(app.mode, Mode::Normal));
         assert!(app.message.as_deref().unwrap_or("").contains("キャンセル"));
+    }
+
+    #[test]
+    fn export_form_wraps_error_message() {
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        app.mode = Mode::ExportForm;
+        app.export_error =
+            Some("出力に失敗しました: 保存先を確認してから、もう一度実行してください".to_string());
+        let text = render(&mut app, 60, 24);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("出力に失敗しました"), "{text}");
+        assert!(
+            compact.contains("もう一度実行してください"),
+            "エラーが末尾で省略されました: {text}"
+        );
     }
 
     #[test]

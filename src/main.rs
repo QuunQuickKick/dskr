@@ -355,11 +355,9 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
     };
     if let Some(reason) = &delete_blocked_reason {
         // 削除ブロック理由は安全性に関わる文言のため、Locale 別の表示は l10n 経由。
-        eprintln!(
-            "{}{}",
-            dskr::l10n::warning_prefix(locale),
-            dskr::l10n::delete_block_reason_message(locale, reason)
-        );
+        // 内部では文境界に改行を含むため、stderr では1行へ戻す。
+        let message = dskr::l10n::delete_block_reason_message(locale, reason).replace('\n', " ");
+        eprintln!("{}{}", dskr::l10n::warning_prefix(locale), message);
     }
     // ネットワークルートはセッション全体ではなく対象単位で拒否する。
     // 起動時には警告だけ出し、削除確認ダイアログで理由を表示する。
@@ -372,11 +370,9 @@ fn try_main(cli: Cli, locale: Locale) -> Result<u32, StartupError> {
             );
         }
         if let Some(reason) = cfg.identity_blocked_reason() {
-            eprintln!(
-                "{}{}",
-                dskr::l10n::warning_prefix(locale),
-                dskr::l10n::delete_block_reason_message(locale, &reason)
-            );
+            let message =
+                dskr::l10n::delete_block_reason_message(locale, &reason).replace('\n', " ");
+            eprintln!("{}{}", dskr::l10n::warning_prefix(locale), message);
         }
     }
 
