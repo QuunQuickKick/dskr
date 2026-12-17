@@ -77,6 +77,8 @@ pub enum RecursiveDeleteRisk {
     UnixMountCross,
     /// Windows の reparse point（B）。
     WindowsReparse,
+    /// Windows のネットワーク共有では読み取り専用ファイルにより失敗し得る。
+    WindowsNetworkReadOnly,
     /// 部分削除の可能性。
     PartialDeletion,
     /// 確認から実行までの置換競合。
@@ -192,6 +194,10 @@ pub fn assess(
     risks.push(RecursiveDeleteRisk::UnixMountCross);
     #[cfg(windows)]
     risks.push(RecursiveDeleteRisk::WindowsReparse);
+    #[cfg(windows)]
+    if platform::is_network_path(path) {
+        risks.push(RecursiveDeleteRisk::WindowsNetworkReadOnly);
+    }
     risks.push(RecursiveDeleteRisk::PartialDeletion);
     risks.push(RecursiveDeleteRisk::TargetReplacement);
     risks.push(RecursiveDeleteRisk::NoCancel);
