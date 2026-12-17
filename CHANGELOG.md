@@ -51,8 +51,10 @@
   読み取り専用ボリュームを接続した実機確認は未実施です。
 - ボリューム情報はローカル ReFS で JSON の `schema_version=5`・
   `volume.filesystem=ReFS`・合計 / 空き容量、ローカル NTFS で text レポートの
-  ファイルシステム名と空き / 合計容量を実機確認しました。`cargo test` は
-  単体 393 件、`windows_fs` は 22 件成功です。
+  ファイルシステム名と空き / 合計容量を実機確認しました。リモート SMB ReFS
+  共有では JSON が `volume=null`、ネットワークプローブ 2 件・ReFS 削除
+  プローブ 14 件が成功しました。`cargo test` は単体 393 件、`windows_fs` は
+  22 件成功です。
 - 未検証: 対話端末での手動 TUI 確認、Windows 10、FAT / exFAT の追加実機検証、
   読み取り専用ボリューム実機、他の ReFS クラスタサイズ、ReFS ブロッククローン、
   ネットワーク上の ReFS 共有の再検証。

@@ -897,5 +897,8 @@ deep hierarchies does not occur.
   report/TUI rendering. On the local ReFS volume, JSON reported
   `schema_version=5`, `volume.filesystem=ReFS`, and positive total / available
   bytes with available <= total; a local NTFS report showed
-  `Filesystem: NTFS` and free / total capacity. `windows_fs` remained 22 passed
-  on local ReFS / NTFS.
+  `Filesystem: NTFS` and free / total capacity. On a remote SMB ReFS share,
+  JSON reported `schema_version=5` and `volume=null`; the network probes were
+  2 passed and the ReFS network deletion probe 14 passed (deletion refused with
+  `unsupported_fs`, no false success). `windows_fs` remained 22 passed on local
+  ReFS / NTFS.

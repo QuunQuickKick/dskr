@@ -1,5 +1,35 @@
 # Windows
 
+## 2026-12-18 - SMB ReFS share re-check for volume info and delete refusal
+
+- Environment: Windows 11 build 26300 client, x86_64; remote SMB ReFS share
+  `<refs-share>`
+- Privilege: standard user
+- dskr: local volume-info changes on top of merged local ReFS work
+- Commands:
+  - created a temporary probe subdirectory and file on `<refs-share>` and
+    removed them after the run
+  - `$env:DSKR_PROBE_PATH='<refs-share>/<probe-file>'; cargo test --release --test network_probe -- --nocapture`
+  - `$env:DSKR_DELETE_PROBE_DIR='<refs-share>/<probe-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+  - `dskr --no-tui --format json --output <temp-json> <refs-share>`
+- Result:
+  - Network probe: `2 passed; 0 failed` (fs name `ReFS`, 64-bit and 128-bit
+    FileId available, remote protocol available as SMB 3.1.1 in this run).
+  - Network deletion probe: `14 passed; 0 failed`; no false success:
+    handle-based normal file / empty directory, opt-in, scanned identity, and
+    pending delete refused with `unsupported_fs`; public empty directory refused
+    with `unsupported_fs`; missing opt-in refused with `network_delete_disabled`;
+    read-only refused with `read_only`; sharing violation refused with
+    `handle_unavailable`; nested recursive delete returned `Ok(())`; recursive
+    delete containing a read-only file returned `PermissionDenied` (os error 5).
+  - JSON scan of the share: `schema_version=5`, `volume=null`.
+- Limitations:
+  - Only this SMB ReFS share was checked in this run; failover, reconnect,
+    non-ReFS SMB shares, and other redirectors were not retested.
+- Host names, user names, share paths, volume serials, and raw FileId values are
+  not recorded.
+- Logs are under `%TEMP%` / ignored local files and are not committed.
+
 ## 2026-12-18 - Local volume information in reports and TUI
 
 - Environment: Windows 11 build 26300, x86_64; local ReFS volume
@@ -26,8 +56,8 @@
     `PASS: 36 FAIL: 0 SKIP: 2`, including `JSON schema_version=5` and
     `JSON volume`.
 - Limitations:
-  - Network volume paths were tested only through unit tests (`None` / JSON
-    `volume: null`); no SMB share was attached.
+  - Network volume paths were also checked on a remote SMB ReFS share
+    (`volume: null` in JSON); see the entry above.
   - TUI header rendering was tested through the widget test backend, not an
     interactive terminal.
 - Logs are under `%TEMP%` and are not committed.

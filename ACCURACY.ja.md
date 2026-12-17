@@ -838,5 +838,8 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   レポート / TUI 表示を含む）。ローカル ReFS ボリュームで JSON が
   `schema_version=5`、`volume.filesystem=ReFS`、合計・空き容量が正の値で
   空き <= 合計を返すことを確認しました。ローカル NTFS のレポートで
-  `Filesystem: NTFS` と空き / 合計容量を確認しました。`windows_fs` は
-  ローカル ReFS / NTFS で 22 件成功のままです。
+  `Filesystem: NTFS` と空き / 合計容量を確認しました。リモート SMB ReFS
+  共有では JSON が `schema_version=5`、`volume=null` で、ネットワーク
+  プローブ 2 件、ReFS ネットワーク削除プローブ 14 件が成功しました
+  (削除は `unsupported_fs` で拒否、偽成功なし)。`windows_fs` はローカル
+  ReFS / NTFS で 22 件成功のままです。
