@@ -2297,10 +2297,7 @@ impl Shared {
             && entry.volume != 0
         {
             Some(NodeIdentity {
-                id: FileId {
-                    volume: entry.volume,
-                    index: entry.file_id,
-                },
+                id: FileId::windows_index_64(entry.volume, entry.file_id),
                 link_like: false,
             })
         } else {
@@ -3007,8 +3004,24 @@ mod tests {
                 .iter()
                 .fold(dir.path().to_path_buf(), |p, n| p.join(n));
             let md = fs::symlink_metadata(&path).unwrap();
-            let expected = platform::file_id(&md, &path, false).expect("file id");
-            assert_eq!(out.tree.id(idx), expected, "delete id: {names:?}");
+            let actual = out.tree.id(idx);
+            assert!(actual.is_known(), "delete id unknown: {names:?}");
+            let expected =
+                platform::file_id_with_source(&md, &path, false, actual.source).expect("file id");
+            assert_eq!(actual, expected, "delete id: {names:?}");
+            if names == ["sub"] {
+                // ディレクトリは標準経路で 128-bit FileId を取得する。
+                assert_eq!(
+                    actual.source,
+                    crate::scan::node::IdentitySource::WindowsFileId128
+                );
+            } else {
+                // 通常ファイルは NTFS 高速列挙の 64-bit FileId を使う。
+                assert_eq!(
+                    actual.source,
+                    crate::scan::node::IdentitySource::WindowsFileIndex64
+                );
+            }
         }
     }
 

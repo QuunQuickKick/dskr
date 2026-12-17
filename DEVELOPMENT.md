@@ -362,7 +362,7 @@ raw TSV stay outside the repository.
 
 ### Windows
 
-Run `scripts\test-windows.ps1` on Windows 11 / local NTFS. It runs the release
+Run `scripts\test-windows.ps1` on Windows 11 / local NTFS or local ReFS. It runs the release
 tests, builds the zip, verifies the package contents (both languages) and
 hashes, checks the Windows OS locale (default English / `--lang ja`), JSON/CSV,
 long paths, junctions, and UNC paths, and reports PASS / FAIL / SKIP. Add
@@ -411,9 +411,11 @@ non-elevated, because recursive deletion is hard-refused in an elevated process.
 Do not run `-Manual` from an administrator shell.
 
 With `-KeepAttached`, teardown is skipped. Without `-Manual`, run from an
-administrator shell. ReFS is included in the script, but Windows 11 Home and Pro
-cannot create ReFS volumes; it is skipped with a reason. ReFS can be verified
-only on Windows 11 Pro for Workstations, Enterprise, or Windows Server.
+administrator shell. ReFS is included in the script, but some Windows editions
+cannot create ReFS volumes, in which case it is skipped with a reason. ReFS can
+also be verified against an existing local ReFS volume by passing `-TestRoot` and
+`-ExpectedFileSystem ReFS`; `tests/windows_fs.rs` verifies that the actual
+filesystem matches `DSKR_TEST_FS` before running deletion tests.
 
 For troubleshooting, the individual steps are:
 
@@ -449,10 +451,13 @@ The non-NTFS checks include:
 - Allocated size against cluster rounding, using
   `Get-Volume.AllocationUnitSize`. exFAT / FAT32 have no sparse or compressed
   files, so a 1-byte file must occupy one cluster.
-- Normal file deletion is refused on non-NTFS, and the file remains.
+- Local NTFS / ReFS normal-file, empty-directory, and link deletion succeeds
+  (including parent-ID checks, read-only refusal without attribute changes, and
+  link-target preservation on ReFS). On exFAT / FAT32, normal file deletion is
+  refused and the file remains.
 - Recursive deletion through `std::fs::remove_dir_all`.
-- Stable FileId when the filesystem provides one; otherwise deletion remains
-  refused safely.
+- Stable FileId when the filesystem provides one (local ReFS requires 128-bit
+  `FILE_ID_INFO`); otherwise deletion remains refused safely.
 
 `tests/windows_fs.rs` is run automatically by the orchestrator for each
 profile. To run it alone for debugging, set `DSKR_TEST_ROOT` and
@@ -465,9 +470,10 @@ cargo test --release --test windows_fs -- --nocapture
 ```
 
 Verification status: NTFS, exFAT, and FAT32 have been exercised on Windows 11
-with the VHDX harness. ReFS is not verified; Windows 11 Home and Pro cannot
-create ReFS volumes. See the [Windows record](docs/verification/windows.md); keep raw
-logs outside the repository.
+with the VHDX harness. Local ReFS has been exercised on Windows 11 with an
+attached local ReFS volume (`DSKR_TEST_ROOT` / `DSKR_TEST_FS=ReFS`). See the
+[Windows record](docs/verification/windows.md); keep raw logs outside the
+repository.
 
 Limitations: a VHDX is a fixed disk, not removable media. USB / SD card quirks
 (surprise removal, write caching, dirty bit, and `chkdsk`) are not covered. Use

@@ -128,7 +128,7 @@ pub fn probe_path(path: &Path) -> Result<FileSystemProbe, OsError> {
     let volume = info.dwVolumeSerialNumber as u64;
     let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
     let file_id_64 = if volume != 0 && index != 0 {
-        Some(FileId { volume, index })
+        Some(FileId::windows_index_64(volume, index))
     } else {
         None
     };

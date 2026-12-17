@@ -122,9 +122,10 @@ verification are not deleted (fail-closed).
   filesystems and filtered scans are allowed with warnings.
 - Symbolic links and junctions are not followed. Only the link itself can be
   deleted; descendants reached through a link are not deleted.
-- Windows handle-based deletion (normal files / links) is verified on
-  Windows 11 / local NTFS. Windows 10, ReFS, and FAT / exFAT are out of scope
-  for that path. UNC / network shares use the same handle path only with
+- Windows handle-based deletion (normal files / empty folders / links) is
+  verified on Windows 11 / local NTFS and local ReFS. Local ReFS requires a
+  128-bit FileId. Windows 10, FAT / exFAT, and network ReFS are out of scope for
+  that path. UNC / network shares use the same handle path only with
   `--allow-network-delete`.
 - `--allow-network-delete` (which requires `--allow-delete`) enables normal file
   / empty-folder deletion on Windows network shares (UNC paths / network drives).

@@ -1,5 +1,56 @@
 # Windows
 
+## 2026-12-18 - Local ReFS handle-based deletion and 128-bit FileId
+
+- Environment: Windows 11 build 26300, x86_64; existing local ReFS volume
+  `<refs-volume>` (4096 bytes/cluster); local NTFS volume for regression
+- Privilege: standard user
+- dskr: 0.7.8 plus local ReFS changes
+- Commands:
+  - `$env:DSKR_TEST_ROOT='<refs-root>'; $env:DSKR_TEST_FS='ReFS'; cargo test --release --test windows_fs -- --nocapture --test-threads=1`
+  - same with `<ntfs-root>` and `DSKR_TEST_FS='NTFS'`
+  - `cargo test`, `cargo fmt --all -- --check`,
+    `cargo clippy --all-targets -- -D warnings`
+- Result:
+  - Local ReFS volume tests: `20 passed; 0 failed`
+  - Local NTFS volume tests: `20 passed; 0 failed`
+  - `tests/windows_fs.rs` verifies that the actual filesystem name matches
+    `DSKR_TEST_FS` before deletion tests.
+  - `cargo test` (387 unit tests plus integration tests, with `DSKR_TEST_ROOT` /
+    `DSKR_TEST_FS=ReFS` set so the ReFS tests ran), fmt, and clippy passed.
+  - Windows harness on local ReFS: full run `PASS: 36 FAIL: 0 SKIP: 1`
+    (`-SkipUnc`); final package/docs run `PASS: 35 FAIL: 0 SKIP: 2`
+    (`-SkipTests -SkipUnc`).
+- Details:
+  - Local ReFS: 128-bit `FILE_ID_INFO` FileId was available and stable for
+    files and directories. Normal file deletion (with and without parent ID),
+    empty-directory deletion (including parent ID), and scanned-identity
+    deletion succeeded. A 64-bit-only identity was refused
+    (`file_id_unavailable`). Wrong FileId and parent ID were refused, and the
+    targets remained.
+  - Local ReFS: read-only files and directories were refused without changing
+    attributes; non-empty directories were refused and contents remained.
+  - Local ReFS links: file symlink, directory symlink, dangling symlink, and
+    junction deletion succeeded while targets were preserved. Links recorded
+    as `NodeKind::File` with `--follow-links` were deleted as the link itself.
+  - Local ReFS: recursive deletion of nested directories and directories with
+    a read-only file succeeded. Volume-root precheck was refused.
+  - TUI key flow (`App::on_key`: `d` -> `y` for a file, `d` -> `yes` +
+    Enter for an empty directory) deleted both targets on local ReFS and NTFS
+    without running an interactive terminal session.
+  - Local NTFS: the native directory enumeration path still records tagged
+    64-bit FileIds for regular files and deletion revalidation succeeds using
+    the same source; directories use 128-bit FileIds.
+- Limitations:
+  - Interactive terminal rendering / manual key input on ReFS was not executed
+    (the TUI key flow is covered through `App::on_key` in `windows_fs`).
+  - Windows 10, other ReFS cluster sizes, ReFS integrity streams / block cloning,
+    FAT / exFAT re-verification, and network ReFS share re-verification were not
+    tested in this run.
+- Host names, user names, volume paths, volume serials, and raw FileId values
+  are not recorded.
+- Logs are under `%TEMP%` and are not committed.
+
 ## 2026-12-17 - Verification feedback changes re-checked on remote SMB
 
 - Environment: Windows 11 client, x86_64; remote SMB server with a ReFS share

@@ -60,8 +60,8 @@
 
 | 環境 | 削除の結び付き | 保証 |
 |---|---|---|
-| Windows ローカル NTFS | 同一ハンドルで検証し disposition | 強い。今回の対象 |
-| Windows ローカル非 NTFS | 既存の非再帰 rmdir | 既存挙動を維持。ハンドル削除の失敗後に切り替えない |
+| Windows ローカル NTFS / ReFS | 同一ハンドルで検証し disposition | 強い。ローカル ReFS は 128-bit FileId 必須 |
+| Windows ローカルその他の FS | 既存の非再帰 rmdir | 既存挙動を維持。ハンドル削除の失敗後に切り替えない |
 | Windows SMB | 同一ハンドルで検証し disposition | サーバー能力と検証プロファイルに依存。別レビュー |
 | Unix ローカル | パスで再確認して unlink / rmdir | 名前ベースの競合が残る。既存挙動 |
 | Unix ネットワーク | 同上 | 初期対象外 |
@@ -98,17 +98,17 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
 - Windows のハンドルベース削除と、パスベースのディレクトリ削除は、削除後に
   新規ハンドルで対象の不在を確認する。特殊ファイルのパスベース削除は今回の
   対象外とする。
-- Windows の空ディレクトリ削除は、NTFS では同一ハンドルで検証して
-  disposition を設定する。
-- NTFS 以外のローカル FS は、走査時の FileId とハンドルの対応をまだ
+- Windows の空ディレクトリ削除は、ローカル NTFS / ReFS では同一ハンドルで
+  検証して disposition を設定する。
+- それ以外のローカル FS は、走査時の FileId とハンドルの対応をまだ
   検証していないため、従来の非再帰 rmdir を能力選択として維持する。
   ハンドル削除の失敗後にこの経路へ切り替えるフォールバックは行わない。
   Windows では非再帰 rmdir の成功後も新規ハンドルで状態を確認する。
   exFAT / FAT32 の VHDX 検証では FileId が取得でき、親 ID 付き空ディレクトリ
-  削除は成功し、通常ファイル削除は拒否された。Windows 11 ローカル ReFS では
-  64-bit FileId が利用可能で、親 ID 付き空ディレクトリ削除は成功、通常ファイル
-  削除は拒否された。リモート SMB ReFS 共有では通常ファイル / 空ディレクトリ
-  削除が `UnsupportedFs` で拒否され、偽成功はなかった。FS 名を取得できない
+  削除は成功し、通常ファイル削除は拒否された。ローカル ReFS は 128-bit
+  FileId を必須として通常ファイル・空ディレクトリ・リンク削除に対応した
+  (§15)。リモート SMB ReFS 共有では通常ファイル / 空ディレクトリ削除が
+  `UnsupportedFs` で拒否され、偽成功はなかった。FS 名を取得できない
   ネットワークパスも `CapabilityUnavailable` で拒否し、path-based 削除へは
   フォールバックしない。
 - `check_target` / `remove_target` は `DeleteCapabilities` を参照し、
@@ -152,8 +152,8 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   exFAT / FAT32 の VHDX 検証、検証記録。
 - 当時ネットワーク削除は無効だった。Phase I で `--allow-network-delete` による
   明示 opt-in を追加した。
-- 未完了: ReFS、非 NTFS の TUI 削除、SMB / NFS、親ディレクトリの相対
-  オープンによる束縛、`VerifiedProfile` の運用。
+- 未完了: exFAT / FAT32 などの TUI 通常削除、SMB / NFS、親ディレクトリの相対
+  オープンによる束縛、`VerifiedProfile` の運用。ローカル ReFS は §15 で対応した。
 - 次: Phase 3 以降は別レビュー。読み取り専用プローブ、能力スコープ、
   SMB 通常ファイル削除の順で進める。
 
@@ -313,3 +313,26 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
 - 次: 設定ファイル（`--config` / `--no-config` と `[path ...]` セクション）は
   別 PR で追加し、走査条件・動作系のキーも拡張した。安全系オプションは
   設定ファイルで指定できない。
+
+## 15. ローカル ReFS 対応
+
+- Windows の FileId 取得を取得源付きにし、128-bit `FILE_ID_INFO`
+  (`WindowsFileId128`) を優先する。ローカル NTFS の高速ディレクトリ列挙は
+  取得源付き 64-bit (`WindowsFileIndex64`) を維持し、削除時は走査時と同じ
+  取得源で同一ハンドルから再取得して照合する。
+- ハンドルベース削除の FS 方針をローカル / ネットワークで分離した。
+  - ローカル: `NTFS` / `ReFS`
+  - ネットワーク: `NTFS` のみ (`--allow-network-delete` 時)
+  - ローカル判定は `is_network_path` で行い、`allow_network` は可否ゲートにだけ使う
+- ローカル ReFS の通常ファイル・空ディレクトリ・リンク削除は 128-bit FileId を
+  必須とする。64-bit のみの ID は `file_id_unavailable` で拒否する。
+- ローカル ReFS のリンク削除は symlink (ファイル / ディレクトリ / 切れたもの) と
+  ジャンクションに対応し、リンク先を開かず保持する。未知の再解析タグ等は従来
+  どおり拒否する。
+- exFAT / FAT32 の既存挙動（通常ファイル拒否・空ディレクトリの path-based 経路）
+  と、SMB ReFS 共有の `unsupported_fs` 拒否を維持する。
+- 検証: Windows 11 build 26300 のローカル ReFS ボリュームとローカル NTFS で
+  `tests/windows_fs.rs` 20 件が成功 (`docs/verification/windows.md`)。実機の
+  ローカル ReFS で 128-bit ID、通常ファイル / 空ディレクトリ削除、親 ID 照合、
+  誤 ID / 64-bit ID 拒否、読み取り専用拒否、リンク削除とリンク先保持、
+  非空ディレクトリ拒否、走査 ID からの削除、ルート事前検証を確認した。

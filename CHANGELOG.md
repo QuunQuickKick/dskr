@@ -6,6 +6,31 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [Unreleased]
+
+### 追加
+
+- Windows 11 のローカル ReFS で、通常ファイル・空ディレクトリ・リンク
+  （ファイル / ディレクトリ symlink、切れた symlink、ジャンクション）の
+  ハンドルベース削除に対応しました。ローカル ReFS は 128-bit `FILE_ID_INFO`
+  FileId を必須とし、64-bit のみの ID では拒否します。SMB / ネットワーク上の
+  ReFS は従来どおり `unsupported_fs` で拒否し、exFAT / FAT32 の既存挙動も
+  維持します。
+- Windows の同一性検証を取得源付き 128-bit FileId に対応させました。ローカル
+  NTFS の既存の高速ディレクトリ列挙経路は取得源付き 64-bit ID を維持し、削除時は
+  走査時と同じ取得源で照合します。
+
+### 検証
+
+- Windows 11 (build 26300) のローカル ReFS ボリュームで `windows_fs` 20 件が
+  成功し、通常ファイル / 空ディレクトリ削除、親 ID 照合、誤った ID / 64-bit ID
+  の拒否、読み取り専用ファイル / ディレクトリの属性を変更しない拒否、
+  symlink / ジャンクション削除とリンク先保持、非空ディレクトリ拒否、走査 ID
+  からの削除、TUI キー操作経路 (`App::on_key`) での削除、ルート事前検証を
+  確認しました。ローカル NTFS でも同じ 20 件が成功しました。
+- 未検証: 対話端末での手動 TUI 確認、Windows 10、FAT / exFAT の追加実機検証、
+  ネットワーク上の ReFS 共有の再検証。
+
 ## [0.7.8](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.8) (2026-12-17)
 
 ### 追加
