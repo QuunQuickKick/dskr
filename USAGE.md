@@ -813,8 +813,10 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   without changing attributes, links and junctions are deleted while keeping
   their targets, nested recursive deletion succeeds, and recursive deletion
   removes a read-only file. A 64-bit-only identity is refused for local ReFS
-  deletion. ReFS allocation size uses OS `AllocationSize` (8-byte rounding up to
-  one cluster, cluster rounding above). On local NTFS, the native directory
+  deletion. Sparse files and files with ReFS integrity streams keep OS
+  `AllocationSize`, can be deleted, and read-only integrity files are refused
+  without changing attributes. ReFS allocation size uses OS `AllocationSize`
+  (8-byte rounding up to one cluster, cluster rounding above). On local NTFS, the native directory
   enumeration path keeps tagged 64-bit IDs and deletion revalidates them with
   the same source. A remote SMB ReFS share still returns `ReFS`, reports
   `FileRemoteProtocolInfo` unavailable (998), and refuses handle-based

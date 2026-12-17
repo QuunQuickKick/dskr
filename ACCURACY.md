@@ -856,21 +856,21 @@ deep hierarchies does not occur.
   Unknown reparse tags, READONLY links, hard-link counts other than 1, and
   non-local or unsupported filesystems remain refused.
 - Local ReFS verification on Windows 11 build 26300 (local ReFS volume,
-  4096 bytes/cluster and local NTFS regression): `tests/windows_fs.rs` 20
+  4096 bytes/cluster and local NTFS regression): `tests/windows_fs.rs` 22
   passed / 0 failed on both filesystems. Checks covered 128-bit stability,
   normal file / empty directory deletion, scanned-identity deletion, parent-ID
   matching, wrong ID / 64-bit source refusal, read-only file / directory refusal
   without attribute changes, non-empty directory refusal, symlink / dangling symlink /
   junction deletion with target preservation, recursive deletion and read-only
-  recursive deletion, TUI key-flow deletion via `App::on_key`, and volume-root
-  precheck refusal. Interactive terminal TUI operation, Windows 10, other ReFS
-  cluster sizes, integrity streams, block cloning, and network ReFS share
-  re-verification were not tested in this run.
+  recursive deletion, TUI key-flow deletion via `App::on_key`, sparse-file
+  allocation / deletion, ReFS integrity-stream allocation / deletion and
+  read-only refusal, and volume-root precheck refusal. Interactive terminal TUI
+  operation, Windows 10, other ReFS cluster sizes, block cloning, and network
+  ReFS share re-verification were not tested in this run.
 - Local filesystem names are classified by `LocalFsKind` (`NTFS`, `ReFS`,
   `exFAT`, `FAT32`, `Other`). Allocation size selection, native directory
   enumeration, local/network handle-delete permission, and link permission use
   this shared model, and the per-volume filesystem cache stores the kind.
 - Verification: `cargo test` (390 unit tests plus integration tests), fmt,
-  clippy all targets (including `probe`), and the real-volume tests above.
-  A sparse file on local ReFS / NTFS was additionally checked for allocation size
-  below its logical size and deletion (`windows_fs` 21 tests on each FS).
+  clippy all targets (including `probe`), and the real-volume tests above
+  (`windows_fs` 22 tests on each local ReFS / NTFS volume).

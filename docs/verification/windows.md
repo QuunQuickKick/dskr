@@ -1,5 +1,32 @@
 # Windows
 
+## 2026-12-18 - Local ReFS integrity stream check
+
+- Environment: Windows 11 build 26300, x86_64; local ReFS volume
+  `<refs-volume>` (4096 bytes/cluster)
+- Privilege: standard user
+- dskr: main after `LocalFsKind` merge plus integrity-stream test
+- Commands:
+  - `$env:DSKR_TEST_ROOT='<refs-root>'; $env:DSKR_TEST_FS='ReFS'; cargo test --release --test windows_fs refs_integrity_stream -- --nocapture --test-threads=1`
+  - `cargo test --release --test windows_fs -- --test-threads=1` with
+    `DSKR_TEST_FS=ReFS` and local NTFS
+- Result:
+  - Local ReFS `windows_fs`: `22 passed; 0 failed`
+  - Integrity-stream test passed.
+- Details:
+  - Created a file of 8193 bytes on local ReFS and enabled/enforced the
+    integrity stream via PowerShell `Set-FileIntegrity`; `Get-FileIntegrity`
+    reported `Enabled=True`.
+  - `platform::file_size_info` returned an exact allocated size and a
+    128-bit `WindowsFileId128` identity; `remove_target` deleted the file.
+  - A second integrity-stream file with the read-only attribute was refused
+    without changing the attribute and remained on disk.
+- Limitations:
+  - Only the attached 4096 bytes/cluster ReFS volume was tested; other ReFS
+    cluster sizes, integrity-stream repair/scrub scenarios, block cloning, and
+    I/O failures while reading integrity streams were not tested.
+- Logs are under `%TEMP%` and are not committed.
+
 ## 2026-12-18 - LocalFsKind model and sparse file check
 
 - Environment: Windows 11 build 26300, x86_64; local ReFS volume
