@@ -332,7 +332,7 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
 - exFAT / FAT32 の既存挙動（通常ファイル拒否・空ディレクトリの path-based 経路）
   と、SMB ReFS 共有の `unsupported_fs` 拒否を維持する。
 - 検証: Windows 11 build 26300 のローカル ReFS ボリュームとローカル NTFS で
-  `tests/windows_fs.rs` 19 件が成功 (`docs/verification/windows.md`)。実機の
+  `tests/windows_fs.rs` 20 件が成功 (`docs/verification/windows.md`)。実機の
   ローカル ReFS で 128-bit ID、通常ファイル / 空ディレクトリ削除、親 ID 照合、
   誤 ID / 64-bit ID 拒否、読み取り専用拒否、リンク削除とリンク先保持、
   非空ディレクトリ拒否、走査 ID からの削除、ルート事前検証を確認した。

@@ -15,10 +15,17 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use dskr::app::{App, Mode};
 use dskr::delete::{self, DeleteError};
+use dskr::locale::Locale;
+use dskr::metric::Metric;
+use dskr::path::RootKind;
 use dskr::recursive_delete;
+use dskr::scan::engine::{Control, EngineConfig, Progress};
 use dskr::scan::node::{FileId, NodeKind};
 use dskr::scan::platform;
+use dskr::scan::ScanOutcome;
 
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceW;
 
@@ -719,24 +726,9 @@ fn volume_root_is_refused_by_precheck_on_test_volume() {
     assert!(volume.is_dir());
 }
 
-/// 走査で収集した FileId と親 ID を使って公開削除経路を通す。
-#[test]
-fn scanned_identity_delete_on_test_volume() {
-    let Some((root, fs_name)) = test_root() else {
-        return;
-    };
-    if !supports_local_handle_delete(&root, &fs_name) {
-        println!("スキップ: ローカル NTFS / ReFS のみ対象");
-        return;
-    }
-    let dir = temp_dir(&root, "dskr-winf-scan-delete-");
-    let file = dir.path().join("victim.txt");
-    fs::write(&file, b"x").unwrap();
-    let sub = dir.path().join("empty");
-    fs::create_dir(&sub).unwrap();
-
-    let cfg = dskr::scan::EngineConfig {
-        root: dir.path().to_path_buf(),
+fn scan_with_identity(root: &Path) -> ScanOutcome {
+    let cfg = EngineConfig {
+        root: root.to_path_buf(),
         follow_links: false,
         one_file_system: false,
         excludes: Vec::new(),
@@ -756,11 +748,30 @@ fn scanned_identity_delete_on_test_volume() {
         allow_network_delete: false,
         local_only: false,
     };
-    let out = dskr::scan::run(
+    dskr::scan::run(
         cfg,
-        std::sync::Arc::new(dskr::scan::Progress::new()),
-        std::sync::Arc::new(dskr::scan::Control::new()),
-    );
+        std::sync::Arc::new(Progress::new()),
+        std::sync::Arc::new(Control::new()),
+    )
+}
+
+/// 走査で収集した FileId と親 ID を使って公開削除経路を通す。
+#[test]
+fn scanned_identity_delete_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-scan-delete-");
+    let file = dir.path().join("victim.txt");
+    fs::write(&file, b"x").unwrap();
+    let sub = dir.path().join("empty");
+    fs::create_dir(&sub).unwrap();
+
+    let out = scan_with_identity(dir.path());
     assert_eq!(out.error_count, 0);
     let find = |name: &str| {
         out.tree
@@ -815,4 +826,72 @@ fn scanned_identity_delete_on_test_volume() {
     )
     .expect("走査 ID で空ディレクトリを削除できる");
     assert!(!sub.exists());
+}
+
+/// TUI のキー操作経路 (App) で通常ファイルと空ディレクトリを削除する。
+#[test]
+fn tui_delete_flow_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-tui-");
+    let file = dir.path().join("victim.txt");
+    fs::write(&file, b"x").unwrap();
+    let empty = dir.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+
+    let out = scan_with_identity(dir.path());
+    assert_eq!(out.error_count, 0);
+    let mut app = App::new(
+        dir.path().to_path_buf(),
+        RootKind::Local,
+        "local".to_string(),
+        Metric::Allocated,
+        true,
+        true,
+        std::sync::Arc::new(Progress::new()),
+        std::sync::Arc::new(Control::new()),
+        2,
+        "{}".to_string(),
+        Locale::En,
+    );
+    app.finish(out);
+
+    let select = |app: &mut App, name: &str| {
+        let idx = {
+            let tree = app.tree().unwrap();
+            let current = app.cur();
+            tree.children(current)
+                .iter()
+                .copied()
+                .find(|&i| tree.name(i).to_string_lossy() == name)
+                .unwrap_or_else(|| panic!("{name} がありません"))
+        };
+        app.sel = app
+            .listing
+            .iter()
+            .position(|&i| i == idx)
+            .unwrap_or_else(|| panic!("{name} が一覧にありません"));
+    };
+
+    select(&mut app, "victim.txt");
+    app.on_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+    assert_eq!(app.mode, Mode::ConfirmDelete);
+    app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    assert!(!file.exists(), "TUI 経由でファイルを削除できる");
+    assert_eq!(app.mode, Mode::Normal);
+
+    select(&mut app, "empty");
+    app.on_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+    assert_eq!(app.mode, Mode::ConfirmDelete);
+    for c in ['y', 'e', 's'] {
+        app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!empty.exists(), "TUI 経由で空ディレクトリを削除できる");
+    assert_eq!(app.mode, Mode::Normal);
 }

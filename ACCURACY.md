@@ -847,14 +847,15 @@ deep hierarchies does not occur.
   Unknown reparse tags, READONLY links, hard-link counts other than 1, and
   non-local or unsupported filesystems remain refused.
 - Local ReFS verification on Windows 11 build 26300 (local ReFS volume,
-  4096 bytes/cluster and local NTFS regression): `tests/windows_fs.rs` 19
+  4096 bytes/cluster and local NTFS regression): `tests/windows_fs.rs` 20
   passed / 0 failed on both filesystems. Checks covered 128-bit stability,
   normal file / empty directory deletion, scanned-identity deletion, parent-ID
   matching, wrong ID / 64-bit source refusal, read-only file / directory refusal
   without attribute changes, non-empty directory refusal, symlink / dangling symlink /
   junction deletion with target preservation, recursive deletion and read-only
-  recursive deletion, and volume-root precheck refusal. TUI-level ReFS
-  deletion, Windows 10, other ReFS cluster sizes, integrity streams, block
-  cloning, and network ReFS share re-verification were not tested in this run.
+  recursive deletion, TUI key-flow deletion via `App::on_key`, and volume-root
+  precheck refusal. Interactive terminal TUI operation, Windows 10, other ReFS
+  cluster sizes, integrity streams, block cloning, and network ReFS share
+  re-verification were not tested in this run.
 - Verification: `cargo test` (387 unit tests plus integration tests), fmt,
   clippy all targets (including `probe`), and the real-volume tests above.

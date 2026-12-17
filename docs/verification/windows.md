@@ -12,8 +12,8 @@
   - `cargo test`, `cargo fmt --all -- --check`,
     `cargo clippy --all-targets -- -D warnings`
 - Result:
-  - Local ReFS volume tests: `19 passed; 0 failed`
-  - Local NTFS volume tests: `19 passed; 0 failed`
+  - Local ReFS volume tests: `20 passed; 0 failed`
+  - Local NTFS volume tests: `20 passed; 0 failed`
   - `tests/windows_fs.rs` verifies that the actual filesystem name matches
     `DSKR_TEST_FS` before deletion tests.
   - `cargo test` (387 unit tests plus integration tests, with `DSKR_TEST_ROOT` /
@@ -35,11 +35,15 @@
     as `NodeKind::File` with `--follow-links` were deleted as the link itself.
   - Local ReFS: recursive deletion of nested directories and directories with
     a read-only file succeeded. Volume-root precheck was refused.
+  - TUI key flow (`App::on_key`: `d` -> `y` for a file, `d` -> `yes` +
+    Enter for an empty directory) deleted both targets on local ReFS and NTFS
+    without running an interactive terminal session.
   - Local NTFS: the native directory enumeration path still records tagged
     64-bit FileIds for regular files and deletion revalidation succeeds using
     the same source; directories use 128-bit FileIds.
 - Limitations:
-  - Interactive TUI deletion on ReFS was not executed.
+  - Interactive terminal rendering / manual key input on ReFS was not executed
+    (the TUI key flow is covered through `App::on_key` in `windows_fs`).
   - Windows 10, other ReFS cluster sizes, ReFS integrity streams / block cloning,
     FAT / exFAT re-verification, and network ReFS share re-verification were not
     tested in this run.
