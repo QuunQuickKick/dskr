@@ -112,6 +112,9 @@ pub fn volume_info(path: &Path) -> Option<VolumeInfo> {
     if is_network_path(path) {
         return None;
     }
+    if !path.exists() {
+        return None;
+    }
     let check_path = local_volume_path_for_check(path)?;
     let filesystem = filesystem_name(&check_path).map(|name| {
         LocalFsKind::from_name(&name)
@@ -151,6 +154,9 @@ pub fn volume_info(path: &Path) -> Option<VolumeInfo> {
 pub fn volume_info(path: &Path) -> Option<VolumeInfo> {
     use std::os::unix::ffi::OsStrExt;
 
+    if !path.exists() {
+        return None;
+    }
     let cpath = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(cpath.as_ptr(), &mut st) } != 0 {
@@ -1743,6 +1749,10 @@ mod tests {
         assert!(total > 0, "total bytes must be positive");
         assert!(available <= total, "available bytes exceed total");
         assert_eq!(volume_info(Path::new(r"\\server\share\dir")), None);
+        assert_eq!(
+            volume_info(Path::new(r"C:\dskr-volume-info-missing-path")),
+            None
+        );
     }
 
     #[cfg(unix)]

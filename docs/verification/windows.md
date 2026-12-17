@@ -22,6 +22,9 @@
   - Unit tests: `393 passed; 0 failed` (including volume-info report / TUI
     rendering and network path returning no volume info).
   - Local ReFS / NTFS `windows_fs`: `22 passed; 0 failed` each.
+  - Windows harness on local ReFS (`-SkipTests -SkipUnc`):
+    `PASS: 36 FAIL: 0 SKIP: 2`, including `JSON schema_version=5` and
+    `JSON volume`.
 - Limitations:
   - Network volume paths were tested only through unit tests (`None` / JSON
     `volume: null`); no SMB share was attached.

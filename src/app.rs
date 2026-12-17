@@ -515,6 +515,8 @@ impl App {
 
     pub fn finish(&mut self, outcome: ScanOutcome) {
         if self.post_delete_rescan {
+            // 再スキャン後も空き容量などのボリューム情報を最新にする。
+            self.volume = platform::volume_info(&self.root);
             self.post_delete_rescan = false;
             if let Some(detail) = rescan_failure_detail(self.locale, &outcome) {
                 self.scanning = false;
