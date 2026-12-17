@@ -1,5 +1,34 @@
 # Windows
 
+## 2026-12-18 - Read-only volume deletion refusal
+
+- Environment: Windows 11 build 26300, x86_64; disposable NTFS VHDX mounted as
+  a local volume, switched read-only with `Set-Partition -IsReadOnly $true`
+- Privilege: elevated PowerShell (the harness itself runs as administrator)
+- dskr: main plus read-only harness branch
+- Command:
+  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-readonly-volume.ps1`
+- Result:
+  - `windows_readonly` integration test: `1 passed; 0 failed`
+  - `cargo test exit=0`; script printed PASS and cleared read-only afterwards
+  - `Set-Partition -IsReadOnly True/False` both succeeded; VHDX setup and
+    teardown succeeded.
+- Details:
+  - On the read-only volume, `platform::is_read_only_fs` returned true.
+  - Deleting a regular file, an empty directory, and a junction all returned
+    `Refused` with reason `read_only_filesystem`; all targets and the junction
+    target remained.
+- Notes:
+  - The first runs exposed harness issues, not product failures: missing helper
+    functions, explicit `StatePath` / `LogPath` being overwritten in
+    `vhd-filesystem.ps1`, and PowerShell 5.1 rendering `cargo` stderr as red
+    error records. These were fixed in the harness / VHDX script.
+- Limitations:
+  - Only a local NTFS volume was tested; read-only exFAT / FAT32 / ReFS volumes
+    were not tested. File-level read-only attribute refusal is covered by the
+    existing tests.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-18 - exFAT / FAT32 VHDX regression after local FS changes
 
 - Environment: Windows 11 build 26300, x86_64; disposable VHDX volumes for
