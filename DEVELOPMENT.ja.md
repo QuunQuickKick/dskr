@@ -464,6 +464,14 @@ cargo test --release --test windows_fs -- --nocapture
 詳細は [Windows の記録](docs/verification/windows.md) を参照し、生ログは
 リポジトリ外で管理してください。
 
+読み取り専用ボリュームでの拒否は、管理者 PowerShell から
+`scripts\test-windows-readonly-volume.ps1 -FileSystem NTFS|exFAT|FAT32` で検証
+できます。使い捨て VHDX を作成し、通常ファイル / 空ディレクトリ / ジャンクションの
+フィクスチャを配置して `Set-Partition -IsReadOnly $true` で読み取り専用に切り替え、
+`tests\windows_readonly.rs` を実行します。終了時は必ず属性を解除して VHDX を
+Teardown します。`Format-Volume` が ReFS を拒否するエディションでは ReFS は
+新規作成できません。
+
 制限: VHDX は固定ディスクであり、リムーバブル媒体ではありません。
 USB / SD カード特有の挙動 (サプライズリムーバル、書き込みキャッシュ、
 ダーティビット、`chkdsk`) は再現できません。最終的なリムーバブル媒体の

@@ -59,16 +59,19 @@
   -FileSystems NTFS,exFAT,FAT32 -Force` が `PASS: 10 FAIL: 0 SKIP: 0` で
   成功しました。初回に exFAT / FAT32 のボリュームルート FileId が取得できない
   場合のテスト panic があったため、テストをスキップするよう修正しました。
-- 読み取り専用 NTFS VHDX を `Set-Partition -IsReadOnly $true` で切り替え、
-  `scripts\test-windows-readonly-volume.ps1` を実行して、通常ファイル・空
-  ディレクトリ・ジャンクションの削除が `read_only_filesystem` で拒否され、
-  対象とリンク先が残ることを確認しました（`windows_readonly` 1 件成功）。
+- 読み取り専用 VHDX を `Set-Partition -IsReadOnly $true` で切り替え、
+  `scripts\test-windows-readonly-volume.ps1` を実行しました。NTFS では通常
+  ファイル・空ディレクトリ・ジャンクション、exFAT / FAT32 では通常ファイル・
+  空ディレクトリの削除が `read_only_filesystem` で拒否され、対象が残ること、
+  読み取り専用属性の解除と VHDX の Teardown が成功することを確認しました
+  （各 FS で `windows_readonly` 1 件成功、exFAT / FAT32 のジャンクション作成は
+  非対応のためスキップ）。
 - ローカル ReFS の対話端末で `scripts\test-windows.ps1 -Manual` を実行し、
   `PASS: 51 FAIL: 0 SKIP: 1` でファイル / 空フォルダ / 隠し項目 / システム属性 /
   ジャンクション / 再帰削除 / 読み取り専用ファイルを含む再帰削除とリンク先保持を
   確認しました。
-- 未検証: Windows 10、読み取り専用の exFAT / FAT32 / ReFS ボリューム、他の ReFS
-  クラスタサイズ、ReFS ブロッククローン、ネットワーク上の ReFS 共有の再検証。
+- 未検証: Windows 10、読み取り専用の ReFS ボリューム、他の ReFS クラスタサイズ、
+  ReFS ブロッククローン、ネットワーク上の ReFS 共有の再検証。
 
 ## [0.7.8](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.8) (2026-12-17)
 

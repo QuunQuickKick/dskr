@@ -1,5 +1,30 @@
 # Windows
 
+## 2026-12-18 - Read-only exFAT / FAT32 volume deletion refusal
+
+- Environment: Windows 11 build 26300, x86_64; disposable exFAT / FAT32 VHDX
+  volumes switched read-only with `Set-Partition -IsReadOnly $true`
+- Privilege: elevated PowerShell
+- dskr: read-only harness with exFAT / FAT32 support
+- Commands:
+  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-readonly-volume.ps1 -FileSystem exFAT`
+  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-readonly-volume.ps1 -FileSystem FAT32`
+- Result:
+  - exFAT: `windows_readonly` `1 passed; 0 failed`; `cargo test exit=0`;
+    script PASS; read-only set / cleared; VHDX teardown succeeded.
+  - FAT32: same result (`1 passed; 0 failed`, `cargo test exit=0`, script PASS).
+- Details:
+  - `platform::is_read_only_fs` returned true on both read-only volumes.
+  - Regular file and empty-directory deletion returned
+    `Refused(read_only_filesystem)` and both targets remained on both
+    filesystems.
+  - Junction fixture creation is not supported on exFAT / FAT32 (`mklink /J`
+    exit 1), so the link check was skipped with a logged message on both.
+- Limitations:
+  - Read-only ReFS could not be tested because this Windows edition cannot
+    create new ReFS volumes and the existing volume was not modified.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-18 - Interactive TUI deletion manual check on local ReFS
 
 - Environment: Windows 11 build 26300, x86_64; local ReFS volume
