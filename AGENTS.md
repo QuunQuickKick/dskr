@@ -21,6 +21,11 @@ Windows でテストする。Linux / macOS / Windows のパッケージ生成と
 CI で実行する。DEVELOPMENT にある `cargo check --target ...` は CI では
 実行されない。
 
+作業中は PR を Draft で開き、ローカル検証が整ってから Ready for review に
+する (Draft 中は CI ジョブを実行しない)。macOS の CI とパッケージ生成は
+Intel ランナー (`macos-26-intel`) を使い、arm64 ランナーの割り当て待ちを
+避ける。universal2 パッケージ生成で arm64 向けビルドも検証する。
+
 Windows 向けパッケージング: `scripts/build-windows.ps1` (`build-windows.cmd`
 はラッパー)。`cargo build --locked` を使うため、`Cargo.lock` は最新の状態で
 コミットされている必要がある。出力先 `dist/` は `target/` と同様に gitignore

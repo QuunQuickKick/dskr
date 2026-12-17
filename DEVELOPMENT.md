@@ -563,6 +563,12 @@ is unavailable. The Linux jobs also check the musl target dependency graph,
 run an MSRV 1.85 musl check, and reject network client symbols in the static
 musl binary (`sendto` / `recvfrom` from musl libc are allowed).
 
+Draft pull requests skip CI jobs; opening or pushing to a ready PR runs the full
+matrix, and marking a draft ready triggers `ready_for_review`. macOS jobs use
+the Intel `macos-26-intel` runner image because GitHub-hosted arm64 macOS
+capacity can leave jobs queued or cancelled. macOS packaging still builds and
+verifies the universal2 binary (arm64 + x86_64).
+
 ## Related documents
 
 - [README.md](README.md): overview and quick start
