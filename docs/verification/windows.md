@@ -1,5 +1,76 @@
 # Windows
 
+## 2026-12-17 - Remote SMB ReFS and NTFS share probes
+
+- Environment: Windows 11 client, x86_64; separate SMB server with a ReFS
+  share `<refs-share>` and an NTFS share `<ntfs-share>`
+- Privilege: standard user
+- dskr: 0.7.7 (main at `d08f1ce`); remote checks used the probe tests, the
+  packaged binary, and a local-only recursive-delete API probe
+- Commands:
+  - `$env:DSKR_PROBE_PATH='<refs-share>/<probe-file>'; cargo test --test network_probe -- --nocapture --test-threads=1`
+  - `$env:DSKR_PROBE_PATH='<ntfs-share>/<probe-file>'; cargo test --test network_probe -- --nocapture --test-threads=1`
+  - `$env:DSKR_DELETE_PROBE_DIR='<refs-share>/<probe-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+  - `$env:DSKR_DELETE_PROBE_DIR='<ntfs-share>/<probe-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+  - `dist\dskr.exe <probe-root> --no-tui --format json --output <json> --color never --threads 1`
+  - local-only temporary test: scan with `want_identity=true`,
+    `root_is_network=true`, `allow_network_delete=true`; call
+    `recursive_delete::assess` with the network profile and `remove_tree` on
+    both shares
+- Result:
+  - Read-only network probe: `2 passed; 0 failed` on both shares
+  - Deletion probe on the ReFS share: `6 passed; 5 failed`; all 5 failures are
+    tests that expect successful deletion on supported SMB shares, while ReFS
+    returned `Refused(unsupported_fs)`
+  - Deletion probe on the NTFS share: `11 passed; 0 failed`
+  - Packaged headless JSON scan: `exit 0` on both shares and recorded the
+    fixture file and nested file
+  - Recursive-delete API probe: nested `remove_tree` returned `Ok(())` on both
+    shares; a directory containing a read-only file returned
+    `PermissionDenied` (OS error 5) on both shares
+- Details:
+  - Remote SMB ReFS read-only probe: filesystem name was `ReFS`; 64-bit and
+    128-bit FileId were available; 128-bit low-64 relation and volume match
+    were false; `FileRemoteProtocolInfo` was unavailable (`remote_error=998`).
+    These results matched the loopback ReFS share.
+  - Remote SMB NTFS read-only probe: filesystem name was `NTFS`; 64-bit and
+    128-bit FileId were available; 128-bit low-64 relation matched; volume match
+    was false; `FileRemoteProtocolInfo` was unavailable (`998`).
+  - Remote SMB ReFS deletion probe outcomes: handle-based normal-file and
+    empty-directory deletion, opt-in normal-file deletion, scanned-identity
+    deletion, and pending-delete probe returned `Refused(unsupported_fs)`;
+    non-empty directory returned `Refused(unsupported_fs)`; missing opt-in
+    returned `Refused(network_delete_disabled)`; read-only file returned
+    `Refused(read_only)`; sharing violation returned
+    `Refused(handle_unavailable)`. Refused files remained and no deletion was
+    reported as success.
+  - Remote SMB NTFS deletion probe outcomes: normal-file, empty-directory,
+    opt-in normal-file, and scanned-identity deletion returned `Ok(())` and
+    the targets were gone; missing opt-in returned
+    `Refused(network_delete_disabled)`; non-empty directory returned
+    `Refused(not_empty)`; read-only file returned `Refused(read_only)`;
+    sharing violation returned `Refused(handle_unavailable)`; pending delete
+    returned `PendingDelete(delete_status_unknown)` and completed after the
+    other handle was closed.
+  - Recursive-delete API probe on both shares: `assess` with the network
+    profile returned `block=None` and risks `[NetworkOrUnknown,
+    WindowsReparse, PartialDeletion, TargetReplacement, NoCancel]`. The nested
+    directory was deleted with `Ok(())`. A directory containing a read-only
+    file failed with `PermissionDenied` (OS error 5) and its contents remained.
+- Limitations:
+  - The ReFS share still refuses handle-based normal-file and empty-directory
+    deletion with `unsupported_fs`; ReFS is not a supported normal-delete
+    filesystem.
+  - Remote SMB checks used API probes and headless scans. Interactive TUI
+    confirmation on the remote shares was not executed; failover, reconnect,
+    DFS referrals, Unix SMB mounts, and other Windows redirectors remain
+    unverified.
+  - `tests/network_delete_probe.rs` expects successful deletion for five tests
+    on supported SMB shares; those tests fail on ReFS by design.
+- Host names, user names, share paths, volume serials, and raw FileId values are
+  not recorded.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-17 - ReFS local VHDX and loopback SMB probes
 
 - Environment: Windows 11 client, x86_64; local ReFS VHDX volume
@@ -52,9 +123,10 @@
     `Refused(handle_unavailable)`. Refused files remained; the probe directory
     was removed after the run.
 - Limitations:
-  - SMB testing used a loopback admin share on the same Windows machine, not a
-    remote SMB server. Remote SMB ReFS shares, reconnect / restart, capability
-    profiles, and failover were not tested.
+  - SMB testing in this run used a loopback admin share on the same Windows
+    machine, not a remote SMB server. Remote SMB reconnect / restart,
+    capability profiles, and failover were not tested; remote SMB ReFS shares
+    are covered in the remote SMB entry above.
   - Handle-based normal-file deletion on ReFS is not supported and is refused.
     Link deletion on ReFS was not tested. ReFS local verification did not
     exercise TUI-level deletion, other Windows builds, other cluster sizes, or

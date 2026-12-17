@@ -287,8 +287,9 @@ them is an unknown-key error. Use them on the command line when needed.
 - `--io-priority` lowers process priority and EcoQoS.
 - For normal deletion, files / links with the read-only attribute are not
   deleted. Attributes are not changed.
-- Recursive deletion delegates to the OS. NTFS can delete read-only files;
-  exFAT / FAT32 can fail and leave read-only files behind (known limitation).
+- Recursive deletion delegates to the OS. Windows 11 local NTFS / ReFS can
+  delete read-only files; exFAT / FAT32 and the tested SMB NTFS / ReFS shares
+  can fail and leave read-only files behind (known limitation).
 - `--color auto` enables coloring only on color-capable terminals such as
   Windows Terminal.
 
@@ -787,8 +788,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   reports it as pending, does not treat it as success, and asks for a rescan.
 - Normal deletion does not delete files / links with the Windows read-only
   attribute, and does not change the attribute. Recursive deletion delegates to
-  the OS: NTFS can delete read-only files, while exFAT / FAT32 can fail and
-  leave them behind (known limitation).
+  the OS: Windows 11 local NTFS / ReFS can delete read-only files, while
+  exFAT / FAT32 and the tested SMB NTFS / ReFS shares can fail and leave them
+  behind (known limitation).
 - Windows link deletion is verified on Windows 11 / local NTFS. Windows 10,
   ReFS / FAT / exFAT, and UNC / network drives are out of scope.
 - On Windows local exFAT / FAT32, VHDX tests confirmed that FileId is
@@ -799,9 +801,13 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   succeeds, wrong parent identity is refused, normal file deletion is refused
   (`unsupported_fs`), nested recursive deletion succeeds, and recursive deletion
   removes a read-only file. ReFS allocation size uses OS `AllocationSize`
-  (8-byte rounding up to one cluster, cluster rounding above). TUI-level ReFS
-  deletion and remote SMB ReFS deletion are not verified; a loopback SMB ReFS
-  share safely refused deletion with `unsupported_fs`.
+  (8-byte rounding up to one cluster, cluster rounding above). A remote SMB
+  ReFS share also returned `ReFS`, provided 64-bit / 128-bit FileId,
+  reported `FileRemoteProtocolInfo` unavailable (998), and refused handle-based
+  normal-file / empty-directory deletion with `unsupported_fs`. TUI-level ReFS
+  deletion was not verified. Recursive-delete API probes deleted nested folders
+  on remote SMB ReFS and NTFS shares, while a directory containing a read-only
+  file failed with access denied (OS error 5) and contents remained.
 - `IO_REPARSE_TAG_MOUNT_POINT` is treated as a junction with the DIRECTORY
   attribute. Volume mount points are not individually verified. Only the
   reparse point itself is deleted; the target volume and contents are not
@@ -881,10 +887,10 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   documented warnings.
 - Check the Windows read-only attribute, permissions, and network share
   permissions.
-- On Windows exFAT / FAT32, recursive deletion can fail with access denied when
-  the tree contains a read-only file. dskr does not clear the read-only
-  attribute; the read-only file may remain (known limitation). Clear the
-  attribute before deleting if necessary.
+- On Windows exFAT / FAT32 and on the tested SMB NTFS / ReFS shares, recursive
+  deletion can fail with access denied when the tree contains a read-only file.
+  dskr does not clear the read-only attribute; the read-only file may remain
+  (known limitation). Clear the attribute before deleting if necessary.
 - If the final state of a deletion is unknown, restart dskr to check the latest
   state. No automatic retry is performed.
 
