@@ -108,7 +108,9 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   削除は成功し、通常ファイル削除は拒否された。Windows 11 ローカル ReFS では
   64-bit FileId が利用可能で、親 ID 付き空ディレクトリ削除は成功、通常ファイル
   削除は拒否された。リモート SMB ReFS 共有では通常ファイル / 空ディレクトリ
-  削除が `UnsupportedFs` で拒否され、偽成功はなかった。
+  削除が `UnsupportedFs` で拒否され、偽成功はなかった。FS 名を取得できない
+  ネットワークパスも `CapabilityUnavailable` で拒否し、path-based 削除へは
+  フォールバックしない。
 - `check_target` / `remove_target` は `DeleteCapabilities` を参照し、
   ネットワーク / 未知の環境を拒否する。Unix は削除時に `classify_fs` で
   再分類し、リンクは親ディレクトリのファイルシステムで判定する。
@@ -187,7 +189,8 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
     `998`。削除プローブ 11 件はすべて成功した。
   - 再帰削除 API プローブは両共有で入れ子ディレクトリ削除に成功し、
     読み取り専用ファイルを含むディレクトリはアクセス拒否 (os error 5) で
-    失敗して内容が残った。
+    失敗して内容が残った。同じプローブを `tests/network_delete_probe.rs` に
+    追加し、ReFS では拒否と対象残存を検証するよう更新した。
 - 実 SMB（OpenMediaVault / Samba、バックエンド Btrfs RAID1）:
   - 専用テストフォルダの root / 通常ファイル / 空ディレクトリで、
     64 ビット FileId は取得でき、2 回の呼び出しで安定した。

@@ -790,7 +790,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   attribute, and does not change the attribute. Recursive deletion delegates to
   the OS: Windows 11 local NTFS / ReFS can delete read-only files, while
   exFAT / FAT32 and the tested SMB NTFS / ReFS shares can fail and leave them
-  behind (known limitation).
+  behind (known limitation). On Windows network shares, the recursive-delete
+  confirmation warns about this, and an access-denied failure includes a hint
+  that read-only files on SMB can cause failure and are not changed.
 - Windows link deletion is verified on Windows 11 / local NTFS. Windows 10,
   ReFS / FAT / exFAT, and UNC / network drives are out of scope.
 - On Windows local exFAT / FAT32, VHDX tests confirmed that FileId is

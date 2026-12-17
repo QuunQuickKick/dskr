@@ -1,5 +1,48 @@
 # Windows
 
+## 2026-12-17 - Verification feedback changes re-checked on remote SMB
+
+- Environment: Windows 11 client, x86_64; remote SMB server with a ReFS share
+  `<refs-share>` and an NTFS share `<ntfs-share>`
+- Privilege: standard user
+- dskr: 0.7.7 plus PR changes on base `b194429`
+- Changes checked:
+  - `tests/network_delete_probe.rs`: ReFS-aware assertions, public-path
+    empty-directory probe, recursive-delete probes
+  - non-NTFS network directory refusal unified to `unsupported_fs`
+  - Windows network recursive-delete warning and permission-denied hint
+  - `scripts/test-windows.ps1 -UncTestPath` explicit UNC smoke test
+- Commands:
+  - `$env:DSKR_DELETE_PROBE_DIR='<refs-share>/<probe-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+  - same with `<ntfs-share>`
+  - `scripts\test-windows.ps1 -SkipTests -SkipBuild -UncTestPath <refs-share> -LogPath <temp-log>`
+- Result:
+  - Local Windows 11 ReFS VHDX: `9 passed; 0 failed`
+  - Deletion probe on the ReFS share: `14 passed; 0 failed`
+  - Deletion probe on the NTFS share: `14 passed; 0 failed`
+  - Harness explicit UNC smoke on the ReFS share:
+    `PASS: 34 FAIL: 0 SKIP: 2` (skips: cargo test, package build)
+- Details:
+  - ReFS public empty-directory probe returned `Refused(unsupported_fs)` and
+    the directory remained. Before the change, this public path returned
+    `capability_unavailable`.
+  - ReFS handle-based normal-file / empty-directory, opt-in, scanned-identity,
+    and pending-delete probes returned `Refused(unsupported_fs)` and the
+    targets remained.
+  - Both shares: recursive nested delete returned `Ok(())`; recursive delete
+    containing a read-only file returned `Err(PermissionDenied, os error 5)`,
+    and the directory and read-only file remained. Cleanup after clearing the
+    attribute succeeded.
+  - NTFS public empty-directory probe returned `Ok(())` and removed the
+    directory. Other NTFS probe expectations were unchanged.
+- Limitations:
+  - Interactive TUI confirmation was not executed on the remote shares.
+    Failover, reconnect, DFS referrals, Unix SMB mounts, and other Windows
+    redirectors remain unverified.
+- Host names, user names, share paths, volume serials, and raw FileId values are
+  not recorded.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-17 - Remote SMB ReFS and NTFS share probes
 
 - Environment: Windows 11 client, x86_64; separate SMB server with a ReFS
