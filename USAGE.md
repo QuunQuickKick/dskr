@@ -215,6 +215,14 @@ color = always
 | `follow-links` | `true` / `false` | Same as `--follow-links` |
 | `one-file-system` | `true` / `false` | Same as `--one-file-system` |
 | `local-only` | `true` / `false` | Same as `--local-only` |
+| `depth` | non-negative integer | Same as `--depth` (tree / Markdown / HTML depth) |
+| `ascii` | `true` / `false` | Same as `--ascii` |
+| `skip-cloud-placeholders` | `true` / `false` | Same as `--skip-cloud-placeholders` (Windows only; warns on other OSes) |
+| `threads` | non-negative integer | Same as `--threads` (clamped to 1..256; values above 256 warn) |
+| `nice` | integer | Same as `--nice` (no effect on Windows; warns when specified) |
+| `io-priority` | `idle` / `low` / `normal` | Same as `--io-priority` (platform support differs) |
+| `max-entries-per-sec` | non-negative integer | Same as `--max-entries-per-sec` (minimum 50) |
+| `pause-on-start` | `true` / `false` | Same as `--pause-on-start` (TUI only; warns and is ignored in headless output) |
 
 Precedence is **CLI > matching path sections > global config > built-in
 default**. Only values explicitly passed on the command line override the file.
@@ -232,6 +240,10 @@ Safety-related options (`allow-delete`, `allow-network-delete`,
 `allow-recursive-delete`) cannot be set in the configuration file, including
 inside path sections, and are rejected as errors. The file cannot enable
 deletion or bypass any safety check.
+
+Output-mode and experimental options (`format`, `output`, `json`, `csv`,
+`no-tui`, `top`, and `shared-blocks`) are not configuration keys; specifying
+them is an unknown-key error. Use them on the command line when needed.
 
 ### 2.4 OS-specific features and paths
 

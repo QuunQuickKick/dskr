@@ -3,7 +3,7 @@
 //! `--config` で指定したファイル、または OS のユーザー設定パスにあるファイルを
 //! 読み込む。CLI で明示した値が常に優先し、設定ファイルは組み込み既定値より
 //! 優先する。削除の許可など安全系オプションは設定ファイルで指定できない。
-//! 表示・性能の既定値だけでなく、走査条件 (除外 / 最小サイズ / 深さ / ノード数 /
+//! 表示・性能・出力の既定値だけでなく、走査条件 (除外 / 最小サイズ / 深さ / ノード数 /
 //! リンクたどり / ファイルシステム境界) も設定できる。
 //!
 //! 書式は 1 行 1 項目の `key = value`。`#` / `;` で始まる行はコメント、
@@ -20,7 +20,7 @@ use clap::parser::ValueSource;
 use clap::{ArgMatches, ValueEnum};
 
 use crate::cli::{
-    Cli, ColorArg, LangArg, LoadPreset, MetricOpt, ProfileOpt, UnitArg, UnitSystemArg,
+    Cli, ColorArg, IoPriority, LangArg, LoadPreset, MetricOpt, ProfileOpt, UnitArg, UnitSystemArg,
 };
 use crate::oserror::OsError;
 
@@ -43,6 +43,14 @@ pub struct ConfigValues {
     pub follow_links: Option<bool>,
     pub one_file_system: Option<bool>,
     pub local_only: Option<bool>,
+    pub depth: Option<usize>,
+    pub ascii: Option<bool>,
+    pub skip_cloud_placeholders: Option<bool>,
+    pub threads: Option<usize>,
+    pub nice: Option<i32>,
+    pub io_priority: Option<IoPriority>,
+    pub max_entries_per_sec: Option<u64>,
+    pub pause_on_start: Option<bool>,
 }
 
 /// パス配下専用の設定。パスは字句的に正規化済みの絶対パス。
@@ -187,6 +195,24 @@ fn parse_bool(path: &Path, line: usize, key: &str, value: &str) -> Result<bool, 
     }
 }
 
+fn parse_number<T: std::str::FromStr>(
+    path: &Path,
+    line: usize,
+    key: &str,
+    value: &str,
+) -> Result<T, ConfigError> {
+    value.parse::<T>().map_err(|_| {
+        error(
+            path,
+            line,
+            ConfigErrorKind::InvalidValue {
+                key: key.to_owned(),
+                value: value.to_owned(),
+            },
+        )
+    })
+}
+
 fn set_once<T>(
     slot: &mut Option<T>,
     value: T,
@@ -318,29 +344,11 @@ fn parse_values(
             )?;
         }
         "max-depth" => {
-            let parsed: u16 = value.parse().map_err(|_| {
-                error(
-                    path,
-                    line_no,
-                    ConfigErrorKind::InvalidValue {
-                        key: key.clone(),
-                        value: value.to_owned(),
-                    },
-                )
-            })?;
+            let parsed: u16 = parse_number(path, line_no, &key, value)?;
             set_once(&mut values.max_depth, parsed, path, line_no, &key)?;
         }
         "max-nodes" => {
-            let parsed: u64 = value.parse().map_err(|_| {
-                error(
-                    path,
-                    line_no,
-                    ConfigErrorKind::InvalidValue {
-                        key: key.clone(),
-                        value: value.to_owned(),
-                    },
-                )
-            })?;
+            let parsed: u64 = parse_number(path, line_no, &key, value)?;
             set_once(&mut values.max_nodes, parsed, path, line_no, &key)?;
         }
         "follow-links" => {
@@ -354,6 +362,44 @@ fn parse_values(
         "local-only" => {
             let parsed = parse_bool(path, line_no, &key, value)?;
             set_once(&mut values.local_only, parsed, path, line_no, &key)?;
+        }
+        "depth" => {
+            let parsed: usize = parse_number(path, line_no, &key, value)?;
+            set_once(&mut values.depth, parsed, path, line_no, &key)?;
+        }
+        "ascii" => {
+            let parsed = parse_bool(path, line_no, &key, value)?;
+            set_once(&mut values.ascii, parsed, path, line_no, &key)?;
+        }
+        "skip-cloud-placeholders" => {
+            let parsed = parse_bool(path, line_no, &key, value)?;
+            set_once(
+                &mut values.skip_cloud_placeholders,
+                parsed,
+                path,
+                line_no,
+                &key,
+            )?;
+        }
+        "threads" => {
+            let parsed: usize = parse_number(path, line_no, &key, value)?;
+            set_once(&mut values.threads, parsed, path, line_no, &key)?;
+        }
+        "nice" => {
+            let parsed: i32 = parse_number(path, line_no, &key, value)?;
+            set_once(&mut values.nice, parsed, path, line_no, &key)?;
+        }
+        "io-priority" => {
+            let parsed: IoPriority = parse_enum(path, line_no, &key, value)?;
+            set_once(&mut values.io_priority, parsed, path, line_no, &key)?;
+        }
+        "max-entries-per-sec" => {
+            let parsed: u64 = parse_number(path, line_no, &key, value)?;
+            set_once(&mut values.max_entries_per_sec, parsed, path, line_no, &key)?;
+        }
+        "pause-on-start" => {
+            let parsed = parse_bool(path, line_no, &key, value)?;
+            set_once(&mut values.pause_on_start, parsed, path, line_no, &key)?;
         }
         _ => {
             return Err(error(path, line_no, ConfigErrorKind::UnknownKey { key }));
@@ -628,6 +674,46 @@ fn apply_values(cli: &mut Cli, matches: &ArgMatches, values: &ConfigValues) {
             cli.local_only = value;
         }
     }
+    if !provided_on_cli(matches, "depth") {
+        if let Some(value) = values.depth {
+            cli.depth = Some(value);
+        }
+    }
+    if !provided_on_cli(matches, "ascii") {
+        if let Some(value) = values.ascii {
+            cli.ascii = value;
+        }
+    }
+    if !provided_on_cli(matches, "skip_cloud_placeholders") {
+        if let Some(value) = values.skip_cloud_placeholders {
+            cli.skip_cloud_placeholders = value;
+        }
+    }
+    if !provided_on_cli(matches, "threads") {
+        if let Some(value) = values.threads {
+            cli.threads = Some(value);
+        }
+    }
+    if !provided_on_cli(matches, "nice") {
+        if let Some(value) = values.nice {
+            cli.nice = Some(value);
+        }
+    }
+    if !provided_on_cli(matches, "io_priority") {
+        if let Some(value) = values.io_priority {
+            cli.io_priority = Some(value);
+        }
+    }
+    if !provided_on_cli(matches, "max_entries_per_sec") {
+        if let Some(value) = values.max_entries_per_sec {
+            cli.max_entries_per_sec = Some(value);
+        }
+    }
+    if !provided_on_cli(matches, "pause_on_start") {
+        if let Some(value) = values.pause_on_start {
+            cli.pause_on_start = value;
+        }
+    }
 }
 
 fn merge_values(dst: &mut ConfigValues, src: &ConfigValues) {
@@ -678,6 +764,30 @@ fn merge_values(dst: &mut ConfigValues, src: &ConfigValues) {
     }
     if src.local_only.is_some() {
         dst.local_only = src.local_only;
+    }
+    if src.depth.is_some() {
+        dst.depth = src.depth;
+    }
+    if src.ascii.is_some() {
+        dst.ascii = src.ascii;
+    }
+    if src.skip_cloud_placeholders.is_some() {
+        dst.skip_cloud_placeholders = src.skip_cloud_placeholders;
+    }
+    if src.threads.is_some() {
+        dst.threads = src.threads;
+    }
+    if src.nice.is_some() {
+        dst.nice = src.nice;
+    }
+    if src.io_priority.is_some() {
+        dst.io_priority = src.io_priority;
+    }
+    if src.max_entries_per_sec.is_some() {
+        dst.max_entries_per_sec = src.max_entries_per_sec;
+    }
+    if src.pause_on_start.is_some() {
+        dst.pause_on_start = src.pause_on_start;
     }
 }
 
@@ -804,7 +914,15 @@ mod tests {
              max-nodes = 1000000\r\n\
              follow-links = true\r\n\
              one-file-system = true\r\n\
-             local-only = true\r\n",
+             local-only = true\r\n\
+             depth = 2\r\n\
+             ascii = true\r\n\
+             skip-cloud-placeholders = true\r\n\
+             threads = 8\r\n\
+             nice = 5\r\n\
+             io-priority = low\r\n\
+             max-entries-per-sec = 500\r\n\
+             pause-on-start = true\r\n",
         )
         .unwrap();
         assert_eq!(
@@ -826,6 +944,14 @@ mod tests {
                 follow_links: Some(true),
                 one_file_system: Some(true),
                 local_only: Some(true),
+                depth: Some(2),
+                ascii: Some(true),
+                skip_cloud_placeholders: Some(true),
+                threads: Some(8),
+                nice: Some(5),
+                io_priority: Some(IoPriority::Low),
+                max_entries_per_sec: Some(500),
+                pause_on_start: Some(true),
             }
         );
         assert!(config.paths.is_empty());
@@ -842,7 +968,15 @@ mod tests {
              MIN_SIZE = 2M\n\
              FOLLOW_LINKS = TRUE\n\
              ONE_FILE_SYSTEM = TRUE\n\
-             LOCAL_ONLY = TRUE\n",
+             LOCAL_ONLY = TRUE\n\
+             DEPTH = 3\n\
+             ASCII = TRUE\n\
+             SKIP_CLOUD_PLACEHOLDERS = TRUE\n\
+             THREADS = 4\n\
+             NICE = 0\n\
+             IO_PRIORITY = NORMAL\n\
+             MAX_ENTRIES_PER_SEC = 50\n\
+             PAUSE_ON_START = TRUE\n",
         )
         .unwrap();
         assert_eq!(config.defaults.load, Some(LoadPreset::Low));
@@ -854,6 +988,14 @@ mod tests {
         assert_eq!(config.defaults.follow_links, Some(true));
         assert_eq!(config.defaults.one_file_system, Some(true));
         assert_eq!(config.defaults.local_only, Some(true));
+        assert_eq!(config.defaults.depth, Some(3));
+        assert_eq!(config.defaults.ascii, Some(true));
+        assert_eq!(config.defaults.skip_cloud_placeholders, Some(true));
+        assert_eq!(config.defaults.threads, Some(4));
+        assert_eq!(config.defaults.nice, Some(0));
+        assert_eq!(config.defaults.io_priority, Some(IoPriority::Normal));
+        assert_eq!(config.defaults.max_entries_per_sec, Some(50));
+        assert_eq!(config.defaults.pause_on_start, Some(true));
     }
 
     #[test]
@@ -936,6 +1078,30 @@ mod tests {
             config.defaults.exclude,
             Some(vec!["*.tmp".to_string(), "node_modules".to_string()])
         );
+    }
+
+    #[test]
+    fn additional_default_values_are_validated() {
+        for text in [
+            "depth = -1\n",
+            "depth = abc\n",
+            "ascii = yes\n",
+            "skip-cloud-placeholders = 1\n",
+            "threads = -1\n",
+            "threads = 1.5\n",
+            "nice = high\n",
+            "io-priority = turbo\n",
+            "max-entries-per-sec = -5\n",
+            "pause-on-start = maybe\n",
+        ] {
+            let err = parse_err(text);
+            assert_eq!(err.code(), "config_invalid_value", "{text}: {err:?}");
+            assert_eq!(err.line, Some(1), "{text}");
+        }
+
+        let err = parse_err("depth = 1\ndepth = 2\n");
+        assert_eq!(err.code(), "config_duplicate_key");
+        assert_eq!(err.line, Some(2));
     }
 
     #[test]
@@ -1204,6 +1370,107 @@ mod tests {
         assert!(cli.follow_links);
         assert!(cli.one_file_system);
         assert!(cli.local_only);
+    }
+
+    #[test]
+    fn additional_defaults_merge_by_path_and_cli_wins() {
+        let base = abs_path(&["base"]);
+        let project = base.join("project");
+        let sub = project.join("sub");
+        let other = base.join("other");
+        let elsewhere = abs_path(&["elsewhere"]);
+        let config = parse(&format!(
+            "depth = 1\n\
+             ascii = false\n\
+             skip-cloud-placeholders = false\n\
+             threads = 2\n\
+             nice = 1\n\
+             io-priority = idle\n\
+             max-entries-per-sec = 50\n\
+             pause-on-start = false\n\
+             [path {}]\n\
+             depth = 2\n\
+             ascii = true\n\
+             skip-cloud-placeholders = true\n\
+             threads = 3\n\
+             nice = 5\n\
+             io-priority = low\n\
+             max-entries-per-sec = 100\n\
+             pause-on-start = true\n\
+             [path {}]\n\
+             depth = 3\n\
+             ascii = false\n\
+             skip-cloud-placeholders = false\n\
+             threads = 4\n\
+             nice = 10\n\
+             io-priority = normal\n\
+             max-entries-per-sec = 200\n\
+             pause-on-start = false\n",
+            base.display(),
+            project.display()
+        ))
+        .unwrap();
+
+        let (mut cli, matches) = cli_for(&sub, &[]);
+        apply_to_cli(&mut cli, &matches, &config);
+        assert_eq!(cli.depth, Some(3));
+        assert!(!cli.ascii);
+        assert!(!cli.skip_cloud_placeholders);
+        assert_eq!(cli.threads, Some(4));
+        assert_eq!(cli.nice, Some(10));
+        assert_eq!(cli.io_priority, Some(IoPriority::Normal));
+        assert_eq!(cli.max_entries_per_sec, Some(200));
+        assert!(!cli.pause_on_start);
+
+        let (mut cli, matches) = cli_for(&other, &[]);
+        apply_to_cli(&mut cli, &matches, &config);
+        assert_eq!(cli.depth, Some(2));
+        assert!(cli.ascii);
+        assert!(cli.skip_cloud_placeholders);
+        assert_eq!(cli.threads, Some(3));
+        assert_eq!(cli.nice, Some(5));
+        assert_eq!(cli.io_priority, Some(IoPriority::Low));
+        assert_eq!(cli.max_entries_per_sec, Some(100));
+        assert!(cli.pause_on_start);
+
+        let (mut cli, matches) = cli_for(&elsewhere, &[]);
+        apply_to_cli(&mut cli, &matches, &config);
+        assert_eq!(cli.depth, Some(1));
+        assert!(!cli.ascii);
+        assert!(!cli.skip_cloud_placeholders);
+        assert_eq!(cli.threads, Some(2));
+        assert_eq!(cli.nice, Some(1));
+        assert_eq!(cli.io_priority, Some(IoPriority::Idle));
+        assert_eq!(cli.max_entries_per_sec, Some(50));
+        assert!(!cli.pause_on_start);
+
+        let (mut cli, matches) = cli_for(
+            &sub,
+            &[
+                "--depth",
+                "5",
+                "--ascii",
+                "--skip-cloud-placeholders",
+                "--threads",
+                "7",
+                "--nice",
+                "15",
+                "--io-priority",
+                "idle",
+                "--max-entries-per-sec",
+                "300",
+                "--pause-on-start",
+            ],
+        );
+        apply_to_cli(&mut cli, &matches, &config);
+        assert_eq!(cli.depth, Some(5));
+        assert!(cli.ascii);
+        assert!(cli.skip_cloud_placeholders);
+        assert_eq!(cli.threads, Some(7));
+        assert_eq!(cli.nice, Some(15));
+        assert_eq!(cli.io_priority, Some(IoPriority::Idle));
+        assert_eq!(cli.max_entries_per_sec, Some(300));
+        assert!(cli.pause_on_start);
     }
 
     #[test]

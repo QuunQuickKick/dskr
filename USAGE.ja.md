@@ -177,12 +177,22 @@ color = always
 | `follow-links` | `true` / `false` | `--follow-links` と同じ |
 | `one-file-system` | `true` / `false` | `--one-file-system` と同じ |
 | `local-only` | `true` / `false` | `--local-only` と同じ |
+| `depth` | 0 以上の整数 | `--depth` と同じ（ツリー / Markdown / HTML の深さ） |
+| `ascii` | `true` / `false` | `--ascii` と同じ |
+| `skip-cloud-placeholders` | `true` / `false` | `--skip-cloud-placeholders` と同じ（Windows 専用。他 OS では警告） |
+| `threads` | 0 以上の整数 | `--threads` と同じ（1..256 にクランプ、256 超は警告） |
+| `nice` | 整数 | `--nice` と同じ（Windows では効果なし、指定時に警告） |
+| `io-priority` | `idle` / `low` / `normal` | `--io-priority` と同じ（対応状況は OS により異なる） |
+| `max-entries-per-sec` | 0 以上の整数 | `--max-entries-per-sec` と同じ（最小 50） |
+| `pause-on-start` | `true` / `false` | `--pause-on-start` と同じ（TUI 専用。ヘッドレスでは警告付きで無視） |
 
 優先順位は **CLI > 一致したパスセクション > グローバル既定値 > 組み込み既定値** です。コマンドラインで明示した値だけが設定ファイルを上書きします。複数のパスセクションが一致する場合は、より広いパスから順に適用し、キーごとに最も具体的なセクションが優先します。`lang` は CLI > 一致したパスセクション > グローバル既定値 > `DSKR_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` / OS の設定の順です。
 
 `exclude` は同じグローバルまたはパスセクション内で複数回指定してリストを作れます。より具体的な一致セクション（または CLI の `--exclude`）がリスト全体を置き換えます。真偽値キーは、対応する CLI フラグを指定すると有効になって設定値を上書きし、省略すると設定値を使います。
 
 安全系オプション（`allow-delete`、`allow-network-delete`、`allow-recursive-delete`）はパスセクション内も含めて設定ファイルに書けず、エラーになります。設定ファイルで削除を有効にしたり安全性チェックを迂回することはできません。
+
+出力モードや試験的な集計を切り替えるオプション（`format`、`output`、`json`、`csv`、`no-tui`、`top`、`shared-blocks`）は設定ファイルのキーではありません。指定すると不明なキーとしてエラーになります。必要に応じてコマンドラインから指定してください。
 
 ### 2.4 OS 固有の機能・パス
 
