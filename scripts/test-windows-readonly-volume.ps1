@@ -142,9 +142,17 @@ try {
     $env:DSKR_READONLY_TEST_ROOT = $fixtureRoot
     Push-Location $script:RepoRoot
     try {
-        & cargo test --release --locked --test windows_readonly -- --nocapture --test-threads=1 2>&1 |
-            Tee-Object -FilePath $testLog
-        $testCode = $LASTEXITCODE
+        $previousErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            # Windows PowerShell 5.1 は native コマンドの stderr を ErrorRecord と
+            # して扱うため、cmd 経由で出力をまとめて Stop 誤発火を避ける。
+            & $env:ComSpec /c 'cargo test --release --locked --test windows_readonly -- --nocapture --test-threads=1' 2>&1 |
+                Tee-Object -FilePath $testLog
+            $testCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousErrorAction
+        }
     } finally {
         Pop-Location
         Remove-Item Env:DSKR_READONLY_TEST_ROOT -ErrorAction SilentlyContinue
