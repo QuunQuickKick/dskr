@@ -803,6 +803,83 @@ fn sparse_file_allocation_and_deletion_on_test_volume() {
     assert!(!file.exists());
 }
 
+/// ローカル ReFS で整合性ストリームを有効にできるか (PowerShell Storage モジュール)。
+fn enable_refs_integrity(path: &Path, enforce: bool) -> bool {
+    let enforce_value = if enforce { "$true" } else { "$false" };
+    let command = format!(
+        "Set-FileIntegrity -FileName $env:DSKR_TEST_INTEGRITY_FILE -Enable $true -Enforce {enforce_value} -ErrorAction Stop; (Get-FileIntegrity -FileName $env:DSKR_TEST_INTEGRITY_FILE).Enabled"
+    );
+    let Ok(output) = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+        .env("DSKR_TEST_INTEGRITY_FILE", path)
+        .output()
+    else {
+        return false;
+    };
+    output.status.success()
+        && String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .eq_ignore_ascii_case("true")
+}
+
+/// ローカル ReFS で整合性ストリーム付きファイルの割当サイズと削除を確認する。
+#[test]
+fn refs_integrity_stream_allocation_and_deletion_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-integrity-");
+    let file = dir.path().join("integrity.bin");
+    fs::write(&file, vec![0xA5u8; 8193]).unwrap();
+    if !enable_refs_integrity(&file, true) {
+        println!("スキップ: Set-FileIntegrity を利用できない");
+        return;
+    }
+
+    let md = fs::symlink_metadata(&file).unwrap();
+    let info = platform::file_size_info(&md, &file, true, true, true);
+    assert!(
+        info.alloc_exact,
+        "整合性ストリーム付きファイルの割当サイズが不明"
+    );
+    assert!(info.alloc > 0);
+    assert_eq!(info.hardlink, None);
+    let id = info.id.expect("削除用 FileId を取得できる");
+    assert_eq!(
+        id.source,
+        dskr::scan::node::IdentitySource::WindowsFileId128
+    );
+    delete::remove_target(&file, NodeKind::File, id, false, false)
+        .expect("整合性ストリーム付きファイルを削除できる");
+    assert!(!file.exists());
+
+    // 読み取り専用属性は整合性ストリーム付きでも属性を変更せず拒否する。
+    let readonly = dir.path().join("integrity-readonly.bin");
+    fs::write(&readonly, vec![0x5Au8; 4097]).unwrap();
+    if !enable_refs_integrity(&readonly, false) {
+        println!("スキップ: 2 つ目の Set-FileIntegrity を利用できない");
+        return;
+    }
+    let mut permissions = fs::metadata(&readonly).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&readonly, permissions).unwrap();
+    let md = fs::symlink_metadata(&readonly).unwrap();
+    let id = platform::file_id(&md, &readonly, false).expect("FileId を取得できる");
+    let result = delete::remove_target(&readonly, NodeKind::File, id, false, false);
+    let remained = readonly.exists();
+    let still_readonly = fs::metadata(&readonly).unwrap().permissions().readonly();
+    let mut permissions = fs::metadata(&readonly).unwrap().permissions();
+    permissions.set_readonly(false);
+    fs::set_permissions(&readonly, permissions).unwrap();
+    assert!(matches!(result, Err(DeleteError::Refused(_))), "{result:?}");
+    assert!(remained);
+    assert!(still_readonly);
+}
+
 /// 走査で収集した FileId と親 ID を使って公開削除経路を通す。
 #[test]
 fn scanned_identity_delete_on_test_volume() {
