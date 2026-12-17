@@ -475,6 +475,13 @@ attached local ReFS volume (`DSKR_TEST_ROOT` / `DSKR_TEST_FS=ReFS`). See the
 [Windows record](docs/verification/windows.md); keep raw logs outside the
 repository.
 
+Read-only volume refusal can be verified from an elevated PowerShell with
+`scripts\test-windows-readonly-volume.ps1 -FileSystem NTFS|exFAT|FAT32`. It
+creates a disposable VHDX, places a regular file / empty directory / junction
+fixture, switches the volume read-only with `Set-Partition -IsReadOnly $true`,
+runs `tests\windows_readonly.rs`, and always clears the flag and tears the VHDX
+down. ReFS cannot be newly created on editions where `Format-Volume` rejects it.
+
 Limitations: a VHDX is a fixed disk, not removable media. USB / SD card quirks
 (surprise removal, write caching, dirty bit, and `chkdsk`) are not covered. Use
 a physical USB / SD card for final removable-media validation. The VHDX harness

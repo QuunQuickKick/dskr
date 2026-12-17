@@ -11,11 +11,21 @@
 
     実行には管理者権限が必要です。
 
+.PARAMETER FileSystem
+    検証するファイルシステム。NTFS (既定) / exFAT / FAT32 を指定できます。
+    ReFS は Format-Volume が対応しないエディションでは作成できないため対象外です。
+
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-readonly-volume.ps1
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-readonly-volume.ps1 -FileSystem exFAT
 #>
 [CmdletBinding()]
 param(
+    [ValidateSet('NTFS', 'exFAT', 'FAT32')]
+    [string]$FileSystem = 'NTFS',
+
     [switch]$KeepLog
 )
 
@@ -27,11 +37,12 @@ $script:VhdScript = Join-Path $PSScriptRoot 'vhd-filesystem.ps1'
 $script:LogDir = Join-Path $env:TEMP 'dskr-harness'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null
-$statePath = Join-Path $script:LogDir ('state-readonly-' + $stamp + '.json')
-$setupLog = Join-Path $script:LogDir ('vhd-setup-readonly-' + $stamp + '.log')
-$teardownLog = Join-Path $script:LogDir ('vhd-teardown-readonly-' + $stamp + '.log')
-$testLog = Join-Path $script:LogDir ('readonly-volume-test-' + $stamp + '.log')
-$runLog = Join-Path $script:LogDir ('readonly-volume-run-' + $stamp + '.log')
+$profile = $FileSystem.ToLowerInvariant()
+$statePath = Join-Path $script:LogDir ('state-readonly-' + $profile + '-' + $stamp + '.json')
+$setupLog = Join-Path $script:LogDir ('vhd-setup-readonly-' + $profile + '-' + $stamp + '.log')
+$teardownLog = Join-Path $script:LogDir ('vhd-teardown-readonly-' + $profile + '-' + $stamp + '.log')
+$testLog = Join-Path $script:LogDir ('readonly-volume-test-' + $profile + '-' + $stamp + '.log')
+$runLog = Join-Path $script:LogDir ('readonly-volume-run-' + $profile + '-' + $stamp + '.log')
 
 function Write-RunLog {
     param([string]$Message)
@@ -104,9 +115,9 @@ $fixtureRoot = ''
 $exitCode = 1
 
 try {
-    Write-Step 'VHDX セットアップ (NTFS)'
+    Write-Step ('VHDX セットアップ (' + $FileSystem + ')')
     & powershell -NoProfile -ExecutionPolicy Bypass -File $script:VhdScript `
-        -Action Setup -FileSystem NTFS -ClusterKB 0 `
+        -Action Setup -FileSystem $FileSystem -ClusterKB 0 `
         -StatePath $statePath -LogPath $setupLog -Force
     $setupCode = $LASTEXITCODE
     if ($setupCode -ne 0) {
@@ -129,10 +140,16 @@ try {
     Set-Content -LiteralPath (Join-Path $fixtureRoot 'file.txt') -Value 'dskr' -NoNewline -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $target 'keep.txt') -Value 'keep' -NoNewline -Encoding ASCII
     & $env:ComSpec /c mklink /J $link $target | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw ('ジャンクションを作成できません (exit ' + $LASTEXITCODE + ')')
+    $linkExit = $LASTEXITCODE
+    if ($linkExit -ne 0) {
+        if ($FileSystem -eq 'NTFS') {
+            throw ('ジャンクションを作成できません (exit ' + $linkExit + ')')
+        }
+        Write-RunLog ('SKIP ジャンクションを作成できない (' + $FileSystem + ', exit=' + $linkExit + ')')
+        Write-Pass 'フィクスチャ作成 (ジャンクションは対象外)'
+    } else {
+        Write-Pass 'フィクスチャ作成'
     }
-    Write-Pass 'フィクスチャ作成'
 
     Write-Step ('ボリュームを読み取り専用へ切り替え: ' + $letter + ':')
     Set-VolumeReadOnly -DriveLetter $letter -ReadOnly $true
@@ -181,7 +198,7 @@ try {
     }
     if ($setupCode -eq 0) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script:VhdScript `
-            -Action Teardown -FileSystem NTFS -ClusterKB 0 `
+            -Action Teardown -FileSystem $FileSystem -ClusterKB 0 `
             -StatePath $statePath -LogPath $teardownLog -Force
         if ($LASTEXITCODE -ne 0) {
             $message = 'WARN VHDX の Teardown に失敗しました。手動で確認してください: ' + $teardownLog
@@ -193,7 +210,7 @@ try {
         Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue
     }
     if ($testCode -eq 0) {
-        Write-Pass '読み取り専用ボリュームで削除が ReadOnlyFilesystem として拒否されました'
+        Write-Pass ($FileSystem + ' の読み取り専用ボリュームで削除が ReadOnlyFilesystem として拒否されました')
         $exitCode = 0
     } else {
         Write-Fail ('読み取り専用ボリュームテスト (run log: ' + $runLog + ', test log: ' + $testLog + ')')
