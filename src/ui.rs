@@ -1617,11 +1617,93 @@ fn wrap_display(s: &str, max: usize) -> Vec<String> {
     out
 }
 
+/// 文章 (日本語 + 英語混在) を表示幅で折り返す。
+///
+/// - 全角文字 (幅 2 以上) は 1 文字ずつを改行可能な単位として、行を幅まで埋める。
+/// - ASCII などの幅 1 の連続は語としてまとめ、語の途中ではなるべく折らない。
+/// - 語が表示幅を超える場合は文字境界で折る。
+fn wrap_prose(s: &str, max: usize) -> Vec<String> {
+    if max == 0 {
+        return vec![s.to_string()];
+    }
+    // (空白を前に伴うか, 文字列, 表示幅)
+    let mut units: Vec<(bool, &str, usize)> = Vec::new();
+    let mut word_start: Option<usize> = None;
+    let mut word_width = 0usize;
+    let mut word_space_before = false;
+    let mut pending_space = false;
+    for (idx, c) in s.char_indices() {
+        let cw = c.width().unwrap_or(0);
+        let end = idx + c.len_utf8();
+        if c == ' ' {
+            if let Some(start) = word_start.take() {
+                units.push((word_space_before, &s[start..idx], word_width));
+                word_width = 0;
+            }
+            pending_space = true;
+        } else if cw >= 2 {
+            if let Some(start) = word_start.take() {
+                units.push((word_space_before, &s[start..idx], word_width));
+                word_width = 0;
+            }
+            units.push((pending_space, &s[idx..end], cw));
+            pending_space = false;
+        } else {
+            if word_start.is_none() {
+                word_start = Some(idx);
+                word_space_before = pending_space;
+                pending_space = false;
+            }
+            word_width += cw;
+        }
+    }
+    if let Some(start) = word_start {
+        units.push((word_space_before, &s[start..], word_width));
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut line_w = 0usize;
+    for (space_before, token, token_w) in units {
+        let sep = usize::from(space_before && line_w > 0);
+        if line_w + sep + token_w <= max {
+            if sep == 1 {
+                line.push(' ');
+                line_w += 1;
+            }
+            line.push_str(token);
+            line_w += token_w;
+            continue;
+        }
+        if !line.is_empty() {
+            out.push(std::mem::take(&mut line));
+            line_w = 0;
+        }
+        if token_w <= max {
+            line.push_str(token);
+            line_w = token_w;
+        } else {
+            for c in token.chars() {
+                let cw = c.width().unwrap_or(0);
+                if line_w > 0 && line_w + cw > max {
+                    out.push(std::mem::take(&mut line));
+                    line_w = 0;
+                }
+                line.push(c);
+                line_w += cw;
+            }
+        }
+    }
+    if !line.is_empty() || out.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
 /// 文章メッセージを表示幅で折り返す。
 ///
 /// - `\n` は文・段落の論理的な区切りとして扱い、各区画は必ず新しい行から始める。
 /// - 先頭の空白はインデントとして折り返し後の各行にも保持する。
-/// - 1 区画が表示幅を超える場合は `wrap_display` により語/文字境界で折り返す。
+/// - 1 区画が表示幅を超える場合は `wrap_prose` により語/文字境界で幅まで埋める。
 /// - キー案内など、空白のレイアウトを保つ文字列には使わず `wrap_display` を使う。
 fn wrap_message(s: &str, max: usize) -> Vec<String> {
     if max == 0 {
@@ -1646,7 +1728,7 @@ fn wrap_message(s: &str, max: usize) -> Vec<String> {
         } else {
             (indent.as_str(), avail)
         };
-        for piece in wrap_display(segment, wrap_w) {
+        for piece in wrap_prose(segment, wrap_w) {
             // 極端に狭い幅ではインデントを付けると幅を超えるため、
             // その行だけインデントを省略する。
             if prefix.is_empty() || piece.is_empty() || indent_w + piece.width() <= max {
@@ -1714,7 +1796,7 @@ fn wrap_help_line(text: &str, max: usize) -> Vec<String> {
         if avail >= 2 {
             let prefix = &text[..idx];
             let desc = text[idx..].trim_start();
-            let parts = wrap_display(desc, avail);
+            let parts = wrap_prose(desc, avail);
             let mut out = Vec::with_capacity(parts.len());
             for (i, part) in parts.into_iter().enumerate() {
                 if i == 0 {
@@ -1732,7 +1814,7 @@ fn wrap_help_line(text: &str, max: usize) -> Vec<String> {
         return vec![fit_width(text, max)];
     }
     let body = text[indent.len()..].trim_start();
-    wrap_display(body, avail)
+    wrap_prose(body, avail)
         .into_iter()
         .map(|part| format!("{indent}{part}"))
         .collect()
@@ -2075,6 +2157,31 @@ mod tests {
         // 文の区切り以外の `.` や `...`、パスは改行に使わない。
         let path_text = " path /tmp/a.bin: e.g. bad...";
         assert_eq!(wrap_message(path_text, 74), vec![path_text]);
+    }
+
+    /// 日本語と英語が混在する文は、空白で早く折らず表示幅まで埋める。
+    #[test]
+    fn wrap_message_fills_mixed_japanese_lines_to_display_width() {
+        let text =
+            " 現在の Windows 実装では reparse point のリンクだけが削除され、ターゲットは残ります。";
+        let lines = wrap_message(text, 74);
+        assert!(lines.len() >= 2, "{lines:?}");
+        for line in &lines {
+            assert!(line.starts_with(' '), "{line:?}");
+            assert!(line.width() <= 74, "{line:?}");
+        }
+        assert!(
+            !lines[0].trim_end().ends_with("reparse point"),
+            "空白で早く折れている: {lines:?}"
+        );
+        assert!(lines[0].contains("のリンク"), "{lines:?}");
+        assert!(
+            lines[0].width() > 60,
+            "1 行目が表示幅まで使われていない: {lines:?}"
+        );
+        let joined: String = lines.concat().chars().filter(|c| *c != ' ').collect();
+        let original: String = text.chars().filter(|c| *c != ' ').collect();
+        assert_eq!(joined, original);
     }
 
     #[test]
@@ -3384,9 +3491,12 @@ mod tests {
             Some("出力に失敗しました: 保存先を確認してから、もう一度実行してください".to_string());
         let text = render(&mut app, 60, 24);
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        // 折り返しで行をまたぐため、文全体ではなく行内に収まる両端の断片で
+        // 末尾まで描画されていることを確認する。
         assert!(compact.contains("出力に失敗しました"), "{text}");
+        assert!(compact.contains("保存先を確認"), "{text}");
         assert!(
-            compact.contains("もう一度実行してください"),
+            compact.contains("ください"),
             "エラーが末尾で省略されました: {text}"
         );
     }
