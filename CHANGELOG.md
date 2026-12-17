@@ -55,9 +55,13 @@
   共有では JSON が `volume=null`、ネットワークプローブ 2 件・ReFS 削除
   プローブ 14 件が成功しました。`cargo test` は単体 393 件、`windows_fs` は
   22 件成功です。
-- 未検証: 対話端末での手動 TUI 確認、Windows 10、FAT / exFAT の追加実機検証、
-  読み取り専用ボリューム実機、他の ReFS クラスタサイズ、ReFS ブロッククローン、
-  ネットワーク上の ReFS 共有の再検証。
+- exFAT / FAT32 の VHDX 回帰を再実行し、`test-windows-fs.ps1
+  -FileSystems NTFS,exFAT,FAT32 -Force` が `PASS: 10 FAIL: 0 SKIP: 0` で
+  成功しました。初回に exFAT / FAT32 のボリュームルート FileId が取得できない
+  場合のテスト panic があったため、テストをスキップするよう修正しました。
+- 未検証: 対話端末での手動 TUI 確認、Windows 10、読み取り専用ボリューム実機、
+  他の ReFS クラスタサイズ、ReFS ブロッククローン、ネットワーク上の ReFS 共有の
+  再検証。
 
 ## [0.7.8](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.8) (2026-12-17)
 

@@ -1,5 +1,32 @@
 # Windows
 
+## 2026-12-18 - exFAT / FAT32 VHDX regression after local FS changes
+
+- Environment: Windows 11 build 26300, x86_64; disposable VHDX volumes for
+  NTFS / exFAT / FAT32
+- Privilege: elevated PowerShell for VHDX setup / teardown (harness and TUI
+  checks use the package non-elevated as usual)
+- dskr: main after local volume-info merge plus root-FileId test fix
+- Command:
+  - `.\test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`
+- Result:
+  - Overall: `PASS: 10 FAIL: 0 SKIP: 0`
+  - NTFS / exFAT / FAT32: VHD Rust tests passed, harness passed
+    (`cluster=0KB` default), setup and teardown passed.
+  - Local exFAT / FAT32 behavior remained unchanged: normal file deletion is
+    refused, parent-aware empty-directory deletion succeeds, allocation and
+    recursive deletion checks pass.
+- Details:
+  - The first run failed only `volume_root_is_refused_by_precheck_on_test_volume`
+    on exFAT / FAT32 because the volume root FileId was unavailable; the test
+    now skips with a message in that case (PR #71). Other 21 tests and the
+    harness had already passed in that run.
+  - Re-run after the test fix passed all profiles.
+- Limitations:
+  - Interactive TUI checks (`-Manual`) were not run; removable-media behavior
+    (USB / SD card) and other cluster sizes were not covered in this run.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-18 - SMB ReFS share re-check for volume info and delete refusal
 
 - Environment: Windows 11 build 26300 client, x86_64; remote SMB ReFS share

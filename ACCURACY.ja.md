@@ -821,7 +821,11 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   ようにしました。ボリューム単位の FS キャッシュも種別を保持します。
 - 検証: `cargo test`（単体 393 件 + 統合テスト）、fmt、clippy 全ターゲット
   (`probe` 含む)、および上記の実ボリュームテスト (`windows_fs` はローカル
-  ReFS / NTFS で各 22 件)。
+  ReFS / NTFS で各 22 件)。ローカル FS 変更後の exFAT / FAT32 の VHDX 回帰も
+  成功しました (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`:
+  `PASS: 10 FAIL: 0 SKIP: 0`)。exFAT / FAT32 のボリュームルートは FileId を
+  取得できないため、ルート事前検証テストはメッセージ付きでスキップし、
+  通常ファイル拒否・空ディレクトリ削除・割当・再帰削除は成功しました。
 
 ## 24. ローカルボリューム情報（未リリース）
 
