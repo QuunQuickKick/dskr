@@ -32,6 +32,16 @@ $setupLog = Join-Path $logDir ('vhd-setup-readonly-' + $stamp + '.log')
 $teardownLog = Join-Path $logDir ('vhd-teardown-readonly-' + $stamp + '.log')
 $testLog = Join-Path $logDir ('readonly-volume-test-' + $stamp + '.log')
 
+function Write-Step {
+    param([string]$Message)
+    Write-Host ('==> ' + $Message) -ForegroundColor Cyan
+}
+
+function Write-Pass {
+    param([string]$Message)
+    Write-Host ('PASS ' + $Message) -ForegroundColor Green
+}
+
 function Test-IsAdmin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -56,8 +66,7 @@ try {
         -StatePath $statePath -LogPath $setupLog -Force
     $setupCode = $LASTEXITCODE
     if ($setupCode -ne 0) {
-        Write-Error ('VHDX セットアップに失敗しました (exit ' + $setupCode + ')')
-        exit 1
+        throw ('VHDX セットアップに失敗しました (exit ' + $setupCode + ')')
     }
 
     $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -92,13 +101,13 @@ try {
         Remove-Item Env:DSKR_READONLY_TEST_ROOT -ErrorAction SilentlyContinue
     }
 } catch {
-    Write-Error ('検証を継続できません: ' + $_.Exception.Message)
+    Write-Host ('ERROR: 検証を継続できません: ' + $_.Exception.Message) -ForegroundColor Red
     $testCode = 1
 } finally {
     if (-not [string]::IsNullOrEmpty($letter)) {
         try {
             Set-Partition -DriveLetter $letter -IsReadOnly $false -ErrorAction Stop
-            Write-Host ('PASS 読み取り専用属性を解除: ' + $letter + ':')
+            Write-Pass ('読み取り専用属性を解除: ' + $letter + ':')
         } catch {
             Write-Warning ('読み取り専用属性を解除できません: ' + $_.Exception.Message)
         }
@@ -117,8 +126,8 @@ try {
 }
 
 if ($testCode -eq 0) {
-    Write-Host 'PASS: 読み取り専用ボリュームで削除が ReadOnlyFilesystem として拒否されました'
+    Write-Pass '読み取り専用ボリュームで削除が ReadOnlyFilesystem として拒否されました'
     exit 0
 }
-Write-Host ('FAIL: 読み取り専用ボリュームテスト (log: ' + $testLog + ')')
+Write-Host ('FAIL: 読み取り専用ボリュームテスト (log: ' + $testLog + ')') -ForegroundColor Red
 exit 1
