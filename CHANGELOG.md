@@ -6,7 +6,7 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
-## [Unreleased]
+## [0.7.8](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.8) (2026-12-17)
 
 ### 追加
 
