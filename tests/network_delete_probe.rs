@@ -4,7 +4,8 @@
 //! 一時ファイルを作成し、ハンドルベースの削除だけを試す。通常ビルドには
 //! 公開されない。opt-in なし / ありの公開削除経路も同じフォルダで検証する。
 //! 共有違反と pending delete（別ハンドルが開いている状態）も確認する。
-//! 出力には共有パスや FileId の実値を含めない。
+//! ReFS 共有ではハンドルベース削除が `unsupported_fs` で拒否され、対象が
+//! 残ることを明示的に確認する。出力には共有パスや FileId の実値を含めない。
 
 #![cfg(all(windows, feature = "probe", debug_assertions))]
 #![allow(clippy::permissions_set_readonly_false)]
@@ -12,7 +13,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -48,6 +49,11 @@ fn unique_name() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     format!("dskr-delete-probe-{}-{nanos}.txt", std::process::id())
+}
+
+/// 対象が ReFS 共有か。FS 名を取得できない場合は ReFS とみなさない。
+fn is_refs_target(path: &Path) -> bool {
+    platform::filesystem_name(path).is_some_and(|name| name.eq_ignore_ascii_case("ReFS"))
 }
 
 /// 削除エラーを状態と reason code だけで要約する。
@@ -86,14 +92,30 @@ fn handle_based_normal_file_delete_on_probe_volume() {
     let result = remove_file_for_probe(&file, id);
     println!("SMB normal-file delete probe: {}", describe(&result));
 
-    match result {
-        Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
-        Err(e) => {
-            let _ = fs::remove_file(&file);
-            panic!(
-                "SMB normal-file delete probe failed: {}",
-                describe_error(&e)
-            );
+    if is_refs_target(&file) {
+        match result {
+            Err(e) if e.code() == "unsupported_fs" => {
+                assert!(file.exists(), "拒否されたのにファイルが消えています");
+            }
+            other => {
+                let _ = fs::remove_file(&file);
+                panic!(
+                    "ReFS の通常ファイル削除は unsupported_fs で拒否されるべきです: {}",
+                    describe(&other)
+                );
+            }
+        }
+        let _ = fs::remove_file(&file);
+    } else {
+        match result {
+            Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
+            Err(e) => {
+                let _ = fs::remove_file(&file);
+                panic!(
+                    "SMB normal-file delete probe failed: {}",
+                    describe_error(&e)
+                );
+            }
         }
     }
 }
@@ -112,11 +134,30 @@ fn handle_based_empty_directory_delete_on_probe_volume() {
     let result = remove_empty_dir_for_probe(&victim, id);
     println!("SMB empty-dir delete probe: {}", describe(&result));
 
-    match result {
-        Ok(()) => assert!(!victim.exists(), "成功したのに空ディレクトリが残っています"),
-        Err(e) => {
-            let _ = fs::remove_dir(&victim);
-            panic!("SMB empty-dir delete probe failed: {}", describe_error(&e));
+    if is_refs_target(&victim) {
+        match result {
+            Err(e) if e.code() == "unsupported_fs" => {
+                assert!(
+                    victim.exists(),
+                    "拒否されたのに空ディレクトリが消えています"
+                );
+            }
+            other => {
+                let _ = fs::remove_dir(&victim);
+                panic!(
+                    "ReFS の空ディレクトリ削除は unsupported_fs で拒否されるべきです: {}",
+                    describe(&other)
+                );
+            }
+        }
+        let _ = fs::remove_dir(&victim);
+    } else {
+        match result {
+            Ok(()) => assert!(!victim.exists(), "成功したのに空ディレクトリが残っています"),
+            Err(e) => {
+                let _ = fs::remove_dir(&victim);
+                panic!("SMB empty-dir delete probe failed: {}", describe_error(&e));
+            }
         }
     }
 }
@@ -246,14 +287,30 @@ fn opt_in_normal_file_delete_on_probe_volume() {
         remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, true);
     println!("SMB opt-in normal-file delete probe: {}", describe(&result));
 
-    match result {
-        Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
-        Err(e) => {
-            let _ = fs::remove_file(&file);
-            panic!(
-                "SMB opt-in normal-file delete probe failed: {}",
-                describe_error(&e)
-            );
+    if is_refs_target(&file) {
+        match result {
+            Err(e) if e.code() == "unsupported_fs" => {
+                assert!(file.exists(), "拒否されたのにファイルが消えています");
+            }
+            other => {
+                let _ = fs::remove_file(&file);
+                panic!(
+                    "ReFS の opt-in 通常ファイル削除は unsupported_fs で拒否されるべきです: {}",
+                    describe(&other)
+                );
+            }
+        }
+        let _ = fs::remove_file(&file);
+    } else {
+        match result {
+            Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
+            Err(e) => {
+                let _ = fs::remove_file(&file);
+                panic!(
+                    "SMB opt-in normal-file delete probe failed: {}",
+                    describe_error(&e)
+                );
+            }
         }
     }
 }
@@ -371,14 +428,30 @@ fn scanned_identity_deletes_on_probe_volume() {
         remove_target_with_options(&file, kind, id, link_like, false, Some(parent_id), true);
     println!("SMB scanned-identity delete probe: {}", describe(&result));
 
-    match result {
-        Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
-        Err(e) => {
-            let _ = fs::remove_file(&file);
-            panic!(
-                "SMB scanned-identity delete probe failed: {}",
-                describe_error(&e)
-            );
+    if is_refs_target(&file) {
+        match result {
+            Err(e) if e.code() == "unsupported_fs" => {
+                assert!(file.exists(), "拒否されたのにファイルが消えています");
+            }
+            other => {
+                let _ = fs::remove_file(&file);
+                panic!(
+                    "ReFS の走査 ID 削除は unsupported_fs で拒否されるべきです: {}",
+                    describe(&other)
+                );
+            }
+        }
+        let _ = fs::remove_file(&file);
+    } else {
+        match result {
+            Ok(()) => assert!(!file.exists(), "成功したのにファイルが残っています"),
+            Err(e) => {
+                let _ = fs::remove_file(&file);
+                panic!(
+                    "SMB scanned-identity delete probe failed: {}",
+                    describe_error(&e)
+                );
+            }
         }
     }
 }
@@ -447,6 +520,29 @@ fn pending_delete_is_not_reported_while_path_remains() {
     let result =
         remove_target_with_options(&file, NodeKind::File, id, link_like, false, None, true);
     println!("SMB pending-delete probe: {}", describe(&result));
+
+    if is_refs_target(&file) {
+        match result {
+            Err(e) if e.code() == "unsupported_fs" => {
+                assert!(file.exists(), "拒否されたのにファイルが消えています");
+            }
+            other => {
+                drop(holder);
+                let _ = fs::remove_file(&file);
+                panic!(
+                    "ReFS の pending-delete プローブは unsupported_fs で拒否されるべきです: {}",
+                    describe(&other)
+                );
+            }
+        }
+        drop(holder);
+        let _ = fs::remove_file(&file);
+        assert!(
+            !file.exists(),
+            "拒否後の後始末でプローブファイルが消えませんでした"
+        );
+        return;
+    }
 
     match &result {
         Ok(()) => assert!(
