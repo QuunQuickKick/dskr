@@ -1,5 +1,67 @@
 # Windows
 
+## 2026-12-18 - SMB ReFS share re-check for volume info and delete refusal
+
+- Environment: Windows 11 build 26300 client, x86_64; remote SMB ReFS share
+  `<refs-share>`
+- Privilege: standard user
+- dskr: local volume-info changes on top of merged local ReFS work
+- Commands:
+  - created a temporary probe subdirectory and file on `<refs-share>` and
+    removed them after the run
+  - `$env:DSKR_PROBE_PATH='<refs-share>/<probe-file>'; cargo test --release --test network_probe -- --nocapture`
+  - `$env:DSKR_DELETE_PROBE_DIR='<refs-share>/<probe-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+  - `dskr --no-tui --format json --output <temp-json> <refs-share>`
+- Result:
+  - Network probe: `2 passed; 0 failed` (fs name `ReFS`, 64-bit and 128-bit
+    FileId available, remote protocol available as SMB 3.1.1 in this run).
+  - Network deletion probe: `14 passed; 0 failed`; no false success:
+    handle-based normal file / empty directory, opt-in, scanned identity, and
+    pending delete refused with `unsupported_fs`; public empty directory refused
+    with `unsupported_fs`; missing opt-in refused with `network_delete_disabled`;
+    read-only refused with `read_only`; sharing violation refused with
+    `handle_unavailable`; nested recursive delete returned `Ok(())`; recursive
+    delete containing a read-only file returned `PermissionDenied` (os error 5).
+  - JSON scan of the share: `schema_version=5`, `volume=null`.
+- Limitations:
+  - Only this SMB ReFS share was checked in this run; failover, reconnect,
+    non-ReFS SMB shares, and other redirectors were not retested.
+- Host names, user names, share paths, volume serials, and raw FileId values are
+  not recorded.
+- Logs are under `%TEMP%` / ignored local files and are not committed.
+
+## 2026-12-18 - Local volume information in reports and TUI
+
+- Environment: Windows 11 build 26300, x86_64; local ReFS volume
+  `<refs-volume>` and local NTFS volume
+- Privilege: standard user
+- dskr: main after `LocalFsKind` merge plus volume-info changes
+- Commands:
+  - `cargo test --lib volume`
+  - `cargo run -- --no-tui --format json --output <temp-json> <refs-root>`
+  - `cargo run -- --no-tui --format report --output <temp-report> <ntfs-root>`
+  - `cargo test --lib`
+  - `cargo test --release --test windows_fs -- --test-threads=1` with
+    `DSKR_TEST_FS=ReFS` and local NTFS
+- Result:
+  - JSON on local ReFS: `schema_version=5`,
+    `volume.filesystem=ReFS`, positive `total_bytes` / `available_bytes`,
+    and `available_bytes <= total_bytes`.
+  - Text report on local NTFS: `Filesystem: NTFS` and
+    `Free space: ... / Total capacity: ...`.
+  - Unit tests: `393 passed; 0 failed` (including volume-info report / TUI
+    rendering and network path returning no volume info).
+  - Local ReFS / NTFS `windows_fs`: `22 passed; 0 failed` each.
+  - Windows harness on local ReFS (`-SkipTests -SkipUnc`):
+    `PASS: 36 FAIL: 0 SKIP: 2`, including `JSON schema_version=5` and
+    `JSON volume`.
+- Limitations:
+  - Network volume paths were also checked on a remote SMB ReFS share
+    (`volume: null` in JSON); see the entry above.
+  - TUI header rendering was tested through the widget test backend, not an
+    interactive terminal.
+- Logs are under `%TEMP%` and are not committed.
+
 ## 2026-12-18 - Local ReFS integrity stream check
 
 - Environment: Windows 11 build 26300, x86_64; local ReFS volume

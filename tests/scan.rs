@@ -644,6 +644,7 @@ fn json_and_csv_reports() {
         generated_at: iso_now(),
         root: dir.path().to_string_lossy().into_owned(),
         root_kind: "local",
+        volume: None,
         profile: "local".into(),
         metric: "allocated",
         allocated_collected: true,

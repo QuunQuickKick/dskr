@@ -202,11 +202,12 @@ JSON example:
 
 ```json
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "dskr_version": "0.7.8",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
   "root_kind": "unc",
+  "volume": null,
   "profile": "network",
   "metric": "logical",
   "allocated_collected": false,
@@ -240,13 +241,18 @@ network profile). `mtime` is `null` when it cannot be obtained.
 `--max-depth` or `--max-nodes`; `cancelled` means the scan was cancelled.
 `schema_version` is the public JSON / CSV schema version, and
 `blocked_folders` is the number of folders excluded by `-x` / `--local-only`.
+`volume` is `null` for network paths or when volume information is unavailable;
+for local volumes it is an object with `filesystem` (string or `null`),
+`total_bytes` (number or `null`), and `available_bytes` (number or `null`).
+Text, Markdown, and HTML reports also show the local filesystem and free space
+when available, and the TUI header shows them after a scan.
 `options` is informational; its keys are not part of the stable schema. Hidden
 items are included in the tree by default, and individual nodes are not marked
 as hidden. Use `--exclude-hidden` when they must not appear at all.
 
 Each element of `errors[]` has `path` and `code`. `code` is a fixed reason code
 assigned by dskr (English snake_case) and is different from OS error codes and
-error messages. The schema 4 `code` values are:
+error messages. The schema 5 (unchanged from schema 4) `code` values are:
 
 | code | Meaning |
 |---|---|
@@ -261,9 +267,10 @@ error messages. The schema 4 `code` values are:
 | `worker_panicked` | A scan worker terminated abnormally |
 
 Schema history: 1 (up to 0.5.x) used `path` + `message` in `errors[]`; 2 uses
-`path` + `code`; 4 adds shared-block fields and CSV columns (3 is reserved for
-the design drafts). Consumers should read `schema_version` and treat unknown
-values as an unknown schema.
+`path` + `code`; 4 adds shared-block fields and CSV columns; 5 adds the root
+`volume` object to JSON (CSV columns are unchanged; 3 is reserved for the design
+drafts). Consumers should read `schema_version` and treat unknown values as an
+unknown schema.
 
 CSV header:
 `path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline`
@@ -871,6 +878,27 @@ deep hierarchies does not occur.
   `exFAT`, `FAT32`, `Other`). Allocation size selection, native directory
   enumeration, local/network handle-delete permission, and link permission use
   this shared model, and the per-volume filesystem cache stores the kind.
-- Verification: `cargo test` (390 unit tests plus integration tests), fmt,
+- Verification: `cargo test` (393 unit tests plus integration tests), fmt,
   clippy all targets (including `probe`), and the real-volume tests above
   (`windows_fs` 22 tests on each local ReFS / NTFS volume).
+
+## 24. Local volume information (unreleased)
+
+- Local scan roots collect filesystem name, total capacity, and available space
+  via `platform::volume_info`. Windows uses canonical `LocalFsKind` names and
+  `GetDiskFreeSpaceExW`; UNC paths and network drives are skipped and return no
+  volume info. Unix uses `statvfs` capacity without a filesystem name.
+- JSON schema version 5 adds a root `volume` object
+  (`filesystem` / `total_bytes` / `available_bytes`, each nullable) or `null`.
+  CSV columns are unchanged (its `schema_version` column also reports 5).
+- Text, Markdown, and HTML reports show the local filesystem and free / total
+  capacity when available; the TUI header appends the same summary after a scan.
+- Verification: unit tests (393) incl. local/network volume-info behavior and
+  report/TUI rendering. On the local ReFS volume, JSON reported
+  `schema_version=5`, `volume.filesystem=ReFS`, and positive total / available
+  bytes with available <= total; a local NTFS report showed
+  `Filesystem: NTFS` and free / total capacity. On a remote SMB ReFS share,
+  JSON reported `schema_version=5` and `volume=null`; the network probes were
+  2 passed and the ReFS network deletion probe 14 passed (deletion refused with
+  `unsupported_fs`, no false success). `windows_fs` remained 22 passed on local
+  ReFS / NTFS.

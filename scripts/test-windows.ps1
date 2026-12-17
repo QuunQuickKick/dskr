@@ -892,15 +892,20 @@ function Test-Functional {
             Write-Fail ('JSON を解析できません: ' + $_.Exception.Message)
         }
         if ($null -ne $doc) {
-            if ($doc.schema_version -eq 4) {
-                Write-Pass 'JSON schema_version=4'
+            if ($doc.schema_version -eq 5) {
+                Write-Pass 'JSON schema_version=5'
             } else {
-                Write-Fail 'JSON schema_version が 4 ではありません'
+                Write-Fail 'JSON schema_version が 5 ではありません'
             }
             if ($null -ne $doc.PSObject.Properties['errors']) {
                 Write-Pass 'JSON errors[]'
             } else {
                 Write-Fail 'JSON errors[] がありません'
+            }
+            if ($null -ne $doc.PSObject.Properties['volume']) {
+                Write-Pass 'JSON volume'
+            } else {
+                Write-Fail 'JSON volume がありません'
             }
             $types = @('dir', 'file', 'other', 'blocked')
             if ($types -contains $doc.tree.type) {

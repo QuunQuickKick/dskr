@@ -561,6 +561,7 @@ mod tests {
             generated_at: "2026-01-01T00:00:00.000Z".into(),
             root: "/root".into(),
             root_kind: "local",
+            volume: None,
             profile: "local".into(),
             metric: "allocated",
             allocated_collected: true,
@@ -1055,9 +1056,51 @@ mod tests {
         );
         let root = lines.next().unwrap();
         assert!(
-            root.ends_with(",false,true,true,2,true,0,4,,false,false"),
+            root.ends_with(&format!(
+                ",false,true,true,2,true,0,{},,false,false",
+                crate::report::SCHEMA_VERSION
+            )),
             "{root}"
         );
+    }
+
+    #[test]
+    fn volume_info_is_rendered_in_reports_and_json() {
+        let (outcome, mut meta) = fixture();
+        meta.volume = Some(crate::scan::platform::VolumeInfo {
+            filesystem: Some("ReFS".into()),
+            total_bytes: Some(100 * 1024 * 1024),
+            available_bytes: Some(25 * 1024 * 1024),
+        });
+        for format in [
+            OutputFormat::Report,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+        ] {
+            let mut buf = Vec::new();
+            output_for_test(&mut buf, &outcome, &meta, &opts(format)).unwrap();
+            let s = String::from_utf8(buf).unwrap();
+            assert!(s.contains("ReFS"), "{format:?}: {s}");
+            assert!(
+                s.contains("ファイルシステム") && s.contains("空き容量"),
+                "{format:?}: {s}"
+            );
+        }
+        let mut json = Vec::new();
+        crate::report::write_json(&mut json, &outcome, &meta).unwrap();
+        let s = String::from_utf8(json).unwrap();
+        assert!(
+            s.contains(
+                "\"volume\":{\"filesystem\":\"ReFS\",\"total_bytes\":104857600,\"available_bytes\":26214400}"
+            ),
+            "{s}"
+        );
+
+        meta.volume = None;
+        let mut json = Vec::new();
+        crate::report::write_json(&mut json, &outcome, &meta).unwrap();
+        let s = String::from_utf8(json).unwrap();
+        assert!(s.contains("\"volume\":null"), "{s}");
     }
 
     #[test]

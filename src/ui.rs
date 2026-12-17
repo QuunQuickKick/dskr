@@ -38,7 +38,16 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         return;
     }
 
-    let header_len: u16 = if app.scanning || app.deleting { 3 } else { 2 };
+    let has_volume_line = area.height >= 14
+        && !app.scanning
+        && !app.deleting
+        && app.outcome.is_some()
+        && !volume_summary_line(app).is_empty();
+    let header_len: u16 = if app.scanning || app.deleting || has_volume_line {
+        3
+    } else {
+        2
+    };
     // フッタはパス + キー案内 + メッセージ。メッセージは折り返すが、
     // 本文を最低 3 行残し、最大 6 行までに抑える。
     let max_footer = area.height.saturating_sub(header_len + 3);
@@ -54,7 +63,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     ])
     .split(area);
 
-    draw_header(f, app, chunks[0]);
+    draw_header(f, app, chunks[0], has_volume_line);
     if app.mode == Mode::Errors {
         draw_errors(f, app, chunks[1]);
     } else {
@@ -71,7 +80,35 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
-fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+/// TUI ヘッダに表示するボリューム情報の 1 行。表示できる情報がなければ空文字列。
+fn volume_summary_line(app: &App) -> String {
+    let Some(volume) = app.volume.as_ref() else {
+        return String::new();
+    };
+    let report = crate::l10n::report_labels(app.locale);
+    let mut parts = Vec::new();
+    if let Some(filesystem) = &volume.filesystem {
+        parts.push(sanitize_display(filesystem));
+    }
+    match (volume.available_bytes, volume.total_bytes) {
+        (Some(available), Some(total)) => parts.push(format!(
+            "{}: {} / {}: {}",
+            report.free_space,
+            app.size_format.format(available),
+            report.total_space,
+            app.size_format.format(total)
+        )),
+        (Some(available), None) => parts.push(format!(
+            "{}: {}",
+            report.free_space,
+            app.size_format.format(available)
+        )),
+        _ => {}
+    }
+    parts.join("  |  ")
+}
+
+fn draw_header(f: &mut Frame, app: &App, area: Rect, show_volume: bool) {
     let labels = crate::l10n::tui::labels(app.locale);
     let mut lines = Vec::new();
     let title = format!(
@@ -201,6 +238,15 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
             app.sort_label(),
         );
         lines.push(Line::from(fit_width(&line, area.width as usize)));
+        if show_volume {
+            let volume_line = volume_summary_line(app);
+            if !volume_line.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    fit_width(&volume_line, area.width as usize),
+                    Style::new().fg(Color::DarkGray),
+                )));
+            }
+        }
     } else {
         lines.push(Line::from(labels.no_scan_results));
     }
@@ -1833,7 +1879,7 @@ mod tests {
     use std::sync::Arc;
 
     fn test_app() -> App {
-        App::new(
+        let mut app = App::new(
             std::path::PathBuf::from("/tmp"),
             RootKind::Local,
             "local".to_string(),
@@ -1845,7 +1891,10 @@ mod tests {
             2,
             "{}".to_string(),
             crate::locale::Locale::Ja,
-        )
+        );
+        // 描画テストをホストのボリューム有無に依存させない。
+        app.volume = None;
+        app
     }
 
     fn render(app: &mut App, w: u16, h: u16) -> String {
@@ -1928,7 +1977,7 @@ mod tests {
     }
 
     fn en_app() -> App {
-        App::new(
+        let mut app = App::new(
             std::path::PathBuf::from("/tmp"),
             RootKind::Local,
             "local".to_string(),
@@ -1940,7 +1989,10 @@ mod tests {
             2,
             "{}".to_string(),
             crate::locale::Locale::En,
-        )
+        );
+        // 描画テストをホストのボリューム有無に依存させない。
+        app.volume = None;
+        app
     }
 
     fn sample_outcome() -> crate::scan::ScanOutcome {
@@ -2390,6 +2442,24 @@ mod tests {
             .unwrap_or_else(|| panic!("{text}"));
         // 指標名のほかに注記を重ねて出さない。
         assert_eq!(header.matches("共有ブロック").count(), 1, "{header}");
+    }
+
+    #[test]
+    fn header_shows_volume_filesystem_and_free_space() {
+        let mut app = test_app();
+        app.finish(sample_outcome());
+        app.volume = Some(crate::scan::platform::VolumeInfo {
+            filesystem: Some("ReFS".into()),
+            total_bytes: Some(100 * 1024 * 1024),
+            available_bytes: Some(25 * 1024 * 1024),
+        });
+
+        // 狭い端末でも独立した行として表示される。
+        let text = render(&mut app, 80, 30);
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("ReFS"), "{text}");
+        assert!(compact.contains("空き容量"), "{text}");
+        assert!(compact.contains("合計容量"), "{text}");
     }
 
     #[test]

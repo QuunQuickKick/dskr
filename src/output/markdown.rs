@@ -29,6 +29,28 @@ pub(crate) fn write_markdown(
         md_code(&meta.root),
         root_kind_display(opts.locale, meta.root_kind)
     )?;
+    if let Some(volume) = &meta.volume {
+        if let Some(filesystem) = &volume.filesystem {
+            writeln!(w, "- {}: {}", t.filesystem, md_text(filesystem))?;
+        }
+        match (volume.available_bytes, volume.total_bytes) {
+            (Some(available), Some(total)) => writeln!(
+                w,
+                "- {}: {} / {}: {}",
+                t.free_space,
+                md_text(&human_bytes(opts, available)),
+                t.total_space,
+                md_text(&human_bytes(opts, total))
+            )?,
+            (Some(available), None) => writeln!(
+                w,
+                "- {}: {}",
+                t.free_space,
+                md_text(&human_bytes(opts, available))
+            )?,
+            _ => {}
+        }
+    }
     writeln!(
         w,
         "- {}: {} {} / {} {} / {:.2} {} / {} {}",

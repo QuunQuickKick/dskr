@@ -314,7 +314,7 @@ else
 fi
 
 "$BIN" "$FIX" --json "$TMP_DIR/default.json" --threads 1 >/dev/null 2>&1 || fail "既定の JSON 出力が失敗しました"
-check_contains "$TMP_DIR/default.json" '"schema_version":4' "JSON schema_version=4"
+check_contains "$TMP_DIR/default.json" '"schema_version":5' "JSON schema_version=5"
 check_contains "$TMP_DIR/default.json" '".hidden.txt"' "既定で dotfile を含む"
 if [ "$UF_HIDDEN_SET" -eq 1 ]; then
     check_contains "$TMP_DIR/default.json" '"flagged.txt"' "既定で UF_HIDDEN を含む"
