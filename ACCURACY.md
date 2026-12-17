@@ -880,7 +880,12 @@ deep hierarchies does not occur.
   this shared model, and the per-volume filesystem cache stores the kind.
 - Verification: `cargo test` (393 unit tests plus integration tests), fmt,
   clippy all targets (including `probe`), and the real-volume tests above
-  (`windows_fs` 22 tests on each local ReFS / NTFS volume).
+  (`windows_fs` 22 tests on each local ReFS / NTFS volume). An exFAT / FAT32
+  VHDX regression after the local FS changes also passed
+  (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`:
+  `PASS: 10 FAIL: 0 SKIP: 0`); the exFAT / FAT32 volume root has no FileId, so
+  the volume-root precheck test skips with a message there while normal-file
+  refusal, empty-directory deletion, allocation, and recursive checks pass.
 
 ## 24. Local volume information (unreleased)
 
