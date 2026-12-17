@@ -18,7 +18,7 @@
 
 | 環境 | 記録 |
 |---|---|
-| Windows 11 / NTFS, exFAT, FAT32 | [windows.md](windows.md) |
+| Windows 11 / NTFS, ReFS, exFAT, FAT32 | [windows.md](windows.md) |
 | WSL | [wsl.md](wsl.md) |
 | Linux (ネイティブ) | 未記録 |
 | macOS | 未記録 |

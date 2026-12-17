@@ -88,11 +88,13 @@ fn temp_dir(root: &Path, prefix: &str) -> tempfile::TempDir {
         .expect("テスト用一時ディレクトリを作成できる")
 }
 
-/// 非 NTFS の割当サイズがクラスタ単位で丸められていることを確認する。
+/// 非 NTFS の割当サイズがファイルシステムの割当単位に丸められていることを確認する。
 ///
-/// exFAT / FAT32 はスパースも圧縮もないため、論理サイズから期待値を
-/// 独立に計算できる。GetCompressedFileSizeW が論理サイズを返している
-/// 場合はここで失敗する。
+/// exFAT / FAT32 はスパースも圧縮もないため、論理サイズからクラスタ丸めの
+/// 期待値を独立に計算できる。ReFS は 1 クラスタ以下では 8 バイト境界、
+/// クラスタを超える場合はクラスタ境界に丸められる (Windows 11 build 26300 /
+/// 4096 bytes/cluster で確認)。GetCompressedFileSizeW が論理サイズを
+/// 返している場合はここで失敗する。
 #[test]
 fn allocation_matches_cluster_rounding_for_non_ntfs() {
     let Some((root, fs_name)) = test_root() else {
@@ -125,6 +127,8 @@ fn allocation_matches_cluster_rounding_for_non_ntfs() {
         let info = platform::file_size_info(&md, &path, true, true, true);
         let expected = if size == 0 {
             0
+        } else if fs_name.eq_ignore_ascii_case("ReFS") && size <= cluster {
+            size.div_ceil(8) * 8
         } else {
             size.div_ceil(cluster) * cluster
         };

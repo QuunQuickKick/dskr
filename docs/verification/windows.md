@@ -1,5 +1,70 @@
 # Windows
 
+## 2026-12-17 - ReFS local VHDX and loopback SMB probes
+
+- Environment: Windows 11 client, x86_64; local ReFS VHDX volume
+  `<refs-volume>` (4096 bytes/cluster); loopback SMB admin share
+  `<refs-smb-share>` backed by the same ReFS volume
+- Privilege: standard user
+- dskr: 0.7.7 (main at `a22c1c0`); ReFS allocation expectations in the local
+  verification harness were updated in this verification PR
+- Commands:
+  - `scripts\build-windows.ps1 -Zip` to create the 0.7.7 Windows package
+  - `$env:DSKR_TEST_ROOT='<refs-root>'; $env:DSKR_TEST_FS='ReFS'; cargo test --release --locked --test windows_fs -- --nocapture --test-threads=1`
+  - `scripts\test-windows.ps1 -TestRoot <refs-root> -ExpectedFileSystem ReFS -SkipBuild -SkipTests -SkipUnc`
+  - `$env:DSKR_PROBE_PATH='<refs-file>'; cargo test --test network_probe -- --nocapture`
+  - `$env:DSKR_DELETE_PROBE_DIR='<refs-smb-share>/<probe-dir>'; cargo test --features probe --test network_delete_probe -- --nocapture --test-threads=1`
+- Result:
+  - Local ReFS volume tests: `9 passed; 0 failed`
+  - Windows harness on local ReFS: `PASS: 34 FAIL: 0 SKIP: 3`
+    (skips: cargo test, package build, UNC)
+  - Network read-only probe: `2 passed; 0 failed`
+  - SMB deletion probe: `6 passed; 5 failed`; all 5 failures are tests that
+    expect successful deletion on supported SMB shares, while ReFS returned
+    `Refused(unsupported_fs)`. No deletion was reported as success. (The
+    coordinated inflight test returns early when its environment is unset.)
+  - Overall: PASS; local ReFS empty-directory deletion succeeded, unsupported
+    handle-based deletion was refused safely, and no false success occurred.
+- Details:
+  - Local ReFS allocation sizes came from the OS `AllocationSize` (not cluster
+    rounding for all files). Observed on the 4096-byte-cluster volume: `0 -> 0`,
+    `1 -> 8`, `8 -> 8`, `100 -> 104`, `4095 -> 4096`, `4096 -> 4096`,
+    `4097 -> 8192`, `8193 -> 12288`, `1 MiB -> 1 MiB`, `1 MiB + 1 -> 1,052,672`.
+    Files up to one cluster used 8-byte rounding; larger files used cluster
+    rounding. The local harness now checks this ReFS rule.
+  - Local ReFS: 64-bit FileId was available and stable for files and
+    directories. Empty-directory deletion succeeded, including with parent ID
+    verification; wrong parent identity was refused. Normal file deletion
+    (with or without parent ID) was refused (`unsupported_fs`). Nested
+    recursive deletion succeeded, and recursive deletion with a read-only file
+    also returned `Ok(())` (unlike exFAT / FAT32).
+  - Loopback SMB ReFS read-only probe: 64-bit and 128-bit FileId were available;
+    128-bit low-64 relation and volume match were false; filesystem name was
+    `ReFS`; `FileRemoteProtocolInfo` was unavailable (`ERROR_NOACCESS` 998),
+    matching earlier loopback observations.
+  - Loopback SMB ReFS deletion probe outcomes: normal file and empty directory
+    handle probes returned `Refused(unsupported_fs)`; scanned-identity and
+    opt-in normal-file probes returned `Refused(unsupported_fs)`; pending-delete
+    probe returned `Refused(unsupported_fs)`; non-empty directory probe returned
+    `Refused(unsupported_fs)`; missing opt-in returned
+    `Refused(network_delete_disabled)`; read-only file returned
+    `Refused(read_only)`; sharing violation returned
+    `Refused(handle_unavailable)`. Refused files remained; the probe directory
+    was removed after the run.
+- Limitations:
+  - SMB testing used a loopback admin share on the same Windows machine, not a
+    remote SMB server. Remote SMB ReFS shares, reconnect / restart, capability
+    profiles, and failover were not tested.
+  - Handle-based normal-file deletion on ReFS is not supported and is refused.
+    Link deletion on ReFS was not tested. ReFS local verification did not
+    exercise TUI-level deletion, other Windows builds, other cluster sizes, or
+    ReFS integrity streams.
+  - `tests/network_delete_probe.rs` expected successful deletion for several
+    tests; those tests fail on ReFS by design because dskr refuses the target.
+- Host names, user names, share paths, volume serials, and raw FileId values are
+  not recorded.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-16 - Whole NAS reboot and Windows NTFS share reconfiguration inflight probes
 
 - Environment: Windows 11 client build 26300, x86_64; OpenMediaVault / Samba +

@@ -548,7 +548,8 @@ dskr \\server\share --allow-delete --allow-network-delete
 - Windows で他のプロセスが `FILE_SHARE_DELETE` を許可してファイル / リンクを開いている場合、削除指示後に pending delete となり、最終状態を確認できないことがあります。この場合は「保留中」として表示し、成功扱いせず再走査を促します
 - 通常削除では、Windows の読み取り専用属性が付いたファイル / リンクを削除せず、属性も変更しません。再帰削除は OS 標準 API に委ねるため、NTFS では削除できる場合があり、exFAT / FAT32 では失敗して残ることがあります（既知の制限）
 - Windows のリンク削除は Windows 11 / ローカル NTFS で検証済みです。Windows 10、ReFS / FAT / exFAT、UNC / ネットワークドライブは対象外です
-- Windows ローカル exFAT / FAT32 は VHDX で検証済みです。FileId が取得でき、親 ID 付き空フォルダ削除は成功し、通常ファイル削除は拒否されます。ReFS は未検証です
+- Windows ローカル exFAT / FAT32 は VHDX で検証済みです。FileId が取得でき、親 ID 付き空フォルダ削除は成功し、通常ファイル削除は拒否されます
+- Windows 11 ローカル ReFS の VHDX（4096 bytes/cluster）でも、64-bit FileId が利用可能で安定し、親 ID 付き空フォルダ削除は成功、誤った親 ID は拒否、通常ファイル削除は拒否（`unsupported_fs`）、入れ子の再帰削除は成功、読み取り専用ファイルを含む再帰削除も成功しました。割当サイズは OS の AllocationSize を使い、1 クラスタ以下は 8 バイト境界、それ以上はクラスタ境界です。TUI での ReFS 削除とリモート SMB の ReFS 削除は未検証です（ループバック SMB ReFS 共有は `unsupported_fs` で安全に拒否されました）
 - `IO_REPARSE_TAG_MOUNT_POINT` は DIRECTORY 属性ありのジャンクションとして扱います。ボリューム マウント ポイントは個別に検証していません。削除するのは再解析ポイント自身で、リンク先のボリュームや内容は削除しません
 - Windows のリンクでハンドル取得・検証・削除指示に失敗した場合、path-based 削除へのフォールバックは行いません
 - 通常削除は、実際のネットワークパス / ネットワークFS上では既定で拒否します。Windows のネットワーク共有だけ `--allow-network-delete` で明示的に許可できます。`--profile network` は性能設定であり、それだけでローカル削除を拒否しません。再帰削除はネットワーク / `Unknown` を強い警告付きで許可します
