@@ -1088,7 +1088,7 @@ pub fn remove_target_with_options(
 
     // 読み取り専用マウントでは削除 API を呼ばずに拒否する。対象がリンクの
     // 場合にリンク先の FS を誤って見ないよう、親ディレクトリの FS を使う。
-    let ro_check = fs_path.parent().unwrap_or(&fs_path);
+    let ro_check = path.parent().unwrap_or(path);
     if platform::is_read_only_fs(ro_check) {
         return Err(DeleteError::refused(DeleteReason::ReadOnlyFilesystem));
     }
@@ -1219,6 +1219,27 @@ impl HandleFsPolicy {
     /// リンク削除で許可する FS 名か。リンクはネットワークで許可しない。
     fn allows_link(self, fs_name: &str) -> bool {
         self == Self::Local && self.allows(fs_name)
+    }
+}
+
+/// 読み取り専用ボリュームでは削除用ハンドルを開く前に拒否する。
+#[cfg(windows)]
+fn reject_read_only_volume(check_path: &Path) -> Result<(), DeleteError> {
+    if platform::is_read_only_fs(check_path) {
+        Err(DeleteError::refused(DeleteReason::ReadOnlyFilesystem))
+    } else {
+        Ok(())
+    }
+}
+
+/// disposition 失敗の一部を、path-based 削除と同じ拒否理由へ対応付ける。
+#[cfg(windows)]
+fn disposition_refusal_reason(code: u32, is_directory: bool) -> Option<DeleteReason> {
+    match code as i32 {
+        ERROR_WRITE_PROTECT => Some(DeleteReason::ReadOnlyFilesystem),
+        ERROR_DIR_NOT_EMPTY if is_directory => Some(DeleteReason::NotEmpty),
+        ERROR_BUSY if is_directory => Some(DeleteReason::MountBusy),
+        _ => None,
     }
 }
 
@@ -1595,6 +1616,7 @@ fn remove_file_by_handle_impl(
     if !allow_network && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
+    reject_read_only_volume(path.parent().unwrap_or(path))?;
 
     let fs_path = deletable_path(path);
     let wide = to_wide(&fs_path);
@@ -1646,6 +1668,10 @@ fn remove_file_by_handle_impl(
 
     probe_pause("before-disposition");
     if let Err(code) = set_delete_disposition(handle.raw()) {
+        if let Some(reason) = disposition_refusal_reason(code, false) {
+            let _ = handle.close();
+            return Err(DeleteError::refused(reason));
+        }
         let close = handle.close();
         return Err(DeleteError::failed(DeleteReason::DispositionFailed {
             source: OsError::from_raw(code),
@@ -1690,6 +1716,7 @@ fn remove_empty_dir_by_handle_impl(
     if !allow_network && platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkDeleteDisabled));
     }
+    reject_read_only_volume(path)?;
 
     let fs_path = deletable_path(path);
     let wide = to_wide(&fs_path);
@@ -1741,17 +1768,9 @@ fn remove_empty_dir_by_handle_impl(
 
     probe_pause("before-disposition");
     if let Err(code) = set_delete_disposition(handle.raw()) {
-        if code as i32 == ERROR_DIR_NOT_EMPTY {
+        if let Some(reason) = disposition_refusal_reason(code, true) {
             let _ = handle.close();
-            return Err(DeleteError::refused(DeleteReason::NotEmpty));
-        }
-        if code as i32 == ERROR_BUSY {
-            let _ = handle.close();
-            return Err(DeleteError::refused(DeleteReason::MountBusy));
-        }
-        if code as i32 == ERROR_WRITE_PROTECT {
-            let _ = handle.close();
-            return Err(DeleteError::refused(DeleteReason::ReadOnlyFilesystem));
+            return Err(DeleteError::refused(reason));
         }
         let close = handle.close();
         return Err(DeleteError::failed(DeleteReason::DispositionFailed {
@@ -1879,6 +1898,7 @@ fn remove_link_by_handle(
     if platform::is_network_path(path) {
         return Err(DeleteError::refused(DeleteReason::NetworkLinkUnsupported));
     }
+    reject_read_only_volume(path.parent().unwrap_or(path))?;
 
     let fs_path = deletable_path(path);
     let wide = to_wide(&fs_path);
@@ -1947,6 +1967,10 @@ fn remove_link_by_handle(
     .map_err(DeleteError::Refused)?;
 
     if let Err(code) = set_delete_disposition(handle.raw()) {
+        if let Some(reason) = disposition_refusal_reason(code, false) {
+            let _ = handle.close();
+            return Err(DeleteError::refused(reason));
+        }
         let close = handle.close();
         return Err(DeleteError::failed(DeleteReason::LinkDispositionFailed {
             source: OsError::from_raw(code),
@@ -2981,6 +3005,31 @@ mod tests {
                 HandleFsPolicy::Local,
                 kind,
             )
+        }
+
+        #[test]
+        fn disposition_errors_map_to_refusal_reasons() {
+            assert_eq!(
+                disposition_refusal_reason(ERROR_WRITE_PROTECT as u32, false).map(|r| r.code()),
+                Some("read_only_filesystem")
+            );
+            assert_eq!(
+                disposition_refusal_reason(ERROR_WRITE_PROTECT as u32, true).map(|r| r.code()),
+                Some("read_only_filesystem")
+            );
+            assert_eq!(
+                disposition_refusal_reason(ERROR_DIR_NOT_EMPTY as u32, true).map(|r| r.code()),
+                Some("not_empty")
+            );
+            assert_eq!(
+                disposition_refusal_reason(ERROR_BUSY as u32, true).map(|r| r.code()),
+                Some("mount_busy")
+            );
+            assert_eq!(
+                disposition_refusal_reason(ERROR_DIR_NOT_EMPTY as u32, false),
+                None
+            );
+            assert_eq!(disposition_refusal_reason(5, false), None);
         }
 
         #[test]

@@ -631,11 +631,11 @@ pub fn is_read_only_fs(path: &Path) -> bool {
     const DRIVE_REMOTE: u32 = 4;
     const MAX_PATH: usize = 260;
 
-    if path.as_os_str().to_string_lossy().starts_with(r"\\") {
+    let Some(check_path) = local_volume_path_for_check(path) else {
         return false;
-    }
+    };
 
-    let wide = to_wide(path);
+    let wide = to_wide(&check_path);
     let mut root = [0u16; MAX_PATH];
     // SAFETY: wide は NUL 終端、root は書き込み可能な固定長バッファ。
     let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
@@ -667,6 +667,25 @@ pub fn is_read_only_fs(path: &Path) -> bool {
 fn volume_flags_are_read_only(flags: u32) -> bool {
     const FILE_READ_ONLY_VOLUME: u32 = 0x0008_0000;
     flags & FILE_READ_ONLY_VOLUME != 0
+}
+
+/// 読み取り専用ボリューム判定に渡すローカルパスを返す。
+///
+/// ネットワークパス (UNC・拡張 UNC・マップ済みネットワークドライブ) は
+/// 通信を避けるため `None`。ドライブの拡張長表記 (`\\?\C:\...`) は
+/// `GetVolumePathNameW` が扱える通常表記へ戻す。
+#[cfg(windows)]
+fn local_volume_path_for_check(path: &Path) -> Option<std::path::PathBuf> {
+    if is_network_path(path) {
+        return None;
+    }
+    let text = path.as_os_str().to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            return Some(std::path::PathBuf::from(rest));
+        }
+    }
+    Some(path.to_path_buf())
 }
 
 /// Unix / Windows 以外では読み取り専用ボリュームを判定しない。
@@ -1601,6 +1620,27 @@ mod tests {
         assert!(!volume_flags_are_read_only(0));
         assert!(volume_flags_are_read_only(FILE_READ_ONLY_VOLUME));
         assert!(volume_flags_are_read_only(FILE_READ_ONLY_VOLUME | 1));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_read_only_volume_check_normalizes_local_paths() {
+        assert_eq!(
+            local_volume_path_for_check(Path::new(r"C:\data\file.txt")),
+            Some(std::path::PathBuf::from(r"C:\data\file.txt"))
+        );
+        assert_eq!(
+            local_volume_path_for_check(Path::new(r"\\?\C:\data\file.txt")),
+            Some(std::path::PathBuf::from(r"C:\data\file.txt"))
+        );
+        assert_eq!(
+            local_volume_path_for_check(Path::new(r"\\server\share\file.txt")),
+            None
+        );
+        assert_eq!(
+            local_volume_path_for_check(Path::new(r"\\?\UNC\server\share\file.txt")),
+            None
+        );
     }
 
     #[cfg(unix)]
