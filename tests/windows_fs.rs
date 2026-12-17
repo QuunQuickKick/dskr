@@ -361,9 +361,11 @@ fn remove_tree_deletes_nested_directory_on_test_volume() {
 
 /// 読み取り専用ファイルを含む再帰削除の挙動を記録する。
 ///
-/// NTFS では削除できる。exFAT / FAT32 では `remove_dir_all` が
+/// ローカル NTFS / ReFS では削除できる。exFAT / FAT32 では `remove_dir_all` が
 /// アクセス拒否で失敗し、読み取り専用ファイルが残ることを許容する
-/// (0.7.0 の既知の制限)。
+/// (0.7.0 の既知の制限)。SMB 共有上の NTFS でも失敗する場合があるため、
+/// 成功を要求するのはローカル NTFS だけにする。SMB 上の挙動は
+/// `tests/network_delete_probe.rs` の再帰削除プローブで確認する。
 #[test]
 fn remove_tree_read_only_file_behavior_on_test_volume() {
     let Some((root, fs_name)) = test_root() else {
@@ -381,7 +383,7 @@ fn remove_tree_read_only_file_behavior_on_test_volume() {
 
     let result = recursive_delete::remove_tree(&victim);
     println!("読み取り専用ファイルを含む再帰削除 ({fs_name}): {result:?}");
-    if fs_name.eq_ignore_ascii_case("NTFS") {
+    if fs_name.eq_ignore_ascii_case("NTFS") && !platform::is_network_path(&victim) {
         result.expect("NTFS では読み取り専用ファイルを再帰削除できる");
         assert!(!victim.exists(), "NTFS なのにディレクトリが残っています");
     } else if result.is_err() {

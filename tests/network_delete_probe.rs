@@ -21,6 +21,7 @@ use dskr::delete::{
     remove_empty_dir_for_probe, remove_file_for_probe, remove_target_with_options, DeleteError,
     DeleteState,
 };
+use dskr::recursive_delete::remove_tree;
 use dskr::scan::engine::{Control, EngineConfig, Progress};
 use dskr::scan::node::{FileId, NodeKind};
 use dskr::scan::{platform, run, MAX_NODES_DEFAULT};
@@ -69,6 +70,18 @@ fn describe(result: &Result<(), DeleteError>) -> String {
     match result {
         Ok(()) => "Ok(())".to_string(),
         Err(e) => describe_error(e),
+    }
+}
+
+/// `remove_tree` の結果をパスを含めず要約する。
+fn describe_io(result: &std::io::Result<()>) -> String {
+    match result {
+        Ok(()) => "Ok(())".to_string(),
+        Err(e) => format!(
+            "Err(kind={:?}, raw_os_error={:?})",
+            e.kind(),
+            e.raw_os_error()
+        ),
     }
 }
 
@@ -631,4 +644,95 @@ fn pending_delete_is_not_reported_while_path_remains() {
         let _ = fs::remove_file(&file);
     }
     assert!(gone, "ハンドル解放後に pending delete が完了しませんでした");
+}
+
+/// SMB 共有上の入れ子ディレクトリを OS 標準の再帰削除で削除できることを
+/// 確認する。対象外の兄弟ファイルは残る。
+#[test]
+fn recursive_delete_nested_directory_on_probe_volume() {
+    let Some(dir) = probe_dir() else {
+        return;
+    };
+    let victim = dir.join(format!("{}-recursive", unique_name()));
+    let nested = victim.join("a").join("b");
+    fs::create_dir_all(&nested).expect("create nested probe directory");
+    fs::write(victim.join("root.txt"), b"x").expect("create root file");
+    fs::write(nested.join("deep.txt"), b"y").expect("create deep file");
+    let sibling = dir.join(format!("{}-sibling.txt", unique_name()));
+    fs::write(&sibling, b"s").expect("create sibling file");
+
+    let result = remove_tree(&victim);
+    println!(
+        "SMB recursive nested-dir delete probe: {}",
+        describe_io(&result)
+    );
+    match result {
+        Ok(()) => assert!(!victim.exists(), "成功したのにディレクトリが残っています"),
+        Err(_) => {
+            let _ = remove_tree(&victim);
+            let _ = fs::remove_file(&sibling);
+            panic!("SMB recursive nested-dir delete failed");
+        }
+    }
+    assert!(sibling.exists(), "対象外の兄弟ファイルが消えています");
+    let _ = fs::remove_file(&sibling);
+}
+
+/// 読み取り専用ファイルを含むディレクトリの再帰削除を確認する。
+///
+/// ローカル NTFS / ReFS では削除できるが、検証した SMB NTFS / ReFS 共有では
+/// アクセス拒否 (os error 5) で失敗し、内容が残る。どちらの結果でも
+/// 「成功を返したのにパスが残る」状態を許さず、失敗時は読み取り専用ファイルと
+/// ディレクトリが残ることを確認する。
+#[test]
+fn recursive_delete_with_read_only_file_on_probe_volume() {
+    let Some(dir) = probe_dir() else {
+        return;
+    };
+    let victim = dir.join(format!("{}-recursive-ro", unique_name()));
+    let sub = victim.join("sub");
+    fs::create_dir_all(&sub).expect("create read-only probe directory");
+    let readonly = sub.join("readonly.txt");
+    fs::write(&readonly, b"x").expect("create read-only file");
+    let mut permissions = fs::metadata(&readonly).expect("metadata").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&readonly, permissions).expect("set read-only");
+
+    // Samba 共有では DOS read-only 属性が設定されないことがある。
+    let attributes = fs::symlink_metadata(&readonly)
+        .expect("metadata")
+        .file_attributes();
+    if attributes & 0x1 == 0 {
+        println!("skip: read-only attribute was not applied on this share");
+        let _ = remove_tree(&victim);
+        assert!(!victim.exists(), "後始末でディレクトリが残っています");
+        return;
+    }
+
+    let result = remove_tree(&victim);
+    println!(
+        "SMB recursive read-only delete probe: {}",
+        describe_io(&result)
+    );
+    match &result {
+        Ok(()) => assert!(!victim.exists(), "成功したのにディレクトリが残っています"),
+        Err(_) => {
+            assert!(victim.exists(), "失敗したのにディレクトリが消えています");
+            assert!(
+                readonly.exists(),
+                "失敗したのに読み取り専用ファイルが消えています"
+            );
+        }
+    }
+
+    let mut permissions = fs::metadata(&readonly).expect("metadata").permissions();
+    permissions.set_readonly(false);
+    let _ = fs::set_permissions(&readonly, permissions);
+    let cleanup = remove_tree(&victim);
+    assert!(
+        cleanup.is_ok(),
+        "再帰削除プローブの後始末に失敗しました: {}",
+        describe_io(&cleanup)
+    );
+    assert!(!victim.exists(), "後始末でディレクトリが残っています");
 }
