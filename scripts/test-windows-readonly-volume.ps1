@@ -146,10 +146,14 @@ try {
         $ErrorActionPreference = 'Continue'
         try {
             # Windows PowerShell 5.1 は native コマンドの stderr を ErrorRecord と
-            # して扱うため、cmd 経由で出力をまとめて Stop 誤発火を避ける。
-            & $env:ComSpec /c 'cargo test --release --locked --test windows_readonly -- --nocapture --test-threads=1' 2>&1 |
-                Tee-Object -FilePath $testLog
+            # して赤く表示するため、cmd のリダイレクトでログへ書き出してから
+            # 通常の文字列として表示する。
+            $cargoCommand = 'cargo test --release --locked --test windows_readonly -- --nocapture --test-threads=1 > "' + $testLog + '" 2>&1'
+            & $env:ComSpec /c $cargoCommand | Out-Null
             $testCode = $LASTEXITCODE
+            if (Test-Path -LiteralPath $testLog) {
+                Get-Content -LiteralPath $testLog -Encoding UTF8
+            }
         } finally {
             $ErrorActionPreference = $previousErrorAction
         }

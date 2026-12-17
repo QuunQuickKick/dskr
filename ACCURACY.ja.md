@@ -847,3 +847,21 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   プローブ 2 件、ReFS ネットワーク削除プローブ 14 件が成功しました
   (削除は `unsupported_fs` で拒否、偽成功なし)。`windows_fs` はローカル
   ReFS / NTFS で 22 件成功のままです。
+
+## 25. 読み取り専用ボリューム検証（未リリース）
+
+- `scripts/test-windows-readonly-volume.ps1` と `tests/windows_readonly.rs` を
+  追加しました。ハーネスは使い捨て NTFS VHDX を作成し、通常ファイル / 空
+  ディレクトリ / ジャンクションのフィクスチャを配置してから
+  `Set-Partition -IsReadOnly $true` で読み取り専用に切り替え、統合テストを
+  実行します。終了時は必ず属性を解除して VHDX を Teardown します。
+- Windows 11 build 26300 の使い捨て読み取り専用 NTFS ボリュームで検証:
+  `windows_readonly` 1 件成功 / 0 件失敗、`cargo test exit=0`、
+  `platform::is_read_only_fs` が true を返し、通常ファイル・空ディレクトリ・
+  ジャンクションの削除がいずれも `Refused(read_only_filesystem)` で拒否され
+  対象 (リンク先を含む) が残りました。読み取り専用属性の解除と VHDX の
+  Teardown も成功しました。
+- VHDX ヘルパーは明示的な `-StatePath` / `-LogPath` を保持するよう修正しました
+  (以前はスクリプトスコープの初期化で上書きされていました)。
+- 制限: 読み取り専用ボリュームは NTFS のみ検証しました。読み取り専用の
+  exFAT / FAT32 / ReFS ボリュームは未検証です。

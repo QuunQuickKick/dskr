@@ -907,3 +907,21 @@ deep hierarchies does not occur.
   2 passed and the ReFS network deletion probe 14 passed (deletion refused with
   `unsupported_fs`, no false success). `windows_fs` remained 22 passed on local
   ReFS / NTFS.
+
+## 25. Read-only volume verification (unreleased)
+
+- Added `scripts/test-windows-readonly-volume.ps1` and
+  `tests/windows_readonly.rs`. The harness creates a disposable NTFS VHDX,
+  places a regular file / empty directory / junction fixture, switches the
+  volume read-only with `Set-Partition -IsReadOnly $true`, runs the integration
+  test, and always clears the flag and tears the VHDX down.
+- Verification on Windows 11 build 26300 with the disposable read-only NTFS
+  volume: `windows_readonly` 1 passed / 0 failed; `cargo test exit=0`;
+  `platform::is_read_only_fs` returned true; regular file, empty directory, and
+  junction deletion all returned `Refused(read_only_filesystem)` and remained
+  (including the junction target). The read-only flag was cleared and VHDX
+  teardown succeeded.
+- The VHDX helper now preserves explicit `-StatePath` / `-LogPath` parameters
+  (previously they were overwritten by script-scope initialization).
+- Limitations: only NTFS was tested for read-only volumes; read-only
+  exFAT / FAT32 / ReFS volumes were not tested.
