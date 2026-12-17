@@ -96,8 +96,9 @@ $script:DefaultStateDir = Join-Path $script:ProgramData 'dskr-vhd'
 $script:Profile = $FileSystem.ToLowerInvariant() + '-' + $ClusterKB
 $script:VhdFull = ''
 $script:StateDir = ''
-$script:StatePath = ''
-$script:LogPath = ''
+# StatePath / LogPath はパラメータの値をそのまま使う。ここで空文字に
+# 初期化すると、スクリプトスコープの変数がパラメータと同じ名前のため
+# 指定したパスが失われる。
 $script:PassCount = 0
 $script:SkipCount = 0
 $script:FailCount = 0
