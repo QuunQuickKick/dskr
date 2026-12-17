@@ -1,5 +1,35 @@
 # Windows
 
+## 2026-12-18 - Windows local read-only volume precheck normalization
+
+- Environment: Windows 11 build 26300, x86_64; local ReFS volume
+  `<refs-volume>` and local NTFS volume
+- Privilege: standard user
+- dskr: main after local ReFS merge plus precheck changes
+- Changes checked:
+  - Handle-based file / empty-directory / link deletion checks the local volume
+    read-only flag before opening the deletion handle
+  - Extended-length local paths (`\\?\C:\...`) are normalized for the volume
+    check; UNC and network paths are skipped
+  - `ERROR_WRITE_PROTECT` from disposition maps to `ReadOnlyFilesystem`
+  - Path-based deletion read-only check uses the original parent path
+- Commands:
+  - `cargo test --lib`
+  - `$env:DSKR_TEST_ROOT='<refs-root>'; $env:DSKR_TEST_FS='ReFS'; cargo test --release --test windows_fs -- --test-threads=1`
+  - same with `<ntfs-root>` and `DSKR_TEST_FS='NTFS'`
+  - `cargo fmt --all -- --check`,
+    `cargo clippy --all-targets -- -D warnings`
+- Result:
+  - Unit tests: `389 passed; 0 failed`
+  - Local ReFS / NTFS `windows_fs`: `20 passed; 0 failed` each
+  - fmt and clippy passed
+- Limitations:
+  - An actual read-only volume (`FILE_READ_ONLY_VOLUME`) was not attached, so
+    refusal on a real read-only volume is unverified; the path normalization and
+    error mapping are covered by unit tests, and writable-volume regressions
+    passed on local ReFS / NTFS.
+- Logs are under `%TEMP%` and are not committed.
+
 ## 2026-12-18 - Local ReFS handle-based deletion and 128-bit FileId
 
 - Environment: Windows 11 build 26300, x86_64; existing local ReFS volume

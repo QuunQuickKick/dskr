@@ -414,11 +414,17 @@ Windows 11 のローカル NTFS / ReFS 上の通常ファイルは、`CreateFile
 
 ハンドルは次の条件で開きます。
 
-- `DELETE` のみ
+- `DELETE | FILE_READ_ATTRIBUTES`
 - `FILE_SHARE_READ | FILE_SHARE_WRITE`
 - `FILE_FLAG_OPEN_REPARSE_POINT`
 - `FILE_FLAG_BACKUP_SEMANTICS` なし
 - `FILE_FLAG_DELETE_ON_CLOSE` なし
+
+ローカルパスでは削除用ハンドルを開く前にボリュームが読み取り専用かを確認し、
+読み取り専用の場合は `ReadOnlyFilesystem` で拒否します。拡張長表記のローカル
+パス (`\\?\C:\...`) はボリューム確認用に通常表記へ戻し、UNC / ネットワーク
+パスはローカルのボリューム確認を省略します。disposition が
+`ERROR_WRITE_PROTECT` を返した場合も `ReadOnlyFilesystem` として扱います。
 
 ハンドル取得、情報取得、検証、disposition のいずれかが失敗した場合は削除を
 拒否し、path-based 削除へフォールバックしません。disposition 成功後の
@@ -455,10 +461,13 @@ Windows 11 のローカル NTFS / ReFS 上のファイルシンボリックリ�
 
 ハンドルは次の条件で開きます。
 
-- `DELETE` のみ
+- `DELETE | FILE_READ_ATTRIBUTES`
 - `FILE_SHARE_READ | FILE_SHARE_WRITE`
 - `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`
 - `FILE_FLAG_DELETE_ON_CLOSE` なし
+
+ローカルの読み取り専用ボリューム事前確認と `ERROR_WRITE_PROTECT` の対応付けは
+リンクにも適用します。確認にはリンクの親ディレクトリを使います。
 
 同じハンドルで以下を検証します。
 

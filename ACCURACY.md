@@ -439,11 +439,17 @@ deletion handle via `CreateFileW`, verified on the same handle, and then
 
 The handle is opened under the following conditions:
 
-- `DELETE` only
+- `DELETE | FILE_READ_ATTRIBUTES`
 - `FILE_SHARE_READ | FILE_SHARE_WRITE`
 - `FILE_FLAG_OPEN_REPARSE_POINT`
 - No `FILE_FLAG_BACKUP_SEMANTICS`
 - No `FILE_FLAG_DELETE_ON_CLOSE`
+
+For local paths, dskr checks whether the volume is read-only before opening the
+deletion handle and refuses with `ReadOnlyFilesystem`. Extended-length local
+paths (`\\?\C:\...`) are normalized for the volume check; UNC and network paths
+skip the local volume check. If disposition reports `ERROR_WRITE_PROTECT`, it is
+also mapped to `ReadOnlyFilesystem`.
 
 If handle acquisition, information retrieval, verification, or disposition
 fails, deletion is refused and dskr does not fall back to path-based deletion.
@@ -482,10 +488,13 @@ not opened.
 
 The handle is opened under the following conditions:
 
-- `DELETE` only
+- `DELETE | FILE_READ_ATTRIBUTES`
 - `FILE_SHARE_READ | FILE_SHARE_WRITE`
 - `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`
 - No `FILE_FLAG_DELETE_ON_CLOSE`
+
+The local read-only volume precheck and `ERROR_WRITE_PROTECT` mapping apply to
+links as well; the check uses the link's parent directory.
 
 The same handle is used to verify:
 
