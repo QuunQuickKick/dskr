@@ -1,5 +1,34 @@
 # Windows
 
+## 2026-12-18 - LocalFsKind model and sparse file check
+
+- Environment: Windows 11 build 26300, x86_64; local ReFS volume
+  `<refs-volume>` and local NTFS volume
+- Privilege: standard user
+- dskr: main after read-only precheck merge plus local FS model changes
+- Changes checked:
+  - `LocalFsKind` classifies NTFS / ReFS / exFAT / FAT32 / Other and drives
+    allocation selection, deletion/link permission, and per-volume FS cache
+  - Added a sparse-file allocation and deletion check on local ReFS / NTFS
+- Commands:
+  - `cargo test --lib`
+  - `$env:DSKR_TEST_ROOT='<refs-root>'; $env:DSKR_TEST_FS='ReFS'; cargo test --release --test windows_fs -- --test-threads=1`
+  - same with `<ntfs-root>` and `DSKR_TEST_FS='NTFS'`
+  - `cargo fmt --all -- --check`,
+    `cargo clippy --all-targets -- -D warnings`,
+    `cargo clippy --all-targets --features probe -- -D warnings`
+- Result:
+  - Unit tests: `390 passed; 0 failed`
+  - Local ReFS / NTFS `windows_fs`: `21 passed; 0 failed` each
+  - Sparse file (16 MiB logical, `fsutil sparse setflag`): allocation was below
+    half the logical size and deletion succeeded on both filesystems; ReFS used
+    `WindowsFileId128`.
+  - fmt and clippy passed
+- Limitations:
+  - exFAT / FAT32 were not attached for this run; their classification and
+    permission behavior are covered by unit tests only.
+- Logs are under `%TEMP%` and are not committed.
+
 ## 2026-12-18 - Windows local read-only volume precheck normalization
 
 - Environment: Windows 11 build 26300, x86_64; local ReFS volume
