@@ -163,6 +163,68 @@ fn handle_based_empty_directory_delete_on_probe_volume() {
 }
 
 #[test]
+fn public_empty_directory_delete_on_probe_volume() {
+    let Some(dir) = probe_dir() else {
+        return;
+    };
+    let victim = dir.join(format!("{}-public-dir", unique_name()));
+    fs::create_dir(&victim).expect("create probe directory");
+
+    let md = fs::symlink_metadata(&victim).expect("metadata");
+    let link_like = md.file_type().is_symlink() || platform::is_reparse_point(&md);
+    let id = platform::file_id(&md, &victim, link_like).unwrap_or(FileId::UNKNOWN);
+    let fs_name = platform::filesystem_name(&victim);
+    let result =
+        remove_target_with_options(&victim, NodeKind::Dir, id, link_like, false, None, true);
+    println!(
+        "SMB public empty-dir delete probe (fs={}): {}",
+        fs_name.as_deref().unwrap_or(""),
+        describe(&result)
+    );
+
+    let is_ntfs = fs_name
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case("NTFS"));
+    if is_ntfs {
+        match result {
+            Ok(()) => assert!(!victim.exists(), "成功したのに空ディレクトリが残っています"),
+            Err(e) => {
+                let _ = fs::remove_dir(&victim);
+                panic!(
+                    "SMB public empty-dir delete probe failed: {}",
+                    describe_error(&e)
+                );
+            }
+        }
+    } else {
+        match result {
+            Err(e) if e.code() == "unsupported_fs" => {
+                assert_eq!(e.state(), DeleteState::Refused, "{}", describe_error(&e));
+                assert!(
+                    victim.exists(),
+                    "拒否されたのに空ディレクトリが消えています"
+                );
+            }
+            Err(e) if fs_name.is_none() && e.code() == "capability_unavailable" => {
+                assert_eq!(e.state(), DeleteState::Refused, "{}", describe_error(&e));
+                assert!(
+                    victim.exists(),
+                    "拒否されたのに空ディレクトリが消えています"
+                );
+            }
+            other => {
+                let _ = fs::remove_dir(&victim);
+                panic!(
+                    "非 NTFS の公開空ディレクトリ削除は拒否されるべきです: {}",
+                    describe(&other)
+                );
+            }
+        }
+        let _ = fs::remove_dir(&victim);
+    }
+}
+
+#[test]
 fn non_empty_directory_is_not_deleted_by_probe() {
     let Some(dir) = probe_dir() else {
         return;

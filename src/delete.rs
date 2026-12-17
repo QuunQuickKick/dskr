@@ -1051,9 +1051,15 @@ pub fn remove_target_with_options(
     }
 
     // ネットワーク上でハンドルベース削除の対象外になった種別は、
-    // path-based 削除へフォールバックしない。
+    // path-based 削除へフォールバックしない。FS 名が取得でき、NTFS 以外と
+    // 確認できる場合は通常ファイル経路と同じ UnsupportedFs で拒否する。
     #[cfg(windows)]
     if allow_network && platform::is_network_path(path) {
+        if let Some(fs) = platform::filesystem_name(path) {
+            if !fs.eq_ignore_ascii_case("NTFS") {
+                return Err(DeleteError::refused(DeleteReason::UnsupportedFs { fs }));
+            }
+        }
         return Err(DeleteError::refused(DeleteReason::CapabilityUnavailable));
     }
 
