@@ -1208,17 +1208,22 @@ impl HandleFsPolicy {
 
     /// 通常の削除で許可する FS 名か。
     fn allows(self, fs_name: &str) -> bool {
+        let kind = platform::LocalFsKind::from_name(fs_name);
         match self {
-            Self::Local => {
-                fs_name.eq_ignore_ascii_case("NTFS") || fs_name.eq_ignore_ascii_case("ReFS")
-            }
-            Self::NetworkServerEnforced => fs_name.eq_ignore_ascii_case("NTFS"),
+            Self::Local => kind.supports_local_handle_delete(),
+            Self::NetworkServerEnforced => kind.supports_network_handle_delete(),
         }
     }
 
     /// リンク削除で許可する FS 名か。リンクはネットワークで許可しない。
     fn allows_link(self, fs_name: &str) -> bool {
-        self == Self::Local && self.allows(fs_name)
+        self == Self::Local
+            && platform::LocalFsKind::from_name(fs_name).supports_local_link_delete()
+    }
+
+    /// ローカル ReFS のように 128-bit 取得源を必須とする FS か。
+    fn requires_128_bit_identity(self, fs_name: &str) -> bool {
+        self == Self::Local && platform::LocalFsKind::from_name(fs_name).is_refs()
     }
 }
 
@@ -1301,8 +1306,7 @@ fn validate_handle_info(
             fs: fs_name.to_owned(),
         });
     }
-    if policy == HandleFsPolicy::Local
-        && fs_name.eq_ignore_ascii_case("ReFS")
+    if policy.requires_128_bit_identity(fs_name)
         && expected.source != IdentitySource::WindowsFileId128
     {
         return Err(DeleteReason::FileIdUnavailable);
@@ -1338,8 +1342,7 @@ fn validate_dir_handle_info(
             fs: fs_name.to_owned(),
         });
     }
-    if policy == HandleFsPolicy::Local
-        && fs_name.eq_ignore_ascii_case("ReFS")
+    if policy.requires_128_bit_identity(fs_name)
         && expected.source != IdentitySource::WindowsFileId128
     {
         return Err(DeleteReason::FileIdUnavailable);
@@ -1855,8 +1858,7 @@ fn validate_link_handle_info(
             fs: fs_name.to_owned(),
         });
     }
-    if policy == HandleFsPolicy::Local
-        && fs_name.eq_ignore_ascii_case("ReFS")
+    if policy.requires_128_bit_identity(fs_name)
         && expected.source != IdentitySource::WindowsFileId128
     {
         return Err(DeleteReason::FileIdUnavailable);

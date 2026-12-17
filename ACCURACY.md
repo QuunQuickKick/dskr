@@ -866,5 +866,11 @@ deep hierarchies does not occur.
   precheck refusal. Interactive terminal TUI operation, Windows 10, other ReFS
   cluster sizes, integrity streams, block cloning, and network ReFS share
   re-verification were not tested in this run.
-- Verification: `cargo test` (387 unit tests plus integration tests), fmt,
+- Local filesystem names are classified by `LocalFsKind` (`NTFS`, `ReFS`,
+  `exFAT`, `FAT32`, `Other`). Allocation size selection, native directory
+  enumeration, local/network handle-delete permission, and link permission use
+  this shared model, and the per-volume filesystem cache stores the kind.
+- Verification: `cargo test` (390 unit tests plus integration tests), fmt,
   clippy all targets (including `probe`), and the real-volume tests above.
+  A sparse file on local ReFS / NTFS was additionally checked for allocation size
+  below its logical size and deletion (`windows_fs` 21 tests on each FS).

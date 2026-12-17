@@ -755,6 +755,54 @@ fn scan_with_identity(root: &Path) -> ScanOutcome {
     )
 }
 
+/// ローカル NTFS / ReFS でスパースファイルの割当サイズと削除を確認する。
+#[test]
+fn sparse_file_allocation_and_deletion_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !supports_local_handle_delete(&root, &fs_name) {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-sparse-");
+    let file = dir.path().join("sparse.bin");
+    fs::write(&file, b"").unwrap();
+    let status = std::process::Command::new("fsutil")
+        .args(["sparse", "setflag"])
+        .arg(&file)
+        .status();
+    if !status.map(|s| s.success()).unwrap_or(false) {
+        println!("スキップ: fsutil sparse setflag を実行できない");
+        return;
+    }
+    let handle = fs::OpenOptions::new().write(true).open(&file).unwrap();
+    let logical = 16 * 1024 * 1024u64;
+    handle.set_len(logical).unwrap();
+    drop(handle);
+
+    let md = fs::symlink_metadata(&file).unwrap();
+    let info = platform::file_size_info(&md, &file, true, true, true);
+    assert!(info.alloc_exact, "スパースファイルの割当サイズが不明");
+    assert!(
+        info.alloc < logical / 2,
+        "スパースファイルの割当が論理サイズに近すぎる: alloc={} logical={}",
+        info.alloc,
+        logical
+    );
+    assert_eq!(info.hardlink, None);
+    let id = info.id.expect("削除用 FileId を取得できる");
+    if fs_name.eq_ignore_ascii_case("ReFS") {
+        assert_eq!(
+            id.source,
+            dskr::scan::node::IdentitySource::WindowsFileId128
+        );
+    }
+    delete::remove_target(&file, NodeKind::File, id, false, false)
+        .expect("スパースファイルを削除できる");
+    assert!(!file.exists());
+}
+
 /// 走査で収集した FileId と親 ID を使って公開削除経路を通す。
 #[test]
 fn scanned_identity_delete_on_test_volume() {

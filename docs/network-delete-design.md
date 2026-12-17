@@ -320,7 +320,8 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   (`WindowsFileId128`) を優先する。ローカル NTFS の高速ディレクトリ列挙は
   取得源付き 64-bit (`WindowsFileIndex64`) を維持し、削除時は走査時と同じ
   取得源で同一ハンドルから再取得して照合する。
-- ハンドルベース削除の FS 方針をローカル / ネットワークで分離した。
+- ハンドルベース削除の FS 方針をローカル / ネットワークで分離した。FS 名は
+  `LocalFsKind` に分類し、割当サイズ取得や削除 / リンク許可と共通モデルを使う。
   - ローカル: `NTFS` / `ReFS`
   - ネットワーク: `NTFS` のみ (`--allow-network-delete` 時)
   - ローカル判定は `is_network_path` で行い、`allow_network` は可否ゲートにだけ使う

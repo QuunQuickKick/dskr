@@ -14,6 +14,61 @@ use crate::cli::IoPriority;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::HANDLE;
 
+/// ローカルファイルシステムの種別。
+///
+/// OS が返すファイルシステム名を字句的に分類し、割当サイズ取得や削除方針の
+/// 分岐をここへ集約する。未知の名前は `Other` として安全側に倒す。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalFsKind {
+    Ntfs,
+    Refs,
+    ExFat,
+    Fat32,
+    Other,
+}
+
+impl LocalFsKind {
+    /// OS が返すファイルシステム名から種別を判定する (大文字小文字を区別しない)。
+    pub fn from_name(name: &str) -> Self {
+        if name.eq_ignore_ascii_case("NTFS") {
+            Self::Ntfs
+        } else if name.eq_ignore_ascii_case("ReFS") {
+            Self::Refs
+        } else if name.eq_ignore_ascii_case("exFAT") {
+            Self::ExFat
+        } else if name.eq_ignore_ascii_case("FAT32") {
+            Self::Fat32
+        } else {
+            Self::Other
+        }
+    }
+
+    /// NTFS か。NTFS 固有の割当サイズ取得やネイティブ列挙に使う。
+    pub fn is_ntfs(self) -> bool {
+        self == Self::Ntfs
+    }
+
+    /// ReFS か。ローカル ReFS は 128-bit FileId を要求する。
+    pub fn is_refs(self) -> bool {
+        self == Self::Refs
+    }
+
+    /// ローカルのハンドルベース削除を許可するか。
+    pub fn supports_local_handle_delete(self) -> bool {
+        matches!(self, Self::Ntfs | Self::Refs)
+    }
+
+    /// ネットワーク共有のハンドルベース削除を許可するか。
+    pub fn supports_network_handle_delete(self) -> bool {
+        matches!(self, Self::Ntfs)
+    }
+
+    /// ローカルのリンク削除を許可するか。
+    pub fn supports_local_link_delete(self) -> bool {
+        matches!(self, Self::Ntfs | Self::Refs)
+    }
+}
+
 /// ファイル自体のサイズ情報。割当サイズとハードリンク重複排除用のキー。
 ///
 /// Windows では 1 回のハンドルオープンで両方を取得する (F3 最適化)。
@@ -1214,9 +1269,9 @@ pub(crate) fn to_wide(p: &Path) -> Vec<u16> {
         .collect()
 }
 
-/// ハンドルのファイルシステム名から NTFS かどうかを判定する。
+/// ハンドルのファイルシステム名からローカル FS 種別を判定する。
 #[cfg(windows)]
-fn filesystem_is_ntfs(handle: HANDLE) -> Option<bool> {
+fn filesystem_kind_from_handle(handle: HANDLE) -> Option<LocalFsKind> {
     use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
 
     let mut name = [0u16; 32];
@@ -1236,17 +1291,19 @@ fn filesystem_is_ntfs(handle: HANDLE) -> Option<bool> {
         return None;
     }
     let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-    Some(String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("NTFS"))
+    Some(LocalFsKind::from_name(&String::from_utf16_lossy(
+        &name[..len],
+    )))
 }
 
-/// ハンドルが NTFS ボリューム上のものかを判定する。結果はボリューム単位で
-/// キャッシュする。判定できない場合は None。
+/// ハンドルが属するボリュームのローカル FS 種別を返す。
+/// 結果はボリューム単位でキャッシュする。判定できない場合は None。
 #[cfg(windows)]
-pub(crate) fn is_ntfs_volume(handle: HANDLE, volume: u64) -> Option<bool> {
+pub(crate) fn volume_fs_kind(handle: HANDLE, volume: u64) -> Option<LocalFsKind> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
 
-    static CACHE: OnceLock<Mutex<HashMap<u64, bool>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<u64, LocalFsKind>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(map) = cache.lock() {
         if let Some(value) = map.get(&volume) {
@@ -1254,11 +1311,18 @@ pub(crate) fn is_ntfs_volume(handle: HANDLE, volume: u64) -> Option<bool> {
         }
     }
 
-    let is_ntfs = filesystem_is_ntfs(handle)?;
+    let kind = filesystem_kind_from_handle(handle)?;
     if let Ok(mut map) = cache.lock() {
-        map.insert(volume, is_ntfs);
+        map.insert(volume, kind);
     }
-    Some(is_ntfs)
+    Some(kind)
+}
+
+/// ハンドルが NTFS ボリューム上のものかを判定する。結果はボリューム単位で
+/// キャッシュする。判定できない場合は None。
+#[cfg(windows)]
+pub(crate) fn is_ntfs_volume(handle: HANDLE, volume: u64) -> Option<bool> {
+    volume_fs_kind(handle, volume).map(LocalFsKind::is_ntfs)
 }
 
 /// FileCompressionInfo.CompressedFileSize による従来の割当サイズ。
@@ -1320,17 +1384,17 @@ fn standard_allocation_from_handle(handle: HANDLE, logical: u64) -> Option<u64> 
 
 /// ハンドルからファイルシステムに適した割当サイズを取得する。
 ///
-/// NTFS は従来の FileCompressionInfo、非 NTFS は AllocationSize を使う。
+/// NTFS は従来の FileCompressionInfo、それ以外は AllocationSize を使う。
 /// ファイルシステムを判定できない場合は従来経路にフォールバックする。
 #[cfg(windows)]
 fn allocation_size_from_handle(handle: HANDLE, volume: Option<u64>, logical: u64) -> Option<u64> {
-    let ntfs = match volume {
-        Some(serial) => is_ntfs_volume(handle, serial),
-        None => filesystem_is_ntfs(handle),
+    let kind = match volume {
+        Some(serial) => volume_fs_kind(handle, serial),
+        None => filesystem_kind_from_handle(handle),
     };
-    match ntfs {
-        Some(true) => compressed_file_size_from_handle(handle, logical),
-        Some(false) => standard_allocation_from_handle(handle, logical),
+    match kind {
+        Some(kind) if kind.is_ntfs() => compressed_file_size_from_handle(handle, logical),
+        Some(_) => standard_allocation_from_handle(handle, logical),
         None => compressed_file_size_from_handle(handle, logical),
     }
 }
@@ -1530,6 +1594,30 @@ mod tests {
         assert!(is_hidden_name(OsStr::new(".git")));
         assert!(!is_hidden_name(OsStr::new("env")));
         assert!(!is_hidden_name(OsStr::new("a.env")));
+    }
+
+    #[test]
+    fn local_fs_kind_classifies_names_and_capabilities() {
+        assert_eq!(LocalFsKind::from_name("NTFS"), LocalFsKind::Ntfs);
+        assert_eq!(LocalFsKind::from_name("ntfs"), LocalFsKind::Ntfs);
+        assert_eq!(LocalFsKind::from_name("ReFS"), LocalFsKind::Refs);
+        assert_eq!(LocalFsKind::from_name("refs"), LocalFsKind::Refs);
+        assert_eq!(LocalFsKind::from_name("exFAT"), LocalFsKind::ExFat);
+        assert_eq!(LocalFsKind::from_name("FAT32"), LocalFsKind::Fat32);
+        assert_eq!(LocalFsKind::from_name("FAT"), LocalFsKind::Other);
+        assert_eq!(LocalFsKind::from_name(""), LocalFsKind::Other);
+        assert!(LocalFsKind::Ntfs.is_ntfs() && !LocalFsKind::Refs.is_ntfs());
+        assert!(LocalFsKind::Refs.is_refs() && !LocalFsKind::Ntfs.is_refs());
+        for kind in [LocalFsKind::Ntfs, LocalFsKind::Refs] {
+            assert!(kind.supports_local_handle_delete());
+            assert!(kind.supports_local_link_delete());
+        }
+        for kind in [LocalFsKind::ExFat, LocalFsKind::Fat32, LocalFsKind::Other] {
+            assert!(!kind.supports_local_handle_delete());
+            assert!(!kind.supports_local_link_delete());
+        }
+        assert!(LocalFsKind::Ntfs.supports_network_handle_delete());
+        assert!(!LocalFsKind::Refs.supports_network_handle_delete());
     }
 
     #[cfg(windows)]
