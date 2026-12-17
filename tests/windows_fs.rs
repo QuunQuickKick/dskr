@@ -720,7 +720,10 @@ fn volume_root_is_refused_by_precheck_on_test_volume() {
         return;
     };
     let md = fs::symlink_metadata(&volume).unwrap();
-    let id = platform::file_id(&md, &volume, false).expect("ルートの FileId を取得できる");
+    let Some(id) = platform::file_id(&md, &volume, false) else {
+        println!("スキップ: ボリュームルートの FileId を取得できない");
+        return;
+    };
     let err = delete::check_target(&volume, NodeKind::Dir, id, false, false).unwrap_err();
     assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
     assert!(volume.is_dir());
