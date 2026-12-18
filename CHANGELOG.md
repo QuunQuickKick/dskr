@@ -23,6 +23,11 @@
   TUI ヘッダと text / Markdown / HTML レポートに表示し、JSON に `volume`
   オブジェクトを追加しました（`schema_version` 5）。ネットワークパスでは
   `volume` は `null` です。
+- Windows のローカル exFAT / FAT32 で、通常ファイルと空ディレクトリの
+  ハンドルベース削除に対応しました。取得源付き 64-bit file index (`WindowsFileIndex64`)
+  を同一ハンドルで再検証し、読み取り専用ボリューム・読み取り専用属性・
+  ハードリンク数・FS 種別を確認してから disposition を設定します。リンク削除は
+  ローカル NTFS / ReFS のみ、ネットワーク共有は NTFS のみのままです。
 
 ### 変更
 

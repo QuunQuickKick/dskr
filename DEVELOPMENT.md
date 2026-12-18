@@ -451,13 +451,14 @@ The non-NTFS checks include:
 - Allocated size against cluster rounding, using
   `Get-Volume.AllocationUnitSize`. exFAT / FAT32 have no sparse or compressed
   files, so a 1-byte file must occupy one cluster.
-- Local NTFS / ReFS normal-file, empty-directory, and link deletion succeeds
-  (including parent-ID checks, read-only refusal without attribute changes, and
-  link-target preservation on ReFS). On exFAT / FAT32, normal file deletion is
-  refused and the file remains.
+- Local NTFS / ReFS / exFAT / FAT32 normal-file and empty-directory deletion
+  succeeds (including parent-ID checks and read-only refusal without attribute
+  changes). Link deletion succeeds on local NTFS / ReFS with link-target
+  preservation on ReFS; exFAT / FAT32 have no link support. Local ReFS uses
+  128-bit `FILE_ID_INFO`; exFAT / FAT32 use tagged 64-bit file indexes.
 - Recursive deletion through `std::fs::remove_dir_all`.
-- Stable FileId when the filesystem provides one (local ReFS requires 128-bit
-  `FILE_ID_INFO`); otherwise deletion remains refused safely.
+- Stable FileId when the filesystem provides one; otherwise deletion remains
+  refused safely.
 
 `tests/windows_fs.rs` is run automatically by the orchestrator for each
 profile. To run it alone for debugging, set `DSKR_TEST_ROOT` and

@@ -60,7 +60,7 @@
 
 | 環境 | 削除の結び付き | 保証 |
 |---|---|---|
-| Windows ローカル NTFS / ReFS | 同一ハンドルで検証し disposition | 強い。ローカル ReFS は 128-bit FileId 必須 |
+| Windows ローカル NTFS / ReFS / exFAT / FAT32 | 同一ハンドルで検証し disposition | 強い。ローカル ReFS は 128-bit FileId 必須、exFAT / FAT32 は取得源付き 64-bit |
 | Windows ローカルその他の FS | 既存の非再帰 rmdir | 既存挙動を維持。ハンドル削除の失敗後に切り替えない |
 | Windows SMB | 同一ハンドルで検証し disposition | サーバー能力と検証プロファイルに依存。別レビュー |
 | Unix ローカル | パスで再確認して unlink / rmdir | 名前ベースの競合が残る。既存挙動 |
@@ -322,16 +322,19 @@ Windows の状態確認は、`FILE_READ_ATTRIBUTES` を要求する新規ハン�
   取得源で同一ハンドルから再取得して照合する。
 - ハンドルベース削除の FS 方針をローカル / ネットワークで分離した。FS 名は
   `LocalFsKind` に分類し、割当サイズ取得や削除 / リンク許可と共通モデルを使う。
-  - ローカル: `NTFS` / `ReFS`
+  - ローカル: 通常ファイル・空ディレクトリは `NTFS` / `ReFS` / `exFAT` /
+    `FAT32`、リンクは `NTFS` / `ReFS`
   - ネットワーク: `NTFS` のみ (`--allow-network-delete` 時)
   - ローカル判定は `is_network_path` で行い、`allow_network` は可否ゲートにだけ使う
+  - exFAT / FAT32 は取得源付き 64-bit file index (`WindowsFileIndex64`) を
+    同一ハンドルで照合し、ローカル ReFS は 128-bit を必須とする
 - ローカル ReFS の通常ファイル・空ディレクトリ・リンク削除は 128-bit FileId を
   必須とする。64-bit のみの ID は `file_id_unavailable` で拒否する。
 - ローカル ReFS のリンク削除は symlink (ファイル / ディレクトリ / 切れたもの) と
   ジャンクションに対応し、リンク先を開かず保持する。未知の再解析タグ等は従来
   どおり拒否する。
-- exFAT / FAT32 の既存挙動（通常ファイル拒否・空ディレクトリの path-based 経路）
-  と、SMB ReFS 共有の `unsupported_fs` 拒否を維持する。
+- ローカル exFAT / FAT32 は通常ファイル・空ディレクトリのハンドルベース削除に
+  対応し、SMB ReFS / exFAT / FAT32 共有の `unsupported_fs` 拒否を維持する。
 - 検証: Windows 11 build 26300 のローカル ReFS ボリュームとローカル NTFS で
   `tests/windows_fs.rs` 22 件が成功 (`docs/verification/windows.md`)。実機の
   ローカル ReFS で 128-bit ID、通常ファイル / 空ディレクトリ削除、親 ID 照合、

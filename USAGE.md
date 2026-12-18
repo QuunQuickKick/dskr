@@ -709,10 +709,11 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   Linux also detects read-only bind mounts. On Windows, local read-only volumes
   are checked before deletion, and network paths report the write-protect error
   with the same reason.
-- On Windows 11 / local NTFS and local ReFS, regular files are opened with a
-  deletion handle and re-verified on the same handle (FileId matched to the
-  recorded source, kind, attributes, hard-link count, filesystem) before the
-  delete request is issued. Local ReFS requires the 128-bit FileId.
+- On Windows 11 / local NTFS, ReFS, exFAT, and FAT32, regular files are opened
+  with a deletion handle and re-verified on the same handle (FileId matched to
+  the recorded source, kind, attributes, hard-link count, filesystem) before
+  the delete request is issued. Local ReFS requires the 128-bit FileId; exFAT /
+  FAT32 use the tagged 64-bit file index.
 - File symbolic links, directory symbolic links, and junctions on Windows 11 /
   local NTFS and local ReFS are opened with a handle to the link itself and
   re-verified on the same handle (FileId, volume, reparse tag, DIRECTORY
@@ -727,10 +728,10 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
   deletion, including SMB ReFS shares.
 - Windows 11 handle-based deletion refuses regular files whose hard-link count
   is not 1, read-only files, directories, and unsupported filesystems (network
-  ReFS shares and FAT / exFAT are refused).
-- On Windows local NTFS / ReFS, empty directories are also verified and deleted
-  on the same handle. Other local filesystems keep the existing non-recursive
-  directory path.
+  ReFS / exFAT / FAT32 shares are refused).
+- On Windows local NTFS / ReFS / exFAT / FAT32, empty directories are also
+  verified and deleted on the same handle. Other local filesystems keep the
+  existing non-recursive directory path.
 - Windows 10 handle-based deletion is not verified. It is not guaranteed to work
   on Windows 10.
 - Normal Windows directories are also deleted only when empty. Non-Windows links
@@ -807,9 +808,9 @@ checks, confirmation, actual deletion, and mandatory rescan are implemented.
 - Windows link deletion is verified on Windows 11 / local NTFS and local ReFS
   (file / directory symlinks, dangling symlinks, and junctions). Windows 10,
   FAT / exFAT, and UNC / network drives are out of scope.
-- On Windows local exFAT / FAT32, VHDX tests confirmed that FileId is
-  available, parent-aware empty-directory deletion succeeds, and normal file
-  deletion is refused.
+- On Windows local exFAT / FAT32, VHDX tests confirmed that the tagged 64-bit
+  file index is available and stable, and normal file / parent-aware empty
+  directory deletion succeeds and is revalidated on the deletion handle.
 - On Windows 11 local ReFS, tests confirmed that 128-bit `FILE_ID_INFO` FileId
   is available and stable, normal file and empty-directory deletion (including
   parent-ID checks) succeed, wrong IDs are refused, read-only files are refused
