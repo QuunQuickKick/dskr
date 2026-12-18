@@ -2364,7 +2364,7 @@ mod tests {
         }
 
         let mut groups = HashMap::new();
-        groups.insert((1u64, 1u64), vec![n1, n2]);
+        groups.insert((1u64, 1u128), vec![n1, n2]);
         let mut app = test_app_at(dir.path(), true);
         app.finish(ScanOutcome {
             tree,
@@ -2437,7 +2437,7 @@ mod tests {
         }
 
         let mut groups = HashMap::new();
-        groups.insert((1u64, 1u64), vec![inside_idx, outside_idx]);
+        groups.insert((1u64, 1u128), vec![inside_idx, outside_idx]);
         let mut app = test_app_at(dir.path(), true);
         app.finish(ScanOutcome {
             tree,

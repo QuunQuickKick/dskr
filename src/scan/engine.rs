@@ -850,7 +850,14 @@ struct WorkerBuffers {
     names: BatchNames,
     /// flush 前のノードを保持するバッチ。
     batch: Vec<PendingNode>,
+    /// Unix のハードリンク実体ごとの計上状態とノード一覧 (ワーカー局所)。
+    hardlinks: WorkerHardlinks,
 }
+
+#[cfg(not(windows))]
+type WorkerHardlinks = HashMap<(u64, u128), HardlinkGroup>;
+#[cfg(windows)]
+type WorkerHardlinks = ();
 
 /// ハードリンク実体 (volume, index) ごとの計上状態。
 ///
@@ -961,10 +968,9 @@ struct Shared {
     done_mu: Mutex<()>,
     done_cv: Condvar,
     tree: Arc<Mutex<Tree>>,
-    /// ハードリンク実体ごとの計上状態とノード一覧。
-    /// 初回発見の判定とノード追記を同じマップで行う。
+    /// Unix のワーカーごとのハードリンク計上マップ。走査後に統合する。
     #[cfg(not(windows))]
-    hardlinks: Mutex<HashMap<(u64, u128), HardlinkGroup>>,
+    worker_hardlinks: Mutex<Vec<HashMap<(u64, u128), HardlinkGroup>>>,
     /// Windows は列挙時の FileId を使い、走査後に重複をまとめる。
     #[cfg(windows)]
     hardlink_candidates: Mutex<Vec<HardlinkCandidate>>,
@@ -1134,7 +1140,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         done_cv: Condvar::new(),
         tree: tree_arc,
         #[cfg(not(windows))]
-        hardlinks: Mutex::new(HashMap::new()),
+        worker_hardlinks: Mutex::new(Vec::new()),
         #[cfg(windows)]
         hardlink_candidates: Mutex::new(Vec::new()),
         #[cfg(windows)]
@@ -1236,13 +1242,20 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .expect("scan: tree");
     // 走査範囲内で実際に 2 本以上見つかったものだけを残す。
     #[cfg(not(windows))]
-    let mut hardlink_groups: HashMap<(u64, u128), Vec<u32>> = shared
-        .hardlinks
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner)
-        .into_iter()
-        .filter_map(|(key, group)| (group.nodes.len() > 1).then_some((key, group.nodes)))
-        .collect();
+    let mut hardlink_groups: HashMap<(u64, u128), Vec<u32>> = {
+        let maps = shared
+            .worker_hardlinks
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut merged: HashMap<(u64, u128), Vec<u32>> = HashMap::new();
+        for map in maps {
+            for (key, group) in map {
+                merged.entry(key).or_default().extend(group.nodes);
+            }
+        }
+        merged.retain(|_, nodes| nodes.len() > 1);
+        merged
+    };
     #[cfg(windows)]
     let mut hardlink_groups = hardlink_groups_from_candidates(
         shared
@@ -1269,8 +1282,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     tree.aggregate();
     #[cfg(feature = "probe")]
     probe::aggregate(aggregate_start.elapsed());
-    // Windows は重複排除を走査後に行うため、走査中の進捗値を確定値へ直す。
-    #[cfg(windows)]
+    // ハードリンクの重複排除を走査後に行うため、走査中の進捗値を確定値へ直す。
     shared.progress.bytes_alloc.store(
         tree.nodes[tree.root as usize].total_alloc,
         Ordering::Relaxed,
@@ -1749,6 +1761,14 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usiz
             }
         }
     }
+
+    #[cfg(not(windows))]
+    {
+        let map = std::mem::take(&mut buffers.hardlinks);
+        if !map.is_empty() {
+            lock(&sh.worker_hardlinks).push(map);
+        }
+    }
 }
 
 /// タスク完了時に pending を減算するガード (パニック時も Drop される)。
@@ -1803,6 +1823,7 @@ fn process_dir(
     let child_path_buf = &mut buffers.child_path;
     let names = &mut buffers.names;
     let batch = &mut buffers.batch;
+    let hardlinks = &mut buffers.hardlinks;
     #[cfg(windows)]
     let win_dir = &mut buffers.win_dir;
     #[cfg(windows)]
@@ -1878,7 +1899,7 @@ fn process_dir(
         // 巨大ディレクトリでもバッチを有界に保つ。上限に達していたら
         // ここまでの分を登録してから次のエントリへ進む。
         if (batch.len() >= BATCH_FLUSH_LIMIT || names.len() >= NAME_FLUSH_BYTES)
-            && !sh.flush_batch(node, batch, names)
+            && !sh.flush_batch(node, batch, names, hardlinks)
         {
             // ノード上限に達した (親の truncated は push_locked が立てる)。
             break;
@@ -2150,6 +2171,7 @@ fn process_dir(
                 None,
                 child_identity.allowed,
                 &mut progress,
+                hardlinks,
             );
             continue;
         }
@@ -2246,6 +2268,7 @@ fn process_dir(
                         link_id,
                         target_identity.allowed,
                         &mut progress,
+                        hardlinks,
                     );
                 }
                 Err(e) => {
@@ -2264,7 +2287,7 @@ fn process_dir(
     }
 
     // 残りを登録する。上限超過で打ち切られていれば batch は空になっている。
-    sh.flush_batch(node, batch, names);
+    sh.flush_batch(node, batch, names, hardlinks);
 }
 
 /// 分類結果をキャッシュへ first-wins で格納する。
@@ -2297,6 +2320,7 @@ impl Shared {
         parent: u32,
         batch: &mut Vec<PendingNode>,
         names: &mut BatchNames,
+        hardlinks: &mut WorkerHardlinks,
     ) -> bool {
         if batch.is_empty() {
             names.clear();
@@ -2382,9 +2406,8 @@ impl Shared {
         if !links.is_empty() {
             #[cfg(not(windows))]
             {
-                let mut groups = lock(&self.hardlinks);
                 for (idx, key) in links {
-                    if let Some(group) = groups.get_mut(&key) {
+                    if let Some(group) = hardlinks.get_mut(&key) {
                         group.nodes.push(idx);
                     }
                 }
@@ -2400,6 +2423,8 @@ impl Shared {
             let mut candidates = lock(&self.hardlink_candidates_128);
             candidates.extend(links_128);
         }
+        #[cfg(windows)]
+        let _ = hardlinks;
         names.clear();
         complete
     }
@@ -2866,7 +2891,10 @@ impl Shared {
         id_override: Option<NodeIdentity>,
         identity_allowed: bool,
         progress: &mut PendingProgress<'_>,
+        hardlinks: &mut WorkerHardlinks,
     ) -> bool {
+        #[cfg(windows)]
+        let _ = hardlinks;
         let logical = md.len();
         if logical < self.cfg.min_size {
             return false;
@@ -2925,8 +2953,7 @@ impl Shared {
             Some(key) => {
                 #[cfg(not(windows))]
                 {
-                    let mut m = lock(&self.hardlinks);
-                    let group = m.entry(key).or_insert_with(|| HardlinkGroup {
+                    let group = hardlinks.entry(key).or_insert_with(|| HardlinkGroup {
                         counted: false,
                         nodes: Vec::new(),
                     });

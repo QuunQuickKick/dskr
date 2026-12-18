@@ -230,7 +230,7 @@ pub fn file_size_info<M: UnixMeta + ?Sized>(
         // リンク数 1 のファイルは重複排除の対象外。キーを保持しないことで
         // スキャン後のハードリンクグループも実際の重複だけに限定する。
         hardlink: if want_hardlink && md.is_file() && md.nlink() > 1 {
-            Some((md.dev(), md.ino()))
+            Some((md.dev(), md.ino() as u128))
         } else {
             None
         },
