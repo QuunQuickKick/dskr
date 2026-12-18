@@ -895,3 +895,35 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   (以前はスクリプトスコープの初期化で上書きされていました)。
 - 制限: 読み取り専用の ReFS ボリュームは未検証です。この Windows エディション
   では新しい ReFS ボリュームを作成できず、既存ボリュームは変更していません。
+
+## 26. Windows ローカル ReFS の共有ブロック集計（未リリース）
+
+- `--shared-blocks` は検証済みの Linux Btrfs single-device profile に加えて
+  Windows 11 ローカル ReFS に対応しました。メタデータ読み取り権限だけでファイルを
+  開き、`FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` を照会します。
+  `(volume serial, cluster size)` の namespace で、LCN と VCN 数から作った物理
+  バイト範囲を比較します。参照カウントは診断用の共有フラグにだけ使い、重複排除は
+  Linux と同じ範囲の和集合で行います。
+- 照会前にハンドルのスナップショット (ファイルインデックス・サイズ・作成 /
+  最終書き込み時刻・属性) が走査時のメタデータと一致することを確認します。
+  照会後はチェンジタイムも含めて同じハンドルを再確認し、変化があれば
+  `changed_during_scan` にします。スパースの穴 (`LCN = -1`) は無視します。
+  割当サイズがクラスタ境界でない resident ファイルは照会前に
+  `unsupported_extent` を返し、照会失敗や物理範囲の和集合と割当サイズの不一致も
+  baseline に戻ります。
+- Windows ローカル NTFS とネットワークパスは `unverified_address_space` の
+  baseline (`shared_blocks_exact=false`) を使います。ネットワークパスでは
+  FSCTL とクラスタサイズ取得を呼び出しません。ローカル exFAT / FAT32 は共有機能
+  なし (`CannotShare`) として分類し、`allocated` の合計を exact として返します。
+  ローカルのハードリンク重複は共有範囲集計の前にパス順の代表へまとめます。
+- Windows 11 build 26300 での検証: `cargo test --lib` 406 件成功、`cargo test`
+  全ターゲット成功、fmt / clippy (`--features probe` 含む) 成功。ローカル
+  ReFS / NTFS の `windows_fs` は各 28 件成功し、ReFS の block clone 1 回計上、
+  部分書き換え後の 1 クラスタだけの private 化、スパースの穴、resident の
+  baseline、ハードリンク 1 回計上、CLI `--metric shared-once` JSON、既存の削除 /
+  整合性検証を確認しました。VHDX 回帰
+  (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`) は
+  `PASS: 10 FAIL: 0 SKIP: 0`、NTFS / exFAT / FAT32 の `windows_fs` は各 28 件
+  成功し、exFAT / FAT32 の非共有 exact 分類も確認しました。
+- 未検証: 4096 bytes/cluster 以外の ReFS クラスタサイズ、SMB ネットワークパスでの
+  baseline 実行、ReFS スナップショット、走査中の同時 extent 変更。

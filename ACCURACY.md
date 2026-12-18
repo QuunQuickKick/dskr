@@ -956,3 +956,35 @@ deep hierarchies does not occur.
   (previously they were overwritten by script-scope initialization).
 - Limitations: read-only ReFS was not tested; this Windows edition cannot
   create new ReFS volumes and the existing volume was not modified.
+
+## 26. Windows local ReFS shared-block accounting (unreleased)
+
+- `--shared-blocks` now supports Windows 11 local ReFS in addition to the
+  verified Linux Btrfs single-device profile. dskr opens the file with
+  metadata-only access and queries `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT`.
+  The `(volume serial, cluster size)` namespace keys physical byte ranges
+  derived from LCN and VCN counts; the reference count is only a diagnostic
+  shared flag, and deduplication uses the same range union as Linux.
+- The handle snapshot must match the scanned metadata (file index, size,
+  creation / last-write time, attributes) before querying. After the query the
+  same handle is checked again including the change time; a difference returns
+  `changed_during_scan`. Sparse holes (`LCN = -1`) are ignored. Resident files
+  whose allocated size is not a cluster multiple return `unsupported_extent`
+  before querying; query errors and a physical-range union that differs from
+  the file allocation size also fall back to baseline.
+- Windows local NTFS and network paths use `unverified_address_space` baseline
+  (`shared_blocks_exact=false`). Network paths skip the FSCTL and cluster-size
+  lookup. Local exFAT / FAT32 are classified as non-sharing (`CannotShare`) and
+  produce the exact sum of `allocated`; local hard-link duplicates are collapsed
+  to the path-order representative before shared-range accounting.
+- Verification on Windows 11 build 26300: `cargo test --lib` 406 passed,
+  `cargo test` all targets passed, fmt / clippy (including `--features probe`)
+  passed. Local ReFS / NTFS `windows_fs` each passed 28 tests: ReFS block clone
+  counted once, partial rewrite keeping one private cluster, sparse holes,
+  resident fallback, hard links counted once, CLI `--metric shared-once` JSON,
+  plus existing deletion / integrity checks. The VHDX regression
+  (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`) reported
+  `PASS: 10 FAIL: 0 SKIP: 0`; NTFS / exFAT / FAT32 `windows_fs` each passed
+  28 tests, including exact non-sharing classification on exFAT / FAT32.
+- Not verified: ReFS cluster sizes other than 4096 bytes, SMB network path
+  baseline runs, ReFS snapshots, and concurrent extent-map changes.

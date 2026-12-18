@@ -1,5 +1,45 @@
 # Windows
 
+## 2026-12-18 - Windows local ReFS shared-block accounting
+
+- Environment: Windows 11 build 26300, x86_64; local ReFS volume
+  (4096 bytes/cluster), local NTFS test directory, and disposable VHDX
+  volumes for NTFS / exFAT / FAT32
+- Privilege: non-elevated PowerShell for local ReFS / NTFS; elevated PowerShell
+  for VHDX setup / teardown
+- dskr: Windows local ReFS `--shared-blocks` branch
+- Commands:
+  - `DSKR_TEST_ROOT` / `DSKR_TEST_FS=ReFS` and
+    `cargo test --release --test windows_fs -- --test-threads=1`
+  - `DSKR_TEST_ROOT` / `DSKR_TEST_FS=NTFS` and the same test command
+  - `.\test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`
+- Result:
+  - Local ReFS: `28 passed; 0 failed`.
+  - Local NTFS: `28 passed; 0 failed`.
+  - VHDX: `PASS: 10 FAIL: 0 SKIP: 0`; NTFS / exFAT / FAT32 VHD Rust tests
+    each `28 passed; 0 failed`, harness passed (`cluster=0KB`), setup and
+    teardown passed.
+- Details:
+  - Local ReFS: block-cloned files are counted once, partial rewrite leaves the
+    modified cluster private, sparse holes (`LCN = -1`) are ignored, resident
+    small files fall back to baseline (`unsupported_extent`), hard links are
+    counted once, and CLI `--metric shared-once` JSON is exact. Existing ReFS
+    deletion / identity / integrity checks also passed.
+  - Local NTFS: `--shared-blocks` uses the baseline
+    (`unverified_address_space`) and hard-link accounting remains once per
+    file; existing NTFS checks passed.
+  - Local exFAT / FAT32: classified as non-sharing exact
+    (`shared_once == allocated`); existing deletion checks and all 28 tests
+    passed on each filesystem.
+  - Unit / static: `cargo test --lib` 406 passed; `cargo test`, fmt, clippy
+    (including `--features probe`) passed.
+- Limitations:
+  - ReFS cluster sizes other than 4096 bytes were not verified.
+  - Windows network paths do not call the FSCTL and use the baseline, but an
+    SMB share was not re-run for this shared-block branch.
+  - ReFS snapshots and concurrent extent changes are not verified.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-18 - Local exFAT / FAT32 handle-based deletion verification
 
 - Environment: Windows 11 build 26300, x86_64; disposable VHDX volumes for

@@ -89,8 +89,18 @@
   （通常ファイル / 空ディレクトリ削除、親 ID 照合、走査 ID、読み取り専用属性拒否、
   非空ディレクトリ拒否、誤 ID 拒否、TUI キー操作経路）。ボリュームルートの
   FileId 不可によるスキップとリンク非対応は既知のとおりです。
-- 未検証: Windows 10、読み取り専用の ReFS ボリューム、他の ReFS クラスタサイズ、
-  ReFS ブロッククローン、ネットワーク上の ReFS 共有の再検証。
+- Windows ローカル ReFS の `--shared-blocks` を実機確認しました。ローカル
+  ReFS / NTFS の `windows_fs` が各 28 件成功し、ReFS の block clone 1 回計上、
+  部分書き換え後の private クラスタ、スパースの穴、resident の baseline
+  フォールバック、ハードリンク 1 回計上、`--metric shared-once` の JSON を
+  確認しました。NTFS は baseline (`unverified_address_space`)、exFAT / FAT32 は
+  非共有の exact として分類されます。VHDX 回帰は
+  `.\test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force` が
+  `PASS: 10 FAIL: 0 SKIP: 0`、各 FS の `windows_fs` は 28 件成功、`cargo test`
+  は単体 406 件を含めて成功しました。
+- 未検証: Windows 10、読み取り専用の ReFS ボリューム、4096 bytes/cluster 以外の
+  ReFS クラスタサイズ、Windows ネットワークパスの `--shared-blocks` baseline、
+  ReFS スナップショットや走査中の同時 extent 変更。
 
 ## [0.7.8](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.8) (2026-12-17)
 
