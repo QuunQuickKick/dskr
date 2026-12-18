@@ -1,5 +1,47 @@
 # Windows
 
+## 2026-12-18 - Scan engine tree hotpath and progress counter performance
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem / cache: NTFS, warm cache, 0 B files, 1,000 files per directory
+- Privilege: standard user
+- dskr: v0.7.9 (`a91c04c`) baseline; branches `perf/tree-hotpath`
+  (`1767250`) and `perf/scan-progress-counters` (`031a651`)
+- Commands:
+  - `cargo test --release`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo test --lib --features probe`
+  - `scripts\bench-windows.ps1 -Sizes 1000000 -Repeats 21 -Warmup 3 -Tools @() -DskrFormat report`
+- Result:
+  - Rust tests: `409` lib tests, `6` bin tests, and CLI / config / output /
+    scan / windows integration tests all passed; probe-feature lib tests `409`
+    passed.
+  - fmt and clippy (including the probe feature) passed.
+  - 1,000,000 x 0 B scan medians (`report`, warm cache, 21 interleaved runs,
+    separate sessions for the two branches):
+    - `perf/tree-hotpath` vs baseline: `443 ms / 100.0 MiB / 1.14 s CPU` vs
+      `450 ms / 100.0 MiB / 1.19 s`.
+    - `perf/scan-progress-counters` vs baseline: `450 ms / 100.0 MiB / 1.09 s`
+      vs `469 ms / 100.0 MiB / 1.28 s`.
+  - Run-to-run variation is several percent; the 100,000-file fixture showed no
+    consistent change. Treat these as single-host regression checks, not stable
+    cross-platform comparisons.
+  - Unit tests added for batch child-list append/cap behavior, panic restore,
+    and exact progress counters across batch flushes.
+- Not run:
+  - Linux (glibc / musl) and macOS builds or benchmarks on this host.
+  - Measurements for 1 KiB files, deep trees, hard links, or
+    `--shared-blocks`; non-NTFS volume benchmarks.
+  - Cold-cache measurements.
+- Limitations:
+  - The 1,000,000-file fixture is 0 B files with 1,000 files per directory;
+    values depend on CPU, storage, and Defender state.
+  - Probe builds add per-entry instrumentation and were used only for
+    diagnosis, not for the adoption comparison.
+- Logs and raw TSV files are under `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-18 - Windows local ReFS shared-block accounting
 
 - Environment: Windows 11 build 26300, x86_64; local ReFS volume
