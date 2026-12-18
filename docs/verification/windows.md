@@ -1,5 +1,33 @@
 # Windows
 
+## 2026-12-18 - Local exFAT / FAT32 handle-based deletion verification
+
+- Environment: Windows 11 build 26300, x86_64; disposable VHDX volumes for
+  NTFS / exFAT / FAT32
+- Privilege: elevated PowerShell for VHDX setup / teardown
+- dskr: exFAT / FAT32 handle-based deletion branch
+- Command:
+  - `.\test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`
+- Result:
+  - Overall: `PASS: 10 FAIL: 0 SKIP: 0`
+  - NTFS / exFAT / FAT32: VHD Rust tests passed, harness passed
+    (`cluster=0KB`), setup and teardown passed.
+- Details:
+  - Local exFAT / FAT32: `windows_fs` `22 passed; 0 failed` each. Tagged
+    64-bit FileId stability, normal-file and parent-aware empty-directory
+    handle deletion, scanned-identity deletion, read-only attribute refusal,
+    non-empty directory refusal, wrong FileId refusal, and TUI key-flow
+    deletion passed.
+  - ExFAT / FAT32 volume root has no FileId, so the volume-root precheck test
+    skipped with a message and the link tests were not applicable.
+  - Recursive deletion containing a read-only file still fails on exFAT / FAT32
+    as the known limitation; the first run failed only that test expectation
+    and it was corrected before this successful run.
+- Limitations:
+  - Interactive TUI manual checks were not rerun for exFAT / FAT32; link
+    deletion is unsupported on exFAT / FAT32.
+- Logs are under `%TEMP%\dskr-harness` and are not committed.
+
 ## 2026-12-18 - Read-only exFAT / FAT32 volume deletion refusal
 
 - Environment: Windows 11 build 26300, x86_64; disposable exFAT / FAT32 VHDX

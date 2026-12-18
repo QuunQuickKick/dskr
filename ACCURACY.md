@@ -890,9 +890,13 @@ deep hierarchies does not occur.
   (`windows_fs` 22 tests on each local ReFS / NTFS volume). An exFAT / FAT32
   VHDX regression after the local FS changes also passed
   (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`:
-  `PASS: 10 FAIL: 0 SKIP: 0`); the exFAT / FAT32 volume root has no FileId, so
-  the volume-root precheck test skips with a message there while normal-file and
-  empty-directory handle deletion, allocation, and recursive checks pass.
+  `PASS: 10 FAIL: 0 SKIP: 0`); exFAT / FAT32 `windows_fs` each passed 22 tests
+  (normal-file / empty-directory handle deletion, parent-ID and scanned-ID
+  checks, read-only attribute refusal, non-empty directory refusal, wrong ID
+  refusal, TUI key-flow deletion). The exFAT / FAT32 volume root has no FileId,
+  so the volume-root precheck test skips with a message there; link deletion is
+  not supported and recursive read-only-file deletion still fails as the known
+  limitation.
 
 ## 24. Local volume information (unreleased)
 
