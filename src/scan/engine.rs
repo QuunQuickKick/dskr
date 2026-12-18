@@ -19,6 +19,9 @@ use crossbeam_channel::{unbounded, Sender};
 #[cfg(windows)]
 use super::dir_reader::NativeEntry;
 use super::dir_reader::{DirReader, EntryKind};
+use super::meta::EntryMetadata;
+#[cfg(unix)]
+use super::meta::UnixMeta;
 use super::node::{FileId, Node, Tree};
 use super::platform;
 #[cfg(target_os = "linux")]
@@ -2195,6 +2198,8 @@ fn process_dir(
                     // リンク先がファイルの場合も直接走査と同じフィルタ
                     // (min_size / クラウドプレースホルダ) を適用する。
                     // サイズはリンク先、削除時の ID はリンク自身を使う。
+                    #[cfg(target_os = "linux")]
+                    let tmd = super::meta::entry_metadata_from_std(&tmd);
                     let target_identity =
                         sh.identity_scope(child_path_buf.as_path(), &tmd, parent_identity);
                     let link_id =
@@ -2411,7 +2416,7 @@ impl Shared {
 
     /// メタデータから得たボリュームID。テストではモックで差し替える。
     #[cfg(unix)]
-    fn fs_volume(&self, path: &Path, md: &Metadata) -> Option<u64> {
+    fn fs_volume<M: UnixMeta + ?Sized>(&self, path: &Path, md: &M) -> Option<u64> {
         #[cfg(test)]
         if let Some(mock) = self.cfg.fs_mock {
             return (mock.volume)(path);
@@ -2461,7 +2466,7 @@ impl Shared {
     fn collect_shared(
         &self,
         path: &Path,
-        md: &Metadata,
+        md: &EntryMetadata,
         own_alloc: u64,
     ) -> Option<Box<PendingShared>> {
         let volume = platform::metadata_volume(md)?;
@@ -2524,7 +2529,7 @@ impl Shared {
     fn collect_shared(
         &self,
         path: &Path,
-        md: &Metadata,
+        md: &EntryMetadata,
         own_alloc: u64,
     ) -> Option<Box<PendingShared>> {
         let limits = SharedBlockLimits::default();
@@ -2583,7 +2588,7 @@ impl Shared {
     fn collect_shared(
         &self,
         _path: &Path,
-        _md: &Metadata,
+        _md: &EntryMetadata,
         _own_alloc: u64,
     ) -> Option<Box<PendingShared>> {
         self.record_shared_status(SharedBlockStatus::UnsupportedPlatform);
@@ -2596,7 +2601,12 @@ impl Shared {
     /// - 異なる st_dev なら分類し、Local のときだけ許可
     /// - 親が不許可なら分類せず不許可を継承
     #[cfg(unix)]
-    fn identity_scope(&self, path: &Path, md: &Metadata, parent: IdentityScope) -> IdentityScope {
+    fn identity_scope<M: UnixMeta + ?Sized>(
+        &self,
+        path: &Path,
+        md: &M,
+        parent: IdentityScope,
+    ) -> IdentityScope {
         let volume = self.fs_volume(path, md);
         if !self.cfg.collect_identity() || !parent.allowed {
             return IdentityScope {
@@ -2612,7 +2622,12 @@ impl Shared {
     }
 
     #[cfg(not(unix))]
-    fn identity_scope(&self, _path: &Path, _md: &Metadata, parent: IdentityScope) -> IdentityScope {
+    fn identity_scope(
+        &self,
+        _path: &Path,
+        _md: &EntryMetadata,
+        parent: IdentityScope,
+    ) -> IdentityScope {
         IdentityScope {
             allowed: parent.allowed && self.cfg.collect_identity(),
             volume: None,
@@ -2687,7 +2702,16 @@ impl Shared {
     }
 
     /// リンク追従時の重複・循環検出。初出なら true。
-    fn mark_visited(&self, md: &Metadata, path: &Path) -> bool {
+    #[cfg(unix)]
+    fn mark_visited<M: UnixMeta + ?Sized>(&self, md: &M, path: &Path) -> bool {
+        match platform::dir_key(md, path) {
+            Some(k) => lock(&self.visited).insert(k),
+            None => true,
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn mark_visited(&self, md: &EntryMetadata, path: &Path) -> bool {
         match platform::dir_key(md, path) {
             Some(k) => lock(&self.visited).insert(k),
             None => true,
@@ -2701,9 +2725,24 @@ impl Shared {
     }
 
     /// 削除時の同一性検証用 ID。要求されていない、またはスコープ外なら None。
+    #[cfg(unix)]
+    fn identity<M: UnixMeta + ?Sized>(
+        &self,
+        md: &M,
+        path: &Path,
+        link_like: bool,
+        allowed: bool,
+    ) -> Option<NodeIdentity> {
+        if !self.cfg.collect_identity() || !allowed {
+            return None;
+        }
+        platform::file_id(md, path, link_like).map(|id| NodeIdentity { id, link_like })
+    }
+
+    #[cfg(not(unix))]
     fn identity(
         &self,
-        md: &Metadata,
+        md: &EntryMetadata,
         path: &Path,
         link_like: bool,
         allowed: bool,
@@ -2791,7 +2830,7 @@ impl Shared {
         name: &OsStr,
         parent: u32,
         depth: u16,
-        md: &Metadata,
+        md: &EntryMetadata,
         path: &Path,
         id_override: Option<NodeIdentity>,
         identity_allowed: bool,

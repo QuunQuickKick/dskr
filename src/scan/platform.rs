@@ -2,9 +2,13 @@
 //! プロセス優先度・I/O 優先度の適用。
 
 use std::ffi::OsStr;
+#[cfg(any(windows, target_os = "macos", not(unix)))]
 use std::fs::Metadata;
 use std::path::Path;
 
+use super::meta::MetaKind;
+#[cfg(unix)]
+use super::meta::UnixMeta;
 use super::node::{FileId, IdentitySource};
 
 #[cfg(windows)]
@@ -210,6 +214,41 @@ pub struct FileSizeInfo {
 /// - Windows: 割当サイズとハードリンクキーを 1 回の `CreateFileW` で取得し、
 ///   失敗時・不審な値時は別ハンドルの `AllocationSize` にフォールバックする。
 ///   `DSKR_NO_MERGED_HANDLE` を設定すると常にフォールバック経路を使う。
+#[cfg(unix)]
+pub fn file_size_info<M: UnixMeta + ?Sized>(
+    md: &M,
+    path: &Path,
+    want_alloc: bool,
+    want_hardlink: bool,
+    want_identity: bool,
+) -> FileSizeInfo {
+    let _ = path;
+    let _ = want_alloc;
+    FileSizeInfo {
+        alloc: md.blocks().saturating_mul(512),
+        alloc_exact: true,
+        // リンク数 1 のファイルは重複排除の対象外。キーを保持しないことで
+        // スキャン後のハードリンクグループも実際の重複だけに限定する。
+        hardlink: if want_hardlink && md.is_file() && md.nlink() > 1 {
+            Some((md.dev(), md.ino()))
+        } else {
+            None
+        },
+        id: if want_identity {
+            file_id(md, path, false)
+        } else {
+            None
+        },
+    }
+}
+
+/// ファイルの割当サイズとハードリンクキーを取得する。
+///
+/// - Unix: メタデータのみ (追加のシステムコールなし)。`st_blocks × 512`。
+/// - Windows: 割当サイズとハードリンクキーを 1 回の `CreateFileW` で取得し、
+///   失敗時・不審な値時は別ハンドルの `AllocationSize` にフォールバックする。
+///   `DSKR_NO_MERGED_HANDLE` を設定すると常にフォールバック経路を使う。
+#[cfg(windows)]
 pub fn file_size_info(
     md: &Metadata,
     path: &Path,
@@ -217,45 +256,20 @@ pub fn file_size_info(
     want_hardlink: bool,
     want_identity: bool,
 ) -> FileSizeInfo {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let _ = path;
-        let _ = want_alloc;
-        FileSizeInfo {
-            alloc: md.blocks().saturating_mul(512),
-            alloc_exact: true,
-            // リンク数 1 のファイルは重複排除の対象外。キーを保持しないことで
-            // スキャン後のハードリンクグループも実際の重複だけに限定する。
-            hardlink: if want_hardlink && md.is_file() && md.nlink() > 1 {
-                Some((md.dev(), md.ino() as u128))
-            } else {
-                None
-            },
-            id: if want_identity {
-                file_id(md, path, false)
-            } else {
-                None
-            },
-        }
+    if !want_alloc && !want_hardlink && !want_identity {
+        return FileSizeInfo {
+            alloc: md.len(),
+            alloc_exact: false,
+            hardlink: None,
+            id: None,
+        };
     }
-    #[cfg(windows)]
-    {
-        if !want_alloc && !want_hardlink && !want_identity {
-            return FileSizeInfo {
-                alloc: md.len(),
-                alloc_exact: false,
-                hardlink: None,
-                id: None,
-            };
-        }
-        if merged_handle_disabled() {
-            return fallback_size_info(md, path, want_alloc, want_hardlink, want_identity);
-        }
-        match file_size_info_by_handle(md, path, want_alloc, want_hardlink, want_identity) {
-            Some(info) => info,
-            None => fallback_size_info(md, path, want_alloc, want_hardlink, want_identity),
-        }
+    if merged_handle_disabled() {
+        return fallback_size_info(md, path, want_alloc, want_hardlink, want_identity);
+    }
+    match file_size_info_by_handle(md, path, want_alloc, want_hardlink, want_identity) {
+        Some(info) => info,
+        None => fallback_size_info(md, path, want_alloc, want_hardlink, want_identity),
     }
 }
 
@@ -571,8 +585,7 @@ fn handle_file_info(path: &Path) -> Option<(u64, u64)> {
 /// Windows は `path` を開いて `(volume serial, file index)` を返す。
 /// `link_like` が true のときはリンク先を辿らず、リンク自身の ID を返す。
 #[cfg(unix)]
-pub fn file_id(md: &Metadata, _path: &Path, _link_like: bool) -> Option<FileId> {
-    use std::os::unix::fs::MetadataExt;
+pub fn file_id<M: UnixMeta + ?Sized>(md: &M, _path: &Path, _link_like: bool) -> Option<FileId> {
     let (volume, index) = (md.dev(), md.ino());
     if volume == 0 || index == 0 {
         return None;
@@ -585,8 +598,8 @@ pub fn file_id(md: &Metadata, _path: &Path, _link_like: bool) -> Option<FileId> 
 /// 削除時は走査時に記録した取得源と同じ方法で再取得して照合する。
 /// 取得源が現在のプラットフォームで利用できない場合は `None` を返す。
 #[cfg(unix)]
-pub fn file_id_with_source(
-    md: &Metadata,
+pub fn file_id_with_source<M: UnixMeta + ?Sized>(
+    md: &M,
     path: &Path,
     link_like: bool,
     source: IdentitySource,
@@ -730,8 +743,7 @@ pub(crate) fn file_id_128_from_handle(
 /// ディレクトリが属するボリュームの識別子 (--one-file-system 用)。
 #[cfg(unix)]
 pub fn volume_of(path: &Path) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|md| md.dev())
+    std::fs::metadata(path).ok().map(|md| UnixMeta::dev(&md))
 }
 
 #[cfg(windows)]
@@ -741,8 +753,7 @@ pub fn volume_of(path: &Path) -> Option<u64> {
 
 /// ディレクトリ実体の識別キー (リンク追従時のループ検出用)。
 #[cfg(unix)]
-pub fn dir_key(md: &Metadata, _path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
+pub fn dir_key<M: UnixMeta + ?Sized>(md: &M, _path: &Path) -> Option<(u64, u64)> {
     Some((md.dev(), md.ino()))
 }
 
@@ -760,7 +771,7 @@ pub fn is_reparse_point(md: &Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_reparse_point(_md: &Metadata) -> bool {
+pub fn is_reparse_point<M: MetaKind + ?Sized>(_md: &M) -> bool {
     false
 }
 
@@ -795,17 +806,14 @@ impl FsInfo {
 
 /// メタデータからファイルシステムの識別子 (Unix の st_dev) を取り出す。
 /// 追加の stat は行わない。Windows では None。
-pub fn metadata_volume(md: &Metadata) -> Option<u64> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Some(md.dev())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = md;
-        None
-    }
+#[cfg(unix)]
+pub fn metadata_volume<M: UnixMeta + ?Sized>(md: &M) -> Option<u64> {
+    Some(md.dev())
+}
+
+#[cfg(not(unix))]
+pub fn metadata_volume(_md: &Metadata) -> Option<u64> {
+    None
 }
 
 /// Linux の mount ID。取得できない場合は `None`。
@@ -846,14 +854,13 @@ pub fn is_mount_point(path: &Path) -> bool {
     if let (Some(id), Some(parent_id)) = (mount_id(path), mount_id(parent)) {
         return id != parent_id;
     }
-    use std::os::unix::fs::MetadataExt;
     let Ok(md) = std::fs::metadata(path) else {
         return false;
     };
     let Ok(parent_md) = std::fs::metadata(parent) else {
         return false;
     };
-    md.dev() != parent_md.dev()
+    UnixMeta::dev(&md) != UnixMeta::dev(&parent_md)
 }
 
 /// Windows では削除前にマウントポイントを判定しない。
@@ -1323,7 +1330,7 @@ pub fn has_hidden_or_system_attribute(md: &Metadata) -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn has_hidden_or_system_attribute(_md: &Metadata) -> bool {
+pub fn has_hidden_or_system_attribute<M: MetaKind + ?Sized>(_md: &M) -> bool {
     false
 }
 
@@ -1348,18 +1355,13 @@ pub(crate) fn attributes_are_cloud_placeholder(attributes: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_cloud_placeholder(_md: &Metadata) -> bool {
+pub fn is_cloud_placeholder<M: MetaKind + ?Sized>(_md: &M) -> bool {
     false
 }
 
 /// mtime をエポック秒へ (取得できない場合は 0。JSON では null になる)。
-pub fn mtime_secs(md: &Metadata) -> i64 {
-    use std::time::UNIX_EPOCH;
-    md.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+pub fn mtime_secs<M: MetaKind + ?Sized>(md: &M) -> i64 {
+    md.mtime_secs()
 }
 
 // ---------------------------------------------------------------------------
@@ -2151,10 +2153,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn metadata_volume_matches_metadata_device() {
-        use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
         let md = std::fs::metadata(dir.path()).unwrap();
-        assert_eq!(metadata_volume(&md), Some(md.dev()));
+        assert_eq!(
+            metadata_volume(&md),
+            Some(std::os::unix::fs::MetadataExt::dev(&md))
+        );
     }
 }
 

@@ -8,11 +8,17 @@
 //! 次のエントリを読む前に、必要な名前を worker-local arena へコピーする。
 
 use std::borrow::Cow;
+#[cfg(target_os = "linux")]
+use std::ffi::CStr;
 use std::ffi::OsStr;
-use std::fs::{self, Metadata};
+#[cfg(not(target_os = "linux"))]
+use std::fs;
 use std::io;
+#[cfg(target_os = "linux")]
+use std::os::fd::RawFd;
 use std::path::Path;
 
+use super::meta::{EntryMetadata, MetaKind};
 #[cfg(windows)]
 use crate::scan::platform::LocalFsKind;
 
@@ -50,11 +56,14 @@ impl EntryKind {
 pub(crate) struct DirEntryItem<'a> {
     name: Cow<'a, OsStr>,
     kind: EntryKind,
+    #[cfg(target_os = "linux")]
+    c_name: &'a CStr,
+    #[cfg(target_os = "linux")]
+    dir_fd: RawFd,
     #[cfg(windows)]
     native: Option<windows::NativeEntry>,
     /// std 経路では `DirEntry::metadata()` をそのまま使う。
-    /// Linux musl の getdents64 経路では子パスから `symlink_metadata` を呼ぶ。
-    #[cfg(not(all(target_os = "linux", target_env = "musl")))]
+    #[cfg(not(target_os = "linux"))]
     std_entry: Option<fs::DirEntry>,
 }
 
@@ -80,12 +89,31 @@ impl<'a> DirEntryItem<'a> {
         self.native.as_ref()
     }
 
-    pub(crate) fn metadata(&self, path: &Path) -> io::Result<Metadata> {
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
+    pub(crate) fn metadata(&self, path: &Path) -> io::Result<EntryMetadata> {
+        #[cfg(target_os = "linux")]
         {
-            fs::symlink_metadata(path)
+            let _ = path;
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            loop {
+                let rc = unsafe {
+                    libc::fstatat(
+                        self.dir_fd,
+                        self.c_name.as_ptr(),
+                        &mut st,
+                        libc::AT_SYMLINK_NOFOLLOW,
+                    )
+                };
+                if rc == 0 {
+                    return Ok(EntryMetadata::from_stat(&st));
+                }
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(e);
+            }
         }
-        #[cfg(not(all(target_os = "linux", target_env = "musl")))]
+        #[cfg(not(target_os = "linux"))]
         {
             #[cfg(windows)]
             if self.native.is_some() {
@@ -102,11 +130,16 @@ impl<'a> DirEntryItem<'a> {
         }
     }
 
-    #[cfg(all(target_os = "linux", target_env = "musl"))]
-    fn from_borrowed(name: &'a OsStr, kind: EntryKind) -> Self {
+    #[cfg(target_os = "linux")]
+    fn from_linux(name_c: &'a CStr, kind: EntryKind, dir_fd: RawFd) -> Self {
+        // SAFETY: `name_c` は getdents64 が返した名前の NUL 終端バイト列で、
+        // `OsStr::as_encoded_bytes()` と同じ表現として扱える。
+        let name = unsafe { OsStr::from_encoded_bytes_unchecked(name_c.to_bytes()) };
         Self {
             name: Cow::Borrowed(name),
             kind,
+            c_name: name_c,
+            dir_fd,
         }
     }
 
@@ -132,36 +165,35 @@ enum WindowsInner<'a> {
     Std(Box<fs::ReadDir>),
 }
 
-#[cfg(all(target_os = "linux", target_env = "musl"))]
+#[cfg(target_os = "linux")]
 type Inner<'a> = linux::LinuxDirReader<'a>;
-#[cfg(all(not(windows), not(all(target_os = "linux", target_env = "musl"))))]
+#[cfg(all(not(windows), not(target_os = "linux")))]
 type Inner<'a> = fs::ReadDir;
 #[cfg(windows)]
 type Inner<'a> = WindowsInner<'a>;
 
 pub(crate) struct DirReader<'a> {
     inner: Inner<'a>,
-    /// macOS / Linux glibc では `Inner` が lifetime を使わないため、
+    /// macOS / Linux 以外の std 経路では `Inner` が lifetime を使わないため、
     /// `DirReader<'a>` の lifetime を保持する。
-    #[cfg(all(not(windows), not(all(target_os = "linux", target_env = "musl"))))]
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     _buf: std::marker::PhantomData<&'a mut Vec<u8>>,
 }
 
 impl<'a> DirReader<'a> {
     #[cfg(not(windows))]
     pub(crate) fn open(path: &Path, buf: &'a mut Vec<u8>) -> io::Result<Self> {
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
+        #[cfg(target_os = "linux")]
         {
             Ok(Self {
                 inner: linux::LinuxDirReader::open(path, buf)?,
             })
         }
-        #[cfg(not(all(target_os = "linux", target_env = "musl")))]
+        #[cfg(not(target_os = "linux"))]
         {
             let _ = buf;
             Ok(Self {
                 inner: fs::read_dir(path)?,
-                #[cfg(not(all(target_os = "linux", target_env = "musl")))]
                 _buf: std::marker::PhantomData,
             })
         }
@@ -239,13 +271,14 @@ impl<'a> DirReader<'a> {
                 }
             }
         }
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
+        #[cfg(target_os = "linux")]
         {
-            self.inner
-                .next()
-                .map(|result| result.map(|(name, kind)| DirEntryItem::from_borrowed(name, kind)))
+            let dir_fd = self.inner.dir_fd();
+            self.inner.next().map(|result| {
+                result.map(|(name_c, kind)| DirEntryItem::from_linux(name_c, kind, dir_fd))
+            })
         }
-        #[cfg(all(not(windows), not(all(target_os = "linux", target_env = "musl"))))]
+        #[cfg(all(not(windows), not(target_os = "linux")))]
         {
             let entry = match self.inner.next()? {
                 Ok(entry) => entry,
@@ -265,7 +298,7 @@ impl<'a> DirReader<'a> {
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "musl")))]
+#[cfg(not(target_os = "linux"))]
 impl EntryKind {
     fn from_file_type(ft: fs::FileType) -> Self {
         if ft.is_dir() {
@@ -282,23 +315,15 @@ impl EntryKind {
 
 impl EntryKind {
     /// metadata から種別を確定する (`DT_UNKNOWN` の fallback 用)。
-    pub(crate) fn from_metadata(md: &Metadata) -> Self {
-        #[cfg(not(all(target_os = "linux", target_env = "musl")))]
-        {
-            Self::from_file_type(md.file_type())
-        }
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
-        {
-            let ft = md.file_type();
-            if ft.is_dir() {
-                Self::Dir
-            } else if ft.is_file() {
-                Self::File
-            } else if ft.is_symlink() {
-                Self::Symlink
-            } else {
-                Self::Other
-            }
+    pub(crate) fn from_metadata<M: MetaKind + ?Sized>(md: &M) -> Self {
+        if md.is_dir() {
+            Self::Dir
+        } else if md.is_file() {
+            Self::File
+        } else if md.is_symlink() {
+            Self::Symlink
+        } else {
+            Self::Other
         }
     }
 }
@@ -1216,16 +1241,13 @@ mod windows {
 #[cfg(windows)]
 pub(crate) use windows::NativeEntry;
 
-#[cfg(any(
-    all(target_os = "linux", target_env = "musl"),
-    all(target_os = "linux", test)
-))]
+#[cfg(target_os = "linux")]
 mod linux {
     use super::EntryKind;
-    use std::ffi::OsStr;
+    use std::ffi::{CStr, OsStr};
     use std::fs::File;
     use std::io;
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsRawFd, RawFd};
     use std::path::Path;
 
     /// `linux_dirent64` の固定ヘッダ長。
@@ -1259,7 +1281,11 @@ mod linux {
             })
         }
 
-        pub(super) fn next(&mut self) -> Option<io::Result<(&OsStr, EntryKind)>> {
+        pub(super) fn dir_fd(&self) -> RawFd {
+            self.file.as_raw_fd()
+        }
+
+        pub(super) fn next(&mut self) -> Option<io::Result<(&CStr, EntryKind)>> {
             loop {
                 if self.pos < self.len {
                     match parse_next(&self.buf[self.pos..self.len]) {
@@ -1268,7 +1294,8 @@ mod linux {
                         }
                         Ok(Parsed::Entry {
                             advance,
-                            name,
+                            name: _,
+                            name_c,
                             kind,
                         }) => {
                             self.pos += advance;
@@ -1276,8 +1303,8 @@ mod linux {
                             // されない。返す参照は `&mut self` の借用を保持する
                             // ため、呼び出し側は参照が生きている間に `next` を
                             // 呼べない。
-                            let name: &OsStr = unsafe { std::mem::transmute(name) };
-                            return Some(Ok((name, kind)));
+                            let name_c: &CStr = unsafe { std::mem::transmute(name_c) };
+                            return Some(Ok((name_c, kind)));
                         }
                         Err(e) => {
                             self.eof = true;
@@ -1323,6 +1350,7 @@ mod linux {
         Entry {
             advance: usize,
             name: &'a OsStr,
+            name_c: &'a CStr,
             kind: EntryKind,
         },
     }
@@ -1369,12 +1397,16 @@ mod linux {
             return Ok(Parsed::Skip(reclen));
         }
 
-        // SAFETY: `name_bytes` は getdents64 が返した名前のバイト列で、
+        let name_c = CStr::from_bytes_with_nul(&raw_name[..=nul]).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "getdents64: invalid entry name")
+        })?;
+        // SAFETY: `name_c` のバイト列は getdents64 が返した名前で、
         // `OsStr::as_encoded_bytes()` と同じ表現として扱える。
-        let name = unsafe { OsStr::from_encoded_bytes_unchecked(name_bytes) };
+        let name = unsafe { OsStr::from_encoded_bytes_unchecked(name_c.to_bytes()) };
         Ok(Parsed::Entry {
             advance: reclen,
             name,
+            name_c,
             kind: kind_from_dtype(dtype),
         })
     }
@@ -1420,6 +1452,7 @@ mod linux {
                 Parsed::Entry {
                     advance: raw.len(),
                     name: OsStr::new("file.txt"),
+                    name_c: c"file.txt",
                     kind: EntryKind::File,
                 }
             );
@@ -1540,6 +1573,59 @@ mod linux {
         }
 
         #[test]
+        fn entry_metadata_matches_std_metadata() {
+            use crate::scan::meta::{MetaKind, UnixMeta};
+            use std::fs;
+            use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::fs::symlink;
+
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fs::write(root.join("file"), b"hello").unwrap();
+            fs::create_dir(root.join("subdir")).unwrap();
+            fs::write(root.join("target"), b"world").unwrap();
+            symlink("target", root.join("link")).unwrap();
+
+            let mut buf = Vec::new();
+            let mut reader = LinuxDirReader::open(root, &mut buf).unwrap();
+            let dir_fd = reader.dir_fd();
+            let mut seen = 0;
+            while let Some(entry) = reader.next() {
+                let (name_c, _) = entry.unwrap();
+                let item =
+                    super::super::DirEntryItem::from_linux(name_c, EntryKind::Unknown, dir_fd);
+                let got = item.metadata(root).unwrap();
+                let name = std::ffi::OsStr::from_bytes(name_c.to_bytes());
+                let expected = fs::symlink_metadata(root.join(name)).unwrap();
+                assert_eq!(got.len(), expected.len(), "{name:?}");
+                assert_eq!(got.blocks(), UnixMeta::blocks(&expected), "{name:?}");
+                assert_eq!(got.dev(), UnixMeta::dev(&expected), "{name:?}");
+                assert_eq!(got.ino(), UnixMeta::ino(&expected), "{name:?}");
+                assert_eq!(got.nlink(), UnixMeta::nlink(&expected), "{name:?}");
+                assert_eq!(got.is_dir(), expected.is_dir(), "{name:?}");
+                assert_eq!(got.is_file(), expected.is_file(), "{name:?}");
+                assert_eq!(
+                    got.is_symlink(),
+                    expected.file_type().is_symlink(),
+                    "{name:?}"
+                );
+                assert_eq!(got.mtime(), UnixMeta::mtime(&expected), "{name:?}");
+                assert_eq!(
+                    got.mtime_nsec(),
+                    UnixMeta::mtime_nsec(&expected),
+                    "{name:?}"
+                );
+                assert_eq!(
+                    got.mtime_secs(),
+                    crate::scan::platform::mtime_secs(&expected),
+                    "{name:?}"
+                );
+                seen += 1;
+            }
+            assert_eq!(seen, 4);
+        }
+
+        #[test]
         fn reads_real_directory_like_std() {
             use std::collections::BTreeSet;
             use std::ffi::OsString;
@@ -1568,7 +1654,7 @@ mod linux {
             let mut reader = LinuxDirReader::open(root, &mut buf).unwrap();
             while let Some(entry) = reader.next() {
                 let (name, _) = entry.unwrap();
-                actual.insert(name.as_encoded_bytes().to_vec());
+                actual.insert(name.to_bytes().to_vec());
             }
             assert_eq!(actual, expected);
         }

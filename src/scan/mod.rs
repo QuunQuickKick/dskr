@@ -1,5 +1,6 @@
 mod dir_reader;
 pub mod engine;
+pub mod meta;
 #[cfg(windows)]
 pub mod network_probe;
 pub mod node;
