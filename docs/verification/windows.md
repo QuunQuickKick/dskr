@@ -1,5 +1,32 @@
 # Windows
 
+## 2026-12-18 - Compact pending-node shared-block storage
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory
+- dskr: stacked branch `pr/scan-hotpaths` (`18aaae0`) on v0.7.9 tree
+  hotpath and progress-counter changes
+- Commands:
+  - `cargo fmt --all -- --check`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo test --release`
+- Result:
+  - `PendingNode` now stores `Option<Box<PendingShared>>` instead of an
+    inline `Option<PendingShared>` so ordinary scan batches do not carry the
+    shared-block record size when `--shared-blocks` is unused.
+  - Added a layout regression check asserting
+    `size_of::<PendingNode>() <= 176` bytes.
+  - Rust tests passed: lib `410`, bin `6`, and all integration tests
+    (including `scan` `17` and `windows_fs` `28`); fmt and clippy passed with
+    and without the probe feature.
+- Not run:
+  - Isolated wall-time benchmark for this change, cold-cache measurements, or
+    non-Windows measurements.
+- Limitations:
+  - This is a memory/layout change; no separate runtime speedup is claimed.
+  - Layout bound is checked on the host x86_64 target only.
+
 ## 2026-12-18 - Scan engine tree hotpath and progress counter performance
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
