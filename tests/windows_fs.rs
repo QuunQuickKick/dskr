@@ -542,7 +542,9 @@ fn remove_tree_read_only_file_behavior_on_test_volume() {
 
     let result = recursive_delete::remove_tree(&victim);
     println!("読み取り専用ファイルを含む再帰削除 ({fs_name}): {result:?}");
-    if supports_local_handle_delete(&root, &fs_name) {
+    let expect_success = !platform::is_network_path(&root)
+        && (fs_name.eq_ignore_ascii_case("NTFS") || fs_name.eq_ignore_ascii_case("ReFS"));
+    if expect_success {
         result.unwrap_or_else(|e| {
             panic!("{fs_name} では読み取り専用ファイルを再帰削除できる: {e:?}")
         });
