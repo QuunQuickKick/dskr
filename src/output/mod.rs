@@ -6,6 +6,7 @@ mod text;
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
@@ -188,7 +189,7 @@ pub(crate) fn collect_top(
 ) -> Vec<Entry> {
     let tree = &outcome.tree;
     let root = tree.root;
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<&OsStr> = Vec::new();
     let mut stack: Vec<(u32, usize)> = vec![(root, 0)];
     let mut heap: BinaryHeap<std::cmp::Reverse<Ranked>> = BinaryHeap::new();
     let mut unlimited: Vec<Ranked> = Vec::new();
@@ -197,7 +198,7 @@ pub(crate) fn collect_top(
         parts.truncate(depth);
         let is_root = idx == root;
         if !is_root {
-            parts.push(tree.name(idx).to_string_lossy().into_owned());
+            parts.push(tree.name(idx));
         }
         let node = tree.node(idx);
         let include = match filter {
@@ -207,30 +208,36 @@ pub(crate) fn collect_top(
         };
         if include {
             let size = node_size(tree, idx, metric);
-            let path = if is_root {
-                meta.root.clone()
-            } else {
-                display_path(&meta.root, &parts)
-            };
-            let ranked = Ranked {
-                size,
-                path,
-                logical: node.total_logical,
-                files: u64::from(node.file_count),
-                mtime: node.mtime,
-                kind: node.kind,
-            };
-            if top == 0 {
-                unlimited.push(ranked);
-            } else if heap.len() < top {
-                heap.push(std::cmp::Reverse(ranked));
-            } else if let Some(std::cmp::Reverse(min)) = heap.peek() {
-                if ranked.size > min.size {
+            // 上位 N 件に残る可能性があるときだけフルパスを構築する。
+            // top > 0 では size が現在の最小値以下の要素は結果に影響しない。
+            let keep = top == 0
+                || heap.len() < top
+                || heap
+                    .peek()
+                    .is_some_and(|std::cmp::Reverse(min)| size > min.size);
+            if keep {
+                let path = if is_root {
+                    meta.root.clone()
+                } else {
+                    display_path(&meta.root, &parts)
+                };
+                let ranked = Ranked {
+                    size,
+                    path,
+                    logical: node.total_logical,
+                    files: u64::from(node.file_count),
+                    mtime: node.mtime,
+                    kind: node.kind,
+                };
+                if top == 0 {
+                    unlimited.push(ranked);
+                } else if heap.len() < top {
+                    heap.push(std::cmp::Reverse(ranked));
+                } else {
                     heap.pop();
                     heap.push(std::cmp::Reverse(ranked));
                 }
             }
-        }
 
         for &child in tree.children(idx).iter().rev() {
             stack.push((child, parts.len()));
@@ -260,7 +267,7 @@ pub(crate) fn collect_top(
 pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metric) -> Vec<Entry> {
     let tree = &outcome.tree;
     let root = tree.root;
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<&OsStr> = Vec::new();
     let mut stack: Vec<(u32, usize)> = vec![(root, 0)];
     let mut entries = Vec::new();
 
@@ -268,7 +275,7 @@ pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metr
         parts.truncate(depth);
         let is_root = idx == root;
         if !is_root {
-            parts.push(tree.name(idx).to_string_lossy().into_owned());
+            parts.push(tree.name(idx));
         }
         let node = tree.node(idx);
         let size = node_size(tree, idx, metric);
@@ -332,13 +339,15 @@ pub(crate) fn root_total(outcome: &ScanOutcome, metric: Metric) -> u64 {
 }
 
 /// ルート表記 + 相対要素から表示用パスを作る。
-pub(crate) fn display_path(root: &str, parts: &[String]) -> String {
+pub(crate) fn display_path(root: &str, parts: &[&OsStr]) -> String {
     if parts.is_empty() {
         return root.to_string();
     }
     let mut out = root.trim_end_matches(['/', '\\']).to_string();
-    out.push(MAIN_SEPARATOR);
-    out.push_str(&parts.join(std::path::MAIN_SEPARATOR_STR));
+    for part in parts {
+        out.push(MAIN_SEPARATOR);
+        out.push_str(&part.to_string_lossy());
+    }
     out
 }
 
