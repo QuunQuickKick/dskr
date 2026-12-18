@@ -20,6 +20,9 @@ use crate::timefmt::civil_from_days;
 /// - 1: 0.5.x まで。`errors[]` は `path` + `message`。
 pub const SCHEMA_VERSION: u32 = 5;
 
+/// JSON / CSV をまとめて書き出すバッファの目安サイズ。
+const REPORT_WRITE_CHUNK: usize = 64 * 1024;
+
 #[derive(Clone)]
 pub struct ReportMeta {
     pub version: &'static str,
@@ -100,6 +103,10 @@ fn push_i64(buf: &mut Vec<u8>, n: i64) {
     } else {
         push_u64(buf, n as u64);
     }
+}
+
+fn push_bool(buf: &mut Vec<u8>, value: bool) {
+    buf.extend_from_slice(if value { b"true" } else { b"false" });
 }
 
 /// JSON 文字列リテラルへ安全にエスケープする。
@@ -295,68 +302,92 @@ fn append_json_node(
 /// 再帰を使わないため、深いツリーでもスタックオーバーフローしない。
 fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
     let mut stack: Vec<(u32, usize)> = Vec::new();
-    let mut out = Vec::with_capacity(512);
-    out.clear();
+    let mut out = Vec::with_capacity(REPORT_WRITE_CHUNK);
+    let root = t.node(t.root);
+    let root_has_children = root.kind == NodeKind::Dir && !t.children(t.root).is_empty();
     if append_json_node(
         &mut out,
-        t.node(t.root),
+        root,
         t.name(t.root),
-        !t.children(t.root).is_empty(),
+        root_has_children,
         t.shared_once
             .as_ref()
             .and_then(|values| values.get(t.root as usize).copied()),
     ) {
         stack.push((t.root, 0));
     }
-    w.write_all(&out)?;
+    if out.len() >= REPORT_WRITE_CHUNK {
+        w.write_all(&out)?;
+        out.clear();
+    }
     while let Some(&(idx, next)) = stack.last() {
         let children = t.children(idx);
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("json stack").1 += 1;
-            out.clear();
             if next > 0 {
                 out.push(b',');
             }
+            let node = t.node(child);
+            // 子を持ち得るのはディレクトリだけ。通常ファイルでは
+            // 子リスト (HashMap) を参照しない。
+            let has_children = node.kind == NodeKind::Dir && !t.children(child).is_empty();
             if append_json_node(
                 &mut out,
-                t.node(child),
+                node,
                 t.name(child),
-                !t.children(child).is_empty(),
+                has_children,
                 t.shared_once
                     .as_ref()
                     .and_then(|values| values.get(child as usize).copied()),
             ) {
                 stack.push((child, 0));
             }
-            w.write_all(&out)?;
+            if out.len() >= REPORT_WRITE_CHUNK {
+                w.write_all(&out)?;
+                out.clear();
+            }
         } else {
-            w.write_all(b"]}")?;
+            out.extend_from_slice(b"]}");
             stack.pop();
+            if out.len() >= REPORT_WRITE_CHUNK {
+                w.write_all(&out)?;
+                out.clear();
+            }
         }
+    }
+    if !out.is_empty() {
+        w.write_all(&out)?;
     }
     Ok(())
 }
 
-fn csv_field(s: &str) -> String {
+fn push_csv_field(buf: &mut Vec<u8>, s: &str) {
     // スプレッドシートの数式インジェクション対策:
     // 先頭が = + - @ タブ CR の場合は無害な接頭辞を付ける。
-    let mut v = String::with_capacity(s.len() + 1);
-    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        v.push('\'');
+    let formula = s.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    // 端末エスケープ注入対策と CSV クォート判定。
+    // 改行・タブ以外の制御文字 (\r を含む) は '?' に置換されるため、
+    // クォート判定には , " \n だけを使う。
+    let quoted = s.bytes().any(|b| matches!(b, b',' | b'"' | b'\n'));
+    if quoted {
+        buf.push(b'"');
     }
-    // 端末エスケープ注入対策: 改行・タブ以外の制御文字を無害化する
+    if formula {
+        buf.push(b'\'');
+    }
     for c in s.chars() {
         if c.is_control() && c != '\n' && c != '\t' {
-            v.push('?');
+            buf.push(b'?');
+        } else if quoted && c == '"' {
+            buf.extend_from_slice(b"\"\"");
         } else {
-            v.push(c);
+            let mut tmp = [0u8; 4];
+            buf.extend_from_slice(c.encode_utf8(&mut tmp).as_bytes());
         }
     }
-    if v.contains(',') || v.contains('"') || v.contains('\n') || v.contains('\r') {
-        format!("\"{}\"", v.replace('"', "\"\""))
-    } else {
-        v
+    if quoted {
+        buf.push(b'"');
     }
 }
 
@@ -390,15 +421,15 @@ pub fn create_private(path: &std::path::Path, exclusive: bool) -> io::Result<std
 
 pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -> io::Result<()> {
     let blocked = outcome.tree.blocked_count();
-    writeln!(
-        w,
-        "path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline"
-    )?;
+    let mut out = Vec::with_capacity(REPORT_WRITE_CHUNK);
+    out.extend_from_slice(
+        b"path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline\n",
+    );
     let tree = &outcome.tree;
     // パスは 1 本のバッファを使い回す。行ごとの join / 再確保を避ける。
     let mut path = tree.name(tree.root).to_string_lossy().into_owned();
-    write_csv_row(
-        w,
+    append_csv_row(
+        &mut out,
         tree,
         tree.root,
         &path,
@@ -407,7 +438,11 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
         meta.errors,
         meta.allocated_collected,
         blocked,
-    )?;
+    );
+    if out.len() >= REPORT_WRITE_CHUNK {
+        w.write_all(&out)?;
+        out.clear();
+    }
 
     // 再帰せず preorder で出力する。(node, 次の子, このノードに入る前のパス長)
     let mut stack: Vec<(u32, usize, usize)> = Vec::new();
@@ -423,8 +458,8 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
             let child_parent_len = path.len();
             path.push(std::path::MAIN_SEPARATOR);
             path.push_str(name.as_ref());
-            write_csv_row(
-                w,
+            append_csv_row(
+                &mut out,
                 tree,
                 child,
                 &path,
@@ -433,23 +468,32 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
                 meta.errors,
                 meta.allocated_collected,
                 blocked,
-            )?;
-            if tree.children(child).is_empty() {
-                path.truncate(child_parent_len);
-            } else {
+            );
+            if out.len() >= REPORT_WRITE_CHUNK {
+                w.write_all(&out)?;
+                out.clear();
+            }
+            // 子を持ち得るのはディレクトリだけ。空ディレクトリも積んで
+            // 次の pop でパスを戻すため、ファイルでは子リストを参照しない。
+            if tree.node(child).kind == NodeKind::Dir {
                 stack.push((child, 0, child_parent_len));
+            } else {
+                path.truncate(child_parent_len);
             }
         } else {
             stack.pop();
             path.truncate(parent_len);
         }
     }
+    if !out.is_empty() {
+        w.write_all(&out)?;
+    }
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn write_csv_row(
-    w: &mut dyn Write,
+fn append_csv_row(
+    out: &mut Vec<u8>,
     t: &Tree,
     i: u32,
     path: &str,
@@ -458,36 +502,51 @@ fn write_csv_row(
     scan_errors: u64,
     allocated_collected: bool,
     scan_blocked: u64,
-) -> io::Result<()> {
+) {
     let n = &t.nodes[i as usize];
     let shared_once = t
         .shared_once
         .as_ref()
         .and_then(|values| values.get(i as usize))
-        .map(|value| value.to_string())
-        .unwrap_or_default();
+        .copied();
     let shared = &t.shared_blocks;
-    writeln!(
-        w,
-        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
-        csv_field(path),
-        n.kind == NodeKind::Dir,
-        n.total_alloc,
-        n.total_logical,
-        n.file_count,
-        n.dir_count,
-        n.err_count,
-        n.truncated,
-        cancelled,
-        scan_truncated,
-        scan_errors,
-        allocated_collected,
-        scan_blocked,
-        SCHEMA_VERSION,
-        shared_once,
-        shared.exact,
-        shared.baseline,
-    )
+
+    push_csv_field(out, path);
+    out.push(b',');
+    push_bool(out, n.kind == NodeKind::Dir);
+    out.push(b',');
+    push_u64(out, n.total_alloc);
+    out.push(b',');
+    push_u64(out, n.total_logical);
+    out.push(b',');
+    push_u64(out, n.file_count);
+    out.push(b',');
+    push_u64(out, n.dir_count);
+    out.push(b',');
+    push_u64(out, u64::from(n.err_count));
+    out.push(b',');
+    push_bool(out, n.truncated);
+    out.push(b',');
+    push_bool(out, cancelled);
+    out.push(b',');
+    push_bool(out, scan_truncated);
+    out.push(b',');
+    push_u64(out, scan_errors);
+    out.push(b',');
+    push_bool(out, allocated_collected);
+    out.push(b',');
+    push_u64(out, scan_blocked);
+    out.push(b',');
+    push_u64(out, u64::from(SCHEMA_VERSION));
+    out.push(b',');
+    if let Some(value) = shared_once {
+        push_u64(out, value);
+    }
+    out.push(b',');
+    push_bool(out, shared.exact);
+    out.push(b',');
+    push_bool(out, shared.baseline);
+    out.push(b'\n');
 }
 
 /// UTC の ISO-8601 文字列。
@@ -539,6 +598,11 @@ mod tests {
 
     #[test]
     fn csv_escape() {
+        fn csv_field(s: &str) -> String {
+            let mut out = Vec::new();
+            push_csv_field(&mut out, s);
+            String::from_utf8(out).unwrap()
+        }
         assert_eq!(csv_field("plain"), "plain");
         assert_eq!(csv_field("a,b"), "\"a,b\"");
         assert_eq!(csv_field("a\"b"), "\"a\"\"b\"");
@@ -549,6 +613,9 @@ mod tests {
         assert_eq!(csv_field("-x,y"), "\"'-x,y\"");
         // 制御文字 (端末エスケープ) は無害化
         assert_eq!(csv_field("a\u{1b}]52;c\u{7}"), "a?]52;c?");
+        // \r も制御文字として '?' に置換し、単独ではクォートしない
+        assert_eq!(csv_field("a\rb"), "a?b");
+        assert_eq!(csv_field("=a\rb"), "'=a?b");
     }
 
     #[test]
