@@ -864,6 +864,45 @@ pub fn is_read_only_fs(_path: &Path) -> bool {
     false
 }
 
+/// ローカルパスが属するボリュームのクラスタサイズ (バイト) を返す。
+///
+/// 共有ブロック集計で VCN / LCN を物理バイト範囲へ変換するために使う。
+/// ネットワークパスや取得失敗時は `None`。
+#[cfg(windows)]
+pub(crate) fn allocation_unit_bytes(path: &Path) -> Option<u32> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceW, GetVolumePathNameW};
+
+    const VOLUME_PATH_MAX: usize = 1024;
+    let check_path = local_volume_path_for_check(path)?;
+    let wide = to_wide(&check_path);
+    let mut root = [0u16; VOLUME_PATH_MAX];
+    let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
+    if ok == 0 {
+        return None;
+    }
+    let mut sectors_per_cluster = 0u32;
+    let mut bytes_per_sector = 0u32;
+    let mut free_clusters = 0u32;
+    let mut total_clusters = 0u32;
+    let ok = unsafe {
+        GetDiskFreeSpaceW(
+            root.as_ptr(),
+            &mut sectors_per_cluster,
+            &mut bytes_per_sector,
+            &mut free_clusters,
+            &mut total_clusters,
+        )
+    };
+    if ok == 0 || sectors_per_cluster == 0 || bytes_per_sector == 0 {
+        return None;
+    }
+    let bytes = (sectors_per_cluster as u64).checked_mul(bytes_per_sector as u64)?;
+    if bytes > u32::MAX as u64 {
+        return None;
+    }
+    Some(bytes as u32)
+}
+
 /// FUSE の `statfs` magic。
 #[cfg(target_os = "linux")]
 const FUSE_SUPER_MAGIC: u64 = 0x6573_5546;

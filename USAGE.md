@@ -73,7 +73,7 @@ Meaning of the symbols:
 | `-L`, `--follow-links` | Follow links | ○ | ○ | ○ | Windows: same volume only. Unix: loop detection |
 | `--local-only` | Do not scan networks | ○ | ○ | △ | Windows: UNC / network drives / other volumes. Linux supports major network filesystems |
 | `-x`, `--one-file-system` | Do not cross filesystem boundaries | ○ | ○ | ○ | |
-| `--shared-blocks` | Count shared blocks once | — | — | △ | Experimental. Currently Linux Btrfs single-device only |
+| `--shared-blocks` | Count shared blocks once | △ | — | △ | Experimental. Linux Btrfs single-device and Windows local ReFS (NTFS / network baseline) |
 | `-e`, `--exclude` | Exclude pattern | ○ | ○ | ○ | `*` / `?` against file names |
 | `--exclude-hidden` | Exclude hidden and system files | ○ | ○ | ○ | Included by default. Windows: HIDDEN/SYSTEM attributes, macOS: UF_HIDDEN, Unix: dotfiles |
 | `--skip-cloud-placeholders` | Exclude cloud placeholders | ○ | — | — | Windows only (hidden from help and warns on other OSes) |
@@ -101,16 +101,24 @@ Major options have short forms. Examples: `dskr /var -n -f tree -d 2`,
 
 `--shared-blocks` is experimental. It counts clone / reflink shared blocks once
 inside the scanned tree. `shared_blocks_exact=true` means every namespace could
-be accounted exactly: filesystems classified as non-sharing, or the verified
-Linux Btrfs single-device profile (data profile single, no mixed block groups,
-non-zoned, 4096-byte sectorsize, regular written extents). Other Btrfs profiles
-and optional/unknown filesystems use the sum of `own_alloc` as a baseline and
-report `shared_blocks_exact=false` (they may also set
-`shared_blocks_baseline=true`). If the filesystem type or allocated size
-cannot be obtained, the value is reported as unavailable instead.
-`allocated` keeps its previous meaning, and
-JSON / CSV add `shared_blocks_once` plus per-node `shared_once`. Clones or
-snapshots outside the scan are not included.
+be accounted exactly: filesystems classified as non-sharing (including Windows
+local exFAT / FAT32), the verified Linux Btrfs single-device profile (data
+profile single, no mixed block groups, non-zoned, 4096-byte sectorsize, regular
+written extents), or Windows local ReFS. On Windows local ReFS, dskr maps the
+extent locations returned by `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` to
+physical cluster ranges; sparse holes (`LCN = -1`) are ignored and the physical
+range union must match the file's allocated size. Resident files with no
+extents that still report an allocated size, extent mismatches, and changes
+while querying fall back to baseline (`unsupported_extent` /
+`changed_during_scan`). Windows local NTFS and network paths use the sum of
+`own_alloc` as a baseline and report `shared_blocks_exact=false`
+(`unverified_address_space`; Windows network paths never issue the FSCTL).
+Other Btrfs profiles and optional/unknown filesystems also use a baseline (they
+may also set `shared_blocks_baseline=true`). If the filesystem type or allocated
+size cannot be obtained, the value is reported as unavailable instead.
+`allocated` keeps its previous meaning, and JSON / CSV add `shared_blocks_once`
+plus per-node `shared_once`. Clones or snapshots outside the scan are not
+included.
 
 ### 2.3 TUI and other options
 

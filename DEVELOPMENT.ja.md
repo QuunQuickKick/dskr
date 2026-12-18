@@ -448,6 +448,12 @@ VHDX のディスクオブジェクトから得たパーティションだけを
   exFAT / FAT32 は取得源付き 64-bit file index を使うこと
 - `std::fs::remove_dir_all` による再帰削除
 - FileId が取得できる場合は安定していること。取得できない場合は安全側で削除を拒否する
+- 共有ブロック集計: ローカル ReFS で block clone したファイルが 1 回だけ計上され、
+  部分書き換えで変更クラスタだけが private になり、スパースの穴が無視され、
+  resident の小さいファイルは baseline に戻り、ハードリンクが 1 回だけ計上されること。
+  CLI の `--metric shared-once` JSON が exact であること。ローカル NTFS は baseline、
+  exFAT / FAT32 は非共有の exact 値、Windows のネットワークパスは FSCTL を
+  呼び出さないこと
 
 `tests/windows_fs.rs` はオーケストレーターが各プロファイルで自動実行します。
 単独でデバッグする場合は、VHDX を接続したまま `DSKR_TEST_ROOT` と

@@ -24,6 +24,10 @@
   - Windows 10、未対応の再解析ポイントは未検証または対象外。
     ネットワーク上の再帰削除は警告付きで許可されるが、サーバー再起動・
     フェイルオーバー・共有設定変更は未検証。
+- 実験的な `--shared-blocks` は Linux の検証済み Btrfs single-device profile と
+  Windows 11 ローカル ReFS を exact の対象とする。Windows ローカル NTFS と
+  ネットワークパスは baseline（exact ではない）、ローカル exFAT / FAT32 は
+  非共有として exact。resident ファイル・範囲不一致・照会失敗は baseline に戻る。
 - ヘッドレス削除は提供しない。
 - Windows の削除機能に触れないリリースでも、利用者に影響する対象環境・制限を
   この節に書く。
@@ -84,6 +88,11 @@
     read-only file, leaving a partial deletion (known limitation).
   - Windows 10 and unsupported reparse points are unverified or out of scope. Recursive deletion on network mounts is allowed with warnings, but
     server restart / failover / share reconfiguration are unverified.
+- Experimental `--shared-blocks` is exact for the verified Linux Btrfs
+  single-device profile and Windows 11 local ReFS. Windows local NTFS and
+  network paths use a baseline (not exact); local exFAT / FAT32 are exact as
+  non-sharing. Resident files, extent mismatches, and query failures fall back
+  to baseline.
 - Headless deletion is not provided.
 - Even for releases that do not touch deletion, list user-visible environment
   restrictions here.

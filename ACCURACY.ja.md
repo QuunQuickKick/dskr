@@ -16,7 +16,7 @@ dskr は次の2種類を別々に集計します。
 |---|---|---|
 | allocated (ディスク使用量) | 実際にディスク上で占有している量 | Unix: `st_blocks × 512` / Windows: 割当サイズ |
 | logical (見かけのサイズ) | ファイル長として見えるサイズ | ファイルのメタデータ上の長さ |
-| shared-once (実験的) | 走査対象内で clone / reflink の範囲を1回だけ計上した割当サイズ | Linux の `--shared-blocks` (FIEMAP)、baseline フォールバック |
+| shared-once (実験的) | 走査対象内で clone / reflink の範囲を1回だけ計上した割当サイズ | Linux の `--shared-blocks` (FIEMAP)、Windows ローカル ReFS (`FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT`)、baseline フォールバック |
 
 レポートの「合計」は `--metric` で選んだ方を使います。JSON / CSV には両方が
 入ります。実験的な `--metric shared-once` は `--shared-blocks` が必要で、
@@ -99,7 +99,8 @@ dskr の合計は、ファイルとリンクのサイズを中心に集計しま
 | スパースファイル | 穴を除く占有 | ファイル長 | Unix の `st_blocks`、Windows の割当サイズ (NTFS は圧縮サイズ) |
 | NTFS 圧縮 | 圧縮後の占有 | 元のファイル長 | |
 | APFS クローン | ファイルごとの報告値 | ファイル長 | 共有ブロックの重複排除はしない |
-| Btrfs / XFS reflink | ファイルごとの報告値 | ファイル長 | 共有ブロックの重複排除はしない |
+| Btrfs / XFS reflink | ファイルごとの報告値 | ファイル長 | 検証済み Linux Btrfs では `--shared-blocks` で重複排除、それ以外はしない |
+| ReFS ブロック クローン | ファイルごとの報告値 | ファイル長 | Windows ローカル ReFS では `--shared-blocks` で重複排除 |
 
 APFS のクローンや Btrfs / XFS の reflink は、複数ファイルが同じ物理ブロックを
 共有できます。dskr はこれらの共有関係を判定しないため、allocated の合計が
@@ -108,22 +109,37 @@ APFS のクローンや Btrfs / XFS の reflink は、複数ファイルが同�
 実験的な `--shared-blocks` を指定すると、走査対象内で共有ブロックを1回だけ
 計上した `shared_blocks_once` を追加できます。`allocated` の意味は変わりません。
 `shared_blocks_exact=true` は、すべての namespace を正確に集計できた場合に
-だけ公開します。共有機能がないと判定できたファイルシステムか、検証済みの
-Linux Btrfs single-device profile（data profile single、mixed block group
-なし、非 zoned、sectorsize 4096、通常 written extent）が対象です。それ以外の
-Btrfs profile や optional / unknown のファイルシステムでは
-`shared_blocks_exact=false` となり baseline を使います。SquashFS の重複除去や
-NTFS の dedup のように内部で共有し得るものも optional として扱います。走査中の
-Btrfs balance や外部 dedupe による extent の移動は検出しないため、exact は
-安定したスナップショットに対する値です。extent を判定できないファイル、
-未対応の extent、資源上限の超過を含む namespace は `own_alloc` 合計の
-baseline に戻り、`shared_blocks_baseline=true` になります。ファイルシステム
-種別や割当サイズ自体を取得できない場合は `shared_blocks_once` が null となり、
-「判定不能」として表示されます。
+だけ公開します。共有機能がないと判定できたファイルシステム（Windows ローカル
+exFAT / FAT32 を含む）、検証済みの Linux Btrfs single-device profile（data
+profile single、mixed block group なし、非 zoned、sectorsize 4096、通常
+written extent）、または Windows ローカル ReFS が対象です。Windows ローカル
+ReFS では `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` が返す VCN -> LCN
+extent をボリュームのクラスタサイズで物理バイト範囲へ変換し、
+`(volume serial, cluster size)` の namespace 内で重複を排除します。スパースの
+穴 (`LCN = -1`) は無視します。照会の前後でハンドルのファイルインデックス・
+サイズ・タイムスタンプ・属性・チェンジタイムを確認し、変化があれば
+`changed_during_scan` にします。割当サイズがクラスタ境界でない resident
+ファイル、extent 照会の失敗、物理範囲の和集合と割当サイズの不一致は baseline に
+戻します (`unsupported_extent` / `query_failed`)。Windows ローカル NTFS
+（ここで照会する block cloning API を持たない）とネットワークパスは
+`unverified_address_space` / `shared_blocks_exact=false` で baseline を使い、
+ネットワークパスでは FSCTL を呼び出しません。それ以外の Btrfs profile や
+optional / unknown のファイルシステムも baseline を使います。SquashFS の
+重複除去や NTFS の dedup のように内部で共有し得るものも optional として
+扱います。走査中の Btrfs balance、Windows ReFS スナップショット、外部 dedupe
+による extent の移動は検出しないため、exact は安定したスナップショットに対する
+値です。extent を判定できないファイル、未対応の extent、資源上限の超過を含む
+namespace は `own_alloc` 合計の baseline に戻り、
+`shared_blocks_baseline=true` になります。ファイルシステム種別や割当サイズ
+自体を取得できない場合は `shared_blocks_once` が null となり、「判定不能」と
+して表示されます。
 スキャン外の clone / snapshot は対象に含めません。ノード単位の `shared_once`
 は共有範囲をパス順で最初のファイルへ配賦するため、走査対象の外や後続の
 サブツリーと共有している場合、そのサブツリーの値は自身の `allocated` より
 小さくなることがあります。サブツリー内だけの dedup ではありません。
+Windows のハードリンクはこの配賦の前に1回だけ計上されます。exFAT / FAT32 は
+共有ブロックの仕組みを持たないため、exact で `shared_once` は `allocated` と
+等しくなります。
 
 ## 6. ファイルシステム境界
 
@@ -273,7 +289,10 @@ CSV ヘッダ:
 
 ## 12. 精度に関する既知の制約
 
-- APFS クローン / Btrfs・XFS reflink の共有ブロックは重複排除しません。
+- APFS クローンの共有ブロックは重複排除しません。Btrfs / XFS reflink と
+  Windows ローカル ReFS のブロック クローンは `--shared-blocks` 指定時だけ
+  重複排除します (Btrfs は検証済み profile のみ、Windows NTFS / ネットワークは
+  baseline)。
 - ディレクトリ自身の割当ブロックは合計に含めません。
 - ハードリンクの logical はパスごとに加算します。
 - Windows ネットワークでは allocated を取得しません。
@@ -876,3 +895,35 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   (以前はスクリプトスコープの初期化で上書きされていました)。
 - 制限: 読み取り専用の ReFS ボリュームは未検証です。この Windows エディション
   では新しい ReFS ボリュームを作成できず、既存ボリュームは変更していません。
+
+## 26. Windows ローカル ReFS の共有ブロック集計（未リリース）
+
+- `--shared-blocks` は検証済みの Linux Btrfs single-device profile に加えて
+  Windows 11 ローカル ReFS に対応しました。メタデータ読み取り権限だけでファイルを
+  開き、`FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` を照会します。
+  `(volume serial, cluster size)` の namespace で、LCN と VCN 数から作った物理
+  バイト範囲を比較します。参照カウントは診断用の共有フラグにだけ使い、重複排除は
+  Linux と同じ範囲の和集合で行います。
+- 照会前にハンドルのスナップショット (ファイルインデックス・サイズ・作成 /
+  最終書き込み時刻・属性) が走査時のメタデータと一致することを確認します。
+  照会後はチェンジタイムも含めて同じハンドルを再確認し、変化があれば
+  `changed_during_scan` にします。スパースの穴 (`LCN = -1`) は無視します。
+  割当サイズがクラスタ境界でない resident ファイルは照会前に
+  `unsupported_extent` を返し、照会失敗や物理範囲の和集合と割当サイズの不一致も
+  baseline に戻ります。
+- Windows ローカル NTFS とネットワークパスは `unverified_address_space` の
+  baseline (`shared_blocks_exact=false`) を使います。ネットワークパスでは
+  FSCTL とクラスタサイズ取得を呼び出しません。ローカル exFAT / FAT32 は共有機能
+  なし (`CannotShare`) として分類し、`allocated` の合計を exact として返します。
+  ローカルのハードリンク重複は共有範囲集計の前にパス順の代表へまとめます。
+- Windows 11 build 26300 での検証: `cargo test --lib` 406 件成功、`cargo test`
+  全ターゲット成功、fmt / clippy (`--features probe` 含む) 成功。ローカル
+  ReFS / NTFS の `windows_fs` は各 28 件成功し、ReFS の block clone 1 回計上、
+  部分書き換え後の 1 クラスタだけの private 化、スパースの穴、resident の
+  baseline、ハードリンク 1 回計上、CLI `--metric shared-once` JSON、既存の削除 /
+  整合性検証を確認しました。VHDX 回帰
+  (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`) は
+  `PASS: 10 FAIL: 0 SKIP: 0`、NTFS / exFAT / FAT32 の `windows_fs` は各 28 件
+  成功し、exFAT / FAT32 の非共有 exact 分類も確認しました。
+- 未検証: 4096 bytes/cluster 以外の ReFS クラスタサイズ、SMB ネットワークパスでの
+  baseline 実行、ReFS スナップショット、走査中の同時 extent 変更。

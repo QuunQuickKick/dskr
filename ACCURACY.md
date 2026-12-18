@@ -16,7 +16,7 @@ dskr counts the following two sizes separately.
 |---|---|---|
 | allocated (disk usage) | The amount actually occupied on disk | Unix: `st_blocks × 512` / Windows: allocation size |
 | logical (apparent size) | The size visible as the file length | The length in the file metadata |
-| shared-once (experimental) | Allocated size with clone / reflink extents counted once inside the scan | Linux `--shared-blocks` (FIEMAP), baseline fallback |
+| shared-once (experimental) | Allocated size with clone / reflink extents counted once inside the scan | Linux `--shared-blocks` (FIEMAP), Windows local ReFS (`FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT`), baseline fallback |
 
 The report's "Total" uses the one selected with `--metric`. JSON / CSV contain
 both. The experimental `--metric shared-once` requires `--shared-blocks`; it
@@ -108,7 +108,8 @@ dskr's totals focus on file and link sizes.
 | Sparse file | Occupancy excluding holes | File length | Unix `st_blocks`, Windows allocation size (compressed size for NTFS) |
 | NTFS compression | Post-compression occupancy | Original file length | |
 | APFS clone | Value reported per file | File length | Shared blocks are not deduplicated |
-| Btrfs / XFS reflink | Value reported per file | File length | Shared blocks are not deduplicated |
+| Btrfs / XFS reflink | Value reported per file | File length | Deduplicated with `--shared-blocks` on verified Linux Btrfs; otherwise not |
+| ReFS block clone | Value reported per file | File length | Deduplicated with `--shared-blocks` on Windows local ReFS |
 
 APFS clones and Btrfs / XFS reflinks allow multiple files to share the same
 physical blocks. dskr does not detect these sharing relationships, so the
@@ -117,22 +118,34 @@ allocated total may be larger than the actual physical usage.
 The experimental `--shared-blocks` adds `shared_blocks_once`, which counts
 shared blocks once inside the scanned tree. The meaning of `allocated` does not
 change. `shared_blocks_exact=true` means every namespace is exact: a
-filesystem classified as non-sharing, or the verified Linux Btrfs single-device
-profile (data profile single, no mixed block groups, non-zoned, 4096-byte
-sectorsize, and regular written extents). Other Btrfs profiles and
+filesystem classified as non-sharing (including Windows local exFAT / FAT32),
+the verified Linux Btrfs single-device profile (data profile single, no mixed
+block groups, non-zoned, 4096-byte sectorsize, and regular written extents), or
+Windows local ReFS. On Windows local ReFS, `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT`
+returns VCN -> LCN extents; dskr multiplies LCNs by the volume cluster size and
+deduplicates physical ranges within the `(volume serial, cluster size)`
+namespace. Sparse holes (`LCN = -1`) are skipped. The handle is checked before
+and after the query (file index, size, timestamps, attributes, and change time)
+so a changed file yields `changed_during_scan`; resident files whose allocated
+size is not a cluster multiple, extent queries that fail, and range-union
+mismatches fall back to baseline (`unsupported_extent` / `query_failed`).
+Windows local NTFS (which has no block-cloning API queried here) and network
+paths report `UnverifiedAddressSpace` / `shared_blocks_exact=false` and use the
+baseline; network paths never issue the FSCTL. Other Btrfs profiles and
 optional/unknown filesystems report `shared_blocks_exact=false` and use a
-baseline. SquashFS and NTFS are treated as optional because they may
-deduplicate internally. Concurrent extent-map changes such as Btrfs balance or
-out-of-band dedupe during the scan are not detected; exact refers to a stable
-snapshot. A namespace containing a file whose extents cannot be analysed, an
-unsupported extent, or an exceeded resource limit falls back to the sum of
-`own_alloc` and sets `shared_blocks_baseline=true`. If the filesystem type or
-the allocated size cannot be obtained at all, `shared_blocks_once` is null and
-the report shows the value as unavailable. Clones or snapshots outside the
-scan are not included. Per-node `shared_once` attributes
-each shared extent to the first file in path order, so a subtree that shares
-extents with files outside it can show less than its own `allocated`. It is not
-a subtree-local dedup.
+baseline. SquashFS and NTFS are treated as optional because they may deduplicate
+internally. Concurrent extent-map changes such as Btrfs balance, Windows ReFS
+snapshots, or out-of-band dedupe during the scan are not detected; exact refers
+to a stable snapshot. A namespace containing a file whose extents cannot be
+analysed, an unsupported extent, or an exceeded resource limit falls back to
+the sum of `own_alloc` and sets `shared_blocks_baseline=true`. If the filesystem
+type or the allocated size cannot be obtained at all, `shared_blocks_once` is
+null and the report shows the value as unavailable. Clones or snapshots outside
+the scan are not included. Per-node `shared_once` attributes each shared extent
+to the first file in path order, so a subtree that shares extents with files
+outside it can show less than its own `allocated`. It is not a subtree-local
+dedup. Windows hard links are counted once before this attribution; exFAT /
+FAT32 have no shared-block mechanism and report exact equal to `allocated`.
 
 ## 6. Filesystem boundaries
 
@@ -285,7 +298,10 @@ CSV header:
 
 ## 12. Known accuracy limitations
 
-- Shared blocks of APFS clones / Btrfs / XFS reflinks are not deduplicated.
+- Shared blocks of APFS clones are not deduplicated. Btrfs / XFS reflinks and
+  Windows local ReFS block clones are deduplicated only with `--shared-blocks`
+  (and Btrfs only on the verified profile; Windows NTFS / network paths use
+  baseline).
 - The directory's own allocated blocks are not included in totals.
 - Hard-link logical values are added per path.
 - Allocated is not obtained on Windows networks.
@@ -940,3 +956,35 @@ deep hierarchies does not occur.
   (previously they were overwritten by script-scope initialization).
 - Limitations: read-only ReFS was not tested; this Windows edition cannot
   create new ReFS volumes and the existing volume was not modified.
+
+## 26. Windows local ReFS shared-block accounting (unreleased)
+
+- `--shared-blocks` now supports Windows 11 local ReFS in addition to the
+  verified Linux Btrfs single-device profile. dskr opens the file with
+  metadata-only access and queries `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT`.
+  The `(volume serial, cluster size)` namespace keys physical byte ranges
+  derived from LCN and VCN counts; the reference count is only a diagnostic
+  shared flag, and deduplication uses the same range union as Linux.
+- The handle snapshot must match the scanned metadata (file index, size,
+  creation / last-write time, attributes) before querying. After the query the
+  same handle is checked again including the change time; a difference returns
+  `changed_during_scan`. Sparse holes (`LCN = -1`) are ignored. Resident files
+  whose allocated size is not a cluster multiple return `unsupported_extent`
+  before querying; query errors and a physical-range union that differs from
+  the file allocation size also fall back to baseline.
+- Windows local NTFS and network paths use `unverified_address_space` baseline
+  (`shared_blocks_exact=false`). Network paths skip the FSCTL and cluster-size
+  lookup. Local exFAT / FAT32 are classified as non-sharing (`CannotShare`) and
+  produce the exact sum of `allocated`; local hard-link duplicates are collapsed
+  to the path-order representative before shared-range accounting.
+- Verification on Windows 11 build 26300: `cargo test --lib` 406 passed,
+  `cargo test` all targets passed, fmt / clippy (including `--features probe`)
+  passed. Local ReFS / NTFS `windows_fs` each passed 28 tests: ReFS block clone
+  counted once, partial rewrite keeping one private cluster, sparse holes,
+  resident fallback, hard links counted once, CLI `--metric shared-once` JSON,
+  plus existing deletion / integrity checks. The VHDX regression
+  (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`) reported
+  `PASS: 10 FAIL: 0 SKIP: 0`; NTFS / exFAT / FAT32 `windows_fs` each passed
+  28 tests, including exact non-sharing classification on exFAT / FAT32.
+- Not verified: ReFS cluster sizes other than 4096 bytes, SMB network path
+  baseline runs, ReFS snapshots, and concurrent extent-map changes.
