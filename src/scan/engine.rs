@@ -53,6 +53,11 @@ const BATCH_FLUSH_LIMIT: usize = 64;
 /// TUI 用の「現在のディレクトリ」表示を更新する間隔 (ディレクトリ数)。
 const CURRENT_DIR_UPDATE_INTERVAL: u64 = 64;
 
+/// ワーカー局所の進捗を共有カウンタへ反映するエントリ数。
+/// 進捗表示の遅延を抑えつつ、全ワーカーが同じキャッシュラインを更新する
+/// 頻度を抑える。
+const PROGRESS_FLUSH_ENTRIES: u64 = 16;
+
 /// 計測用のカウンタ (`feature = "probe"` のときだけ有効)。
 ///
 /// `DSKR_PROBE=1` と `--features probe` を併用したときだけ、走査の最後に
@@ -416,6 +421,74 @@ impl Progress {
 
     pub fn current_dir(&self) -> String {
         lock(&self.current).clone()
+    }
+}
+
+/// ワーカー局所に溜めた進捗カウンタ。一定件数またはディレクトリ終了時に
+/// 共有の `Progress` へまとめて加算する。
+///
+/// `entries` / `bytes_alloc` / `bytes_logical` は同じキャッシュライン上に
+/// 並ぶため、通常ファイルが高速に処理される環境では 1 件ごとの
+/// `fetch_add` がワーカー間の競合になる。件数とバイト数をローカルに加算し、
+/// 共有カウンタへはまとめて反映する。`Drop` でも反映するため、途中の
+/// `break` / `return` / パニックでも取りこぼさない。
+struct PendingProgress<'a> {
+    sh: &'a Shared,
+    entries: u64,
+    bytes_alloc: u64,
+    bytes_logical: u64,
+}
+
+impl<'a> PendingProgress<'a> {
+    fn new(sh: &'a Shared) -> Self {
+        PendingProgress {
+            sh,
+            entries: 0,
+            bytes_alloc: 0,
+            bytes_logical: 0,
+        }
+    }
+
+    fn record_entry(&mut self) {
+        self.entries = self.entries.wrapping_add(1);
+        if self.entries >= PROGRESS_FLUSH_ENTRIES {
+            self.flush();
+        }
+    }
+
+    fn record_file(&mut self, alloc: u64, logical: u64) {
+        self.bytes_alloc = self.bytes_alloc.wrapping_add(alloc);
+        self.bytes_logical = self.bytes_logical.wrapping_add(logical);
+    }
+
+    fn flush(&mut self) {
+        if self.entries != 0 {
+            self.sh
+                .progress
+                .entries
+                .fetch_add(self.entries, Ordering::Relaxed);
+            self.entries = 0;
+        }
+        if self.bytes_alloc != 0 {
+            self.sh
+                .progress
+                .bytes_alloc
+                .fetch_add(self.bytes_alloc, Ordering::Relaxed);
+            self.bytes_alloc = 0;
+        }
+        if self.bytes_logical != 0 {
+            self.sh
+                .progress
+                .bytes_logical
+                .fetch_add(self.bytes_logical, Ordering::Relaxed);
+            self.bytes_logical = 0;
+        }
+    }
+}
+
+impl Drop for PendingProgress<'_> {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
@@ -1540,6 +1613,7 @@ fn process_dir(
         let mut cur = lock(&sh.progress.current);
         *cur = path.to_string_lossy().into_owned();
     }
+    let mut progress = PendingProgress::new(sh);
 
     sh.control.wait_if_paused();
     if sh.control.state() == ControlState::Cancelling {
@@ -1652,7 +1726,7 @@ fn process_dir(
             }
         };
         sh.pacer.acquire();
-        sh.progress.entries.fetch_add(1, Ordering::Relaxed);
+        progress.record_entry();
         #[cfg(feature = "probe")]
         probe::worker_entry(worker_id);
 
@@ -1693,6 +1767,7 @@ fn process_dir(
                     depth + 1,
                     native,
                     parent_identity.allowed,
+                    &mut progress,
                 );
                 continue;
             }
@@ -1815,6 +1890,7 @@ fn process_dir(
                 child_path_buf.as_path(),
                 None,
                 child_identity.allowed,
+                &mut progress,
             );
             continue;
         }
@@ -1906,6 +1982,7 @@ fn process_dir(
                         child_path_buf.as_path(),
                         link_id,
                         target_identity.allowed,
+                        &mut progress,
                     );
                 }
                 Err(e) => {
@@ -2349,6 +2426,7 @@ impl Shared {
         depth: u16,
         entry: &NativeEntry,
         identity_allowed: bool,
+        progress: &mut PendingProgress<'_>,
     ) -> bool {
         let logical = entry.logical_size;
         if logical < self.cfg.min_size {
@@ -2392,12 +2470,7 @@ impl Shared {
             identity,
             None,
         ));
-        self.progress
-            .bytes_alloc
-            .fetch_add(logical, Ordering::Relaxed);
-        self.progress
-            .bytes_logical
-            .fetch_add(logical, Ordering::Relaxed);
+        progress.record_file(logical, logical);
         true
     }
 
@@ -2416,6 +2489,7 @@ impl Shared {
         path: &Path,
         id_override: Option<NodeIdentity>,
         identity_allowed: bool,
+        progress: &mut PendingProgress<'_>,
     ) -> bool {
         let logical = md.len();
         if logical < self.cfg.min_size {
@@ -2496,12 +2570,7 @@ impl Shared {
             identity,
             shared,
         ));
-        self.progress
-            .bytes_alloc
-            .fetch_add(own_alloc, Ordering::Relaxed);
-        self.progress
-            .bytes_logical
-            .fetch_add(logical, Ordering::Relaxed);
+        progress.record_file(own_alloc, logical);
         true
     }
 
@@ -3045,6 +3114,8 @@ mod tests {
         );
         assert_eq!(root.file_count, u64::from(total));
         assert_eq!(out.entries, u64::from(total));
+        assert_eq!(out.bytes_logical, u64::from(total));
+        assert_eq!(out.bytes_alloc, root.total_alloc);
         // 途中 flush で同じノードが二重登録されていないこと。
         let mut seen = out.tree.children(out.tree.root).to_vec();
         seen.sort_unstable();
