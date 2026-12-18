@@ -753,7 +753,7 @@ type PendingNode = (
     Node,
     Option<(u64, u64)>,
     Option<NodeIdentity>,
-    Option<PendingShared>,
+    Option<Box<PendingShared>>,
 );
 
 /// バッチ登録前の共有ブロック情報。
@@ -2065,13 +2065,19 @@ impl Shared {
                                 links.push((idx, key));
                             }
                             if let Some(shared) = shared {
+                                let PendingShared {
+                                    namespace,
+                                    capability,
+                                    ranges,
+                                    status,
+                                } = *shared;
                                 lock(&self.shared_records).push(SharedRecord {
                                     node: idx,
                                     own_alloc,
-                                    namespace: shared.namespace,
-                                    capability: shared.capability,
-                                    ranges: shared.ranges,
-                                    status: shared.status,
+                                    namespace,
+                                    capability,
+                                    ranges,
+                                    status,
                                 });
                             }
                         }
@@ -2193,7 +2199,12 @@ impl Shared {
     }
 
     #[cfg(target_os = "linux")]
-    fn collect_shared(&self, path: &Path, md: &Metadata, own_alloc: u64) -> Option<PendingShared> {
+    fn collect_shared(
+        &self,
+        path: &Path,
+        md: &Metadata,
+        own_alloc: u64,
+    ) -> Option<Box<PendingShared>> {
         let volume = platform::metadata_volume(md)?;
         let info = {
             let mut cache = lock(&self.shared_fs_cache);
@@ -2242,16 +2253,21 @@ impl Shared {
             }
             _ => (Vec::new(), Some(SharedBlockStatus::UnverifiedAddressSpace)),
         };
-        Some(PendingShared {
+        Some(Box::new(PendingShared {
             namespace: fs.namespace,
             capability: fs.capability,
             ranges,
             status,
-        })
+        }))
     }
 
     #[cfg(windows)]
-    fn collect_shared(&self, path: &Path, md: &Metadata, own_alloc: u64) -> Option<PendingShared> {
+    fn collect_shared(
+        &self,
+        path: &Path,
+        md: &Metadata,
+        own_alloc: u64,
+    ) -> Option<Box<PendingShared>> {
         let limits = SharedBlockLimits::default();
         let collected =
             windows::collect_shared_file(path, md, own_alloc, limits.max_ranges_per_file);
@@ -2268,12 +2284,12 @@ impl Shared {
                 status = Some(SharedBlockStatus::ResourceLimitExceeded);
             }
         }
-        Some(PendingShared {
+        Some(Box::new(PendingShared {
             namespace: collected.namespace,
             capability: collected.capability,
             ranges,
             status,
-        })
+        }))
     }
 
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -2282,7 +2298,7 @@ impl Shared {
         _path: &Path,
         _md: &Metadata,
         _own_alloc: u64,
-    ) -> Option<PendingShared> {
+    ) -> Option<Box<PendingShared>> {
         self.record_shared_status(SharedBlockStatus::UnsupportedPlatform);
         None
     }
@@ -3733,5 +3749,13 @@ mod tests {
         assert!(summary.baseline);
         // 検証済み namespace の 4096 + 未検証 namespace の own_alloc 4096。
         assert_eq!(summary.shared_blocks_once, Some(8192));
+    }
+
+    #[test]
+    fn pending_node_layout_stays_compact() {
+        // 共有ブロック情報は `--shared-blocks` 有効時だけ値を持つため、
+        // 通常走査のバッチ要素を大きくしないよう Box で間接化する。
+        let size = std::mem::size_of::<PendingNode>();
+        assert!(size <= 176, "PendingNode が大きすぎます: {size}");
     }
 }
