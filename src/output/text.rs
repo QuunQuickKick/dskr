@@ -2,8 +2,8 @@ use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
 use super::{
-    ansi, collect_all, collect_top, count, human_bytes, percent, sanitize, sort_children_for,
-    sort_entries, EntryFilter, OutputOptions,
+    ansi, collect_all, collect_top, collect_top_dirs_and_files, count, human_bytes, percent,
+    sanitize, sort_children_for, sort_entries, OutputOptions,
 };
 use crate::l10n::{blocked_note, root_kind_display, text_errors_header};
 use crate::report::ReportMeta;
@@ -140,7 +140,7 @@ pub(crate) fn write_report(
         )?;
     }
 
-    let dirs = collect_top(outcome, meta, EntryFilter::Dirs, opts.top, opts.metric);
+    let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
     writeln!(w)?;
     writeln!(
         w,
@@ -165,7 +165,6 @@ pub(crate) fn write_report(
         )?;
     }
 
-    let files = collect_top(outcome, meta, EntryFilter::Files, opts.top, opts.metric);
     writeln!(w)?;
     writeln!(
         w,
@@ -228,7 +227,7 @@ pub(crate) fn write_flat(
     // 既定のサイズ降順は上位N件を有界ヒープで集める。それ以外は全件集めて並び替える。
     let mut entries =
         if opts.sort_field == SortField::Size && opts.sort_dir == SortDir::Desc && opts.top > 0 {
-            collect_top(outcome, meta, EntryFilter::All, opts.top, opts.metric)
+            collect_top(outcome, meta, opts.top, opts.metric)
         } else {
             let mut all = collect_all(outcome, meta, opts.metric);
             sort_entries(&mut all, opts.sort_field, opts.sort_dir, opts.top);

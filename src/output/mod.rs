@@ -148,13 +148,6 @@ pub(crate) struct Entry {
     pub kind: NodeKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EntryFilter {
-    Dirs,
-    Files,
-    All,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Ranked {
     size: u64,
@@ -183,7 +176,6 @@ impl PartialOrd for Ranked {
 pub(crate) fn collect_top(
     outcome: &ScanOutcome,
     meta: &ReportMeta,
-    filter: EntryFilter,
     top: usize,
     metric: Metric,
 ) -> Vec<Entry> {
@@ -197,49 +189,41 @@ pub(crate) fn collect_top(
     while let Some((idx, depth)) = stack.pop() {
         parts.truncate(depth);
         let is_root = idx == root;
-        let node = tree.node(idx);
-        let include = match filter {
-            EntryFilter::Dirs => node.kind == NodeKind::Dir && !is_root,
-            EntryFilter::Files => node.kind == NodeKind::File,
-            EntryFilter::All => true,
-        };
-        // ディレクトリ名は子孫のパスに必要。それ以外は出力対象のノードだけ
-        // パス構成要素へ積む。子を持たないノードの名前を積む処理を省ける。
-        if !is_root && (include || node.kind == NodeKind::Dir) {
+        if !is_root {
             parts.push(tree.name(idx));
         }
-        if include {
-            let size = node_size(tree, idx, metric);
-            // 上位 N 件に残る可能性があるときだけフルパスを構築する。
-            // top > 0 では size が現在の最小値以下の要素は結果に影響しない。
-            let keep = top == 0
-                || heap.len() < top
-                || heap
-                    .peek()
-                    .is_some_and(|std::cmp::Reverse(min)| size > min.size);
-            if keep {
-                let path = if is_root {
-                    meta.root.clone()
-                } else {
-                    display_path(&meta.root, &parts)
-                };
-                let ranked = Ranked {
-                    size,
-                    path,
-                    logical: node.total_logical,
-                    files: u64::from(node.file_count),
-                    mtime: node.mtime,
-                    kind: node.kind,
-                };
-                if top == 0 {
-                    unlimited.push(ranked);
-                } else if heap.len() < top {
-                    heap.push(std::cmp::Reverse(ranked));
-                } else {
-                    heap.pop();
-                    heap.push(std::cmp::Reverse(ranked));
-                }
+        let node = tree.node(idx);
+        let size = node_size(tree, idx, metric);
+        // 上位 N 件に残る可能性があるときだけフルパスを構築する。
+        // top > 0 では size が現在の最小値以下の要素は結果に影響しない。
+        let keep = top == 0
+            || heap.len() < top
+            || heap
+                .peek()
+                .is_some_and(|std::cmp::Reverse(min)| size > min.size);
+        if keep {
+            let path = if is_root {
+                meta.root.clone()
+            } else {
+                display_path(&meta.root, &parts)
+            };
+            let ranked = Ranked {
+                size,
+                path,
+                logical: node.total_logical,
+                files: u64::from(node.file_count),
+                mtime: node.mtime,
+                kind: node.kind,
+            };
+            if top == 0 {
+                unlimited.push(ranked);
+            } else if heap.len() < top {
+                heap.push(std::cmp::Reverse(ranked));
+            } else {
+                heap.pop();
+                heap.push(std::cmp::Reverse(ranked));
             }
+        }
 
         // 子を持ち得るのはディレクトリだけなので、通常ファイルの多い木では
         // 葉ノード分の子リスト参照を省く。
@@ -250,6 +234,111 @@ pub(crate) fn collect_top(
         }
     }
 
+    finish_ranked(unlimited, heap, top)
+}
+
+/// ディレクトリとファイルの上位 N 件を 1 回の走査で集める。
+///
+/// 個別の `collect_top` 呼び出しと同じ選択順・同サイズ時の扱い・出力順で
+/// ディレクトリとファイルの一覧を返す。
+pub(crate) fn collect_top_dirs_and_files(
+    outcome: &ScanOutcome,
+    meta: &ReportMeta,
+    top: usize,
+    metric: Metric,
+) -> (Vec<Entry>, Vec<Entry>) {
+    let tree = &outcome.tree;
+    let root = tree.root;
+    let mut parts: Vec<&OsStr> = Vec::new();
+    let mut stack: Vec<(u32, usize)> = vec![(root, 0)];
+    let mut dir_heap: BinaryHeap<std::cmp::Reverse<Ranked>> = BinaryHeap::new();
+    let mut file_heap: BinaryHeap<std::cmp::Reverse<Ranked>> = BinaryHeap::new();
+    let mut unlimited_dirs: Vec<Ranked> = Vec::new();
+    let mut unlimited_files: Vec<Ranked> = Vec::new();
+
+    while let Some((idx, depth)) = stack.pop() {
+        parts.truncate(depth);
+        let is_root = idx == root;
+        let node = tree.node(idx);
+        let is_dir = node.kind == NodeKind::Dir;
+        let is_file = node.kind == NodeKind::File;
+        // ディレクトリ名は子孫のパスに必要。ファイル名は結果候補になった
+        // ときだけパスへ含めればよいが、借用の push は軽いためここで行う。
+        if !is_root && (is_dir || is_file) {
+            parts.push(tree.name(idx));
+        }
+        if is_dir && !is_root {
+            let size = node_size(tree, idx, metric);
+            let keep = top == 0
+                || dir_heap.len() < top
+                || dir_heap
+                    .peek()
+                    .is_some_and(|std::cmp::Reverse(min)| size > min.size);
+            if keep {
+                let path = display_path(&meta.root, &parts);
+                let ranked = Ranked {
+                    size,
+                    path,
+                    logical: node.total_logical,
+                    files: u64::from(node.file_count),
+                    mtime: node.mtime,
+                    kind: node.kind,
+                };
+                if top == 0 {
+                    unlimited_dirs.push(ranked);
+                } else if dir_heap.len() < top {
+                    dir_heap.push(std::cmp::Reverse(ranked));
+                } else {
+                    dir_heap.pop();
+                    dir_heap.push(std::cmp::Reverse(ranked));
+                }
+            }
+        } else if is_file {
+            let size = node_size(tree, idx, metric);
+            let keep = top == 0
+                || file_heap.len() < top
+                || file_heap
+                    .peek()
+                    .is_some_and(|std::cmp::Reverse(min)| size > min.size);
+            if keep {
+                let path = display_path(&meta.root, &parts);
+                let ranked = Ranked {
+                    size,
+                    path,
+                    logical: node.total_logical,
+                    files: u64::from(node.file_count),
+                    mtime: node.mtime,
+                    kind: node.kind,
+                };
+                if top == 0 {
+                    unlimited_files.push(ranked);
+                } else if file_heap.len() < top {
+                    file_heap.push(std::cmp::Reverse(ranked));
+                } else {
+                    file_heap.pop();
+                    file_heap.push(std::cmp::Reverse(ranked));
+                }
+            }
+        }
+
+        if is_dir {
+            for &child in tree.children(idx).iter().rev() {
+                stack.push((child, parts.len()));
+            }
+        }
+    }
+
+    (
+        finish_ranked(unlimited_dirs, dir_heap, top),
+        finish_ranked(unlimited_files, file_heap, top),
+    )
+}
+
+fn finish_ranked(
+    unlimited: Vec<Ranked>,
+    heap: BinaryHeap<std::cmp::Reverse<Ranked>>,
+    top: usize,
+) -> Vec<Entry> {
     let mut entries: Vec<Ranked> = if top == 0 {
         unlimited
     } else {

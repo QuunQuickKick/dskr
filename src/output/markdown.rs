@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
-    collect_top, count, html_escape_pre, human_bytes, md_code, md_text, percent, EntryFilter,
+    collect_top_dirs_and_files, count, html_escape_pre, human_bytes, md_code, md_text, percent,
     OutputOptions,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
@@ -124,7 +124,7 @@ pub(crate) fn write_markdown(
     writeln!(w, "| {} | {} |", t.error_count, count(meta.errors))?;
     writeln!(w)?;
 
-    let dirs = collect_top(outcome, meta, EntryFilter::Dirs, opts.top, opts.metric);
+    let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
     writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
     if dirs.is_empty() {
@@ -149,7 +149,6 @@ pub(crate) fn write_markdown(
     }
     writeln!(w)?;
 
-    let files = collect_top(outcome, meta, EntryFilter::Files, opts.top, opts.metric);
     writeln!(w, "## {} ({})", t.largest_files, files.len())?;
     writeln!(w)?;
     if files.is_empty() {
