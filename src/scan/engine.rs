@@ -67,9 +67,10 @@ const PROGRESS_FLUSH_ENTRIES: u64 = 16;
 /// 1 行のサマリを stderr へ出します。通常ビルドには含まれません。
 #[cfg(feature = "probe")]
 mod probe {
+    use std::cell::Cell;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::OnceLock;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const MAX_WORKERS: usize = 64;
 
@@ -81,11 +82,32 @@ mod probe {
     static BATCH_MAX: AtomicU64 = AtomicU64::new(0);
     static PENDING_MAX: AtomicU64 = AtomicU64::new(0);
     static META_COUNT: AtomicU64 = AtomicU64::new(0);
+    static META_NS: AtomicU64 = AtomicU64::new(0);
+    static DIR_OPEN_COUNT: AtomicU64 = AtomicU64::new(0);
+    static DIR_OPEN_NS: AtomicU64 = AtomicU64::new(0);
+    static DIR_OPEN_MAX_NS: AtomicU64 = AtomicU64::new(0);
+    static READDIR_CALLS: AtomicU64 = AtomicU64::new(0);
+    static READDIR_NS: AtomicU64 = AtomicU64::new(0);
+    static FINALIZE_NS: AtomicU64 = AtomicU64::new(0);
     static AGGREGATE_NS: AtomicU64 = AtomicU64::new(0);
     static WORKER_ENTRIES: [AtomicU64; MAX_WORKERS] = [const { AtomicU64::new(0) }; MAX_WORKERS];
 
+    thread_local! {
+        static LOCAL_OPEN_COUNT: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_OPEN_NS: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_OPEN_MAX_NS: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_READDIR_CALLS: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_READDIR_NS: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_META_NS: Cell<u64> = const { Cell::new(0) };
+    }
+
     pub fn enabled() -> bool {
         *ENABLED.get_or_init(|| std::env::var_os("DSKR_PROBE").is_some())
+    }
+
+    /// 計測が有効なときだけ開始時刻を返す。
+    pub fn start() -> Option<Instant> {
+        enabled().then(Instant::now)
     }
 
     fn add(counter: &AtomicU64, value: u64) {
@@ -115,6 +137,13 @@ mod probe {
             &BATCH_MAX,
             &PENDING_MAX,
             &META_COUNT,
+            &META_NS,
+            &DIR_OPEN_COUNT,
+            &DIR_OPEN_NS,
+            &DIR_OPEN_MAX_NS,
+            &READDIR_CALLS,
+            &READDIR_NS,
+            &FINALIZE_NS,
             &AGGREGATE_NS,
         ] {
             counter.store(0, Ordering::Relaxed);
@@ -152,6 +181,61 @@ mod probe {
         }
     }
 
+    /// ディレクトリ reader の open 時間を記録する。
+    pub fn dir_open(start: Option<Instant>) {
+        let Some(start) = start else {
+            return;
+        };
+        let ns = start.elapsed().as_nanos() as u64;
+        LOCAL_OPEN_COUNT.with(|c| c.set(c.get() + 1));
+        LOCAL_OPEN_NS.with(|c| c.set(c.get() + ns));
+        LOCAL_OPEN_MAX_NS.with(|c| c.set(c.get().max(ns)));
+    }
+
+    /// 1 回の `readdir` 呼び出し (エントリ取得または終端) を記録する。
+    pub fn readdir(start: Option<Instant>) {
+        let Some(start) = start else {
+            return;
+        };
+        let ns = start.elapsed().as_nanos() as u64;
+        LOCAL_READDIR_CALLS.with(|c| c.set(c.get() + 1));
+        LOCAL_READDIR_NS.with(|c| c.set(c.get() + ns));
+    }
+
+    /// エントリのメタデータ取得 / ファイルサイズ情報取得の時間を記録する。
+    pub fn meta(start: Option<Instant>) {
+        let Some(start) = start else {
+            return;
+        };
+        let ns = start.elapsed().as_nanos() as u64;
+        LOCAL_META_NS.with(|c| c.set(c.get() + ns));
+    }
+
+    /// ワーカーのスレッドローカル集計を走査終了時にまとめる。
+    pub fn flush_worker() {
+        if !enabled() {
+            return;
+        }
+        let open_count = LOCAL_OPEN_COUNT.with(|c| c.replace(0));
+        let open_ns = LOCAL_OPEN_NS.with(|c| c.replace(0));
+        let open_max_ns = LOCAL_OPEN_MAX_NS.with(|c| c.replace(0));
+        let readdir_calls = LOCAL_READDIR_CALLS.with(|c| c.replace(0));
+        let readdir_ns = LOCAL_READDIR_NS.with(|c| c.replace(0));
+        let meta_ns = LOCAL_META_NS.with(|c| c.replace(0));
+        add(&DIR_OPEN_COUNT, open_count);
+        add(&DIR_OPEN_NS, open_ns);
+        max(&DIR_OPEN_MAX_NS, open_max_ns);
+        add(&READDIR_CALLS, readdir_calls);
+        add(&READDIR_NS, readdir_ns);
+        add(&META_NS, meta_ns);
+    }
+
+    pub fn finalize(elapsed: Duration) {
+        if enabled() {
+            add(&FINALIZE_NS, elapsed.as_nanos() as u64);
+        }
+    }
+
     pub fn aggregate(elapsed: Duration) {
         if enabled() {
             add(&AGGREGATE_NS, elapsed.as_nanos() as u64);
@@ -176,7 +260,7 @@ mod probe {
             .map(|i| WORKER_ENTRIES[i].load(Ordering::Relaxed).to_string())
             .collect();
         eprintln!(
-            "probe: wall={}ms nodes={} tree_lock={{count={}, avg_us={}, max_us={}}} batch_max={} pending_max={} meta={} aggregate_us={} workers=[{}]",
+            "probe: wall={}ms nodes={} tree_lock={{count={}, avg_us={}, max_us={}}} batch_max={} pending_max={} meta={} dir_open={{count={}, us={}, max_us={}}} readdir={{calls={}, us={}}} meta_us={} finalize_us={} aggregate_us={} workers=[{}]",
             elapsed.as_millis(),
             nodes,
             count,
@@ -185,6 +269,13 @@ mod probe {
             BATCH_MAX.load(Ordering::Relaxed),
             PENDING_MAX.load(Ordering::Relaxed),
             META_COUNT.load(Ordering::Relaxed),
+            DIR_OPEN_COUNT.load(Ordering::Relaxed),
+            DIR_OPEN_NS.load(Ordering::Relaxed) / 1_000,
+            DIR_OPEN_MAX_NS.load(Ordering::Relaxed) / 1_000,
+            READDIR_CALLS.load(Ordering::Relaxed),
+            READDIR_NS.load(Ordering::Relaxed) / 1_000,
+            META_NS.load(Ordering::Relaxed) / 1_000,
+            FINALIZE_NS.load(Ordering::Relaxed) / 1_000,
             AGGREGATE_NS.load(Ordering::Relaxed) / 1_000,
             workers.join(","),
         );
@@ -1240,6 +1331,8 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .ok()
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
         .expect("scan: tree");
+    #[cfg(feature = "probe")]
+    let finalize_start = Instant::now();
     // 走査範囲内で実際に 2 本以上見つかったものだけを残す。
     #[cfg(not(windows))]
     let mut hardlink_groups: HashMap<(u64, u128), Vec<u32>> = {
@@ -1277,6 +1370,8 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     collapse_hardlink_shared_records(&mut shared_records, &hardlink_groups);
     align_shared_hardlink_records(&mut shared_records, &hardlink_groups);
     finalize_shared(&mut tree, &shared.cfg, shared_records, shared_statuses);
+    #[cfg(feature = "probe")]
+    probe::finalize(finalize_start.elapsed());
     #[cfg(feature = "probe")]
     let aggregate_start = Instant::now();
     tree.aggregate();
@@ -1761,7 +1856,6 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usiz
             }
         }
     }
-
     #[cfg(not(windows))]
     {
         let map = std::mem::take(&mut buffers.hardlinks);
@@ -1769,6 +1863,8 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usiz
             lock(&sh.worker_hardlinks).push(map);
         }
     }
+    #[cfg(feature = "probe")]
+    probe::flush_worker();
 }
 
 /// タスク完了時に pending を減算するガード (パニック時も Drop される)。
@@ -1831,6 +1927,8 @@ fn process_dir(
     names.clear();
     batch.clear();
 
+    #[cfg(feature = "probe")]
+    let open_start = probe::start();
     #[cfg(windows)]
     let mut rd = {
         let use_native = use_native_directory(&sh.cfg);
@@ -1885,8 +1983,18 @@ fn process_dir(
             return;
         }
     };
+    #[cfg(feature = "probe")]
+    probe::dir_open(open_start);
 
-    while let Some(entry_result) = rd.next() {
+    loop {
+        #[cfg(feature = "probe")]
+        let readdir_start = probe::start();
+        let next_entry = rd.next();
+        #[cfg(feature = "probe")]
+        probe::readdir(readdir_start);
+        let Some(entry_result) = next_entry else {
+            break;
+        };
         if sh.control.state() == ControlState::Cancelling {
             break;
         }
@@ -2042,7 +2150,12 @@ fn process_dir(
         let native_reparse = false;
         let mut pre_md = None;
         if kind == EntryKind::Unknown || native_reparse {
-            match entry.metadata(metadata_path) {
+            #[cfg(feature = "probe")]
+            let meta_start = probe::start();
+            let meta_result = entry.metadata(metadata_path);
+            #[cfg(feature = "probe")]
+            probe::meta(meta_start);
+            match meta_result {
                 Ok(md) => {
                     kind = EntryKind::from_metadata(&md);
                     pre_md = Some(md);
@@ -2071,20 +2184,27 @@ fn process_dir(
         probe::meta_call();
         let md = match pre_md {
             Some(md) => md,
-            None => match entry.metadata(metadata_path) {
-                Ok(m) => m,
-                Err(e) => {
-                    set_child_path(child_path_buf, &path, name);
-                    sh.record_error(
-                        child_path_buf.as_path(),
-                        ScanErrorKind::MetadataFailed {
-                            source: OsError::from_io(&e),
-                        },
-                        Some(node),
-                    );
-                    continue;
+            None => {
+                #[cfg(feature = "probe")]
+                let meta_start = probe::start();
+                let meta_result = entry.metadata(metadata_path);
+                #[cfg(feature = "probe")]
+                probe::meta(meta_start);
+                match meta_result {
+                    Ok(m) => m,
+                    Err(e) => {
+                        set_child_path(child_path_buf, &path, name);
+                        sh.record_error(
+                            child_path_buf.as_path(),
+                            ScanErrorKind::MetadataFailed {
+                                source: OsError::from_io(&e),
+                            },
+                            Some(node),
+                        );
+                        continue;
+                    }
                 }
-            },
+            }
         };
         if sh.cfg.skip_hidden && platform::has_hidden_or_system_attribute(&md) {
             continue;
@@ -2910,6 +3030,8 @@ impl Shared {
         // リンク自身の ID (id_override) は親スコープで決まるが、リンク先の
         // ファイル ID はリンク先のスコープでのみ収集する。
         let collect_own_identity = self.cfg.collect_identity() && identity_allowed;
+        #[cfg(feature = "probe")]
+        let size_info_start = probe::start();
         #[cfg(windows)]
         let (info, shared_handle) = if self.cfg.shared_blocks {
             platform::file_size_info_with_open(
@@ -2946,6 +3068,8 @@ impl Shared {
             self.want_hardlink(),
             collect_own_identity,
         );
+        #[cfg(feature = "probe")]
+        probe::meta(size_info_start);
         if collect_alloc && !info.alloc_exact {
             self.record_error(path, ScanErrorKind::AllocatedUnavailable, Some(parent));
         }
