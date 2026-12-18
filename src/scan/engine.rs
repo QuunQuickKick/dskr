@@ -1768,6 +1768,12 @@ fn is_excluded(excludes: &[String], name: &OsStr) -> bool {
     excludes.iter().any(|pat| path::glob_match(pat, &s))
 }
 
+fn set_child_path(dst: &mut PathBuf, parent: &Path, name: &OsStr) {
+    dst.clear();
+    dst.push(parent);
+    dst.push(name);
+}
+
 fn process_dir(
     sh: &Arc<Shared>,
     path: PathBuf,
@@ -2003,21 +2009,25 @@ fn process_dir(
             }
         }
 
-        child_path_buf.clear();
-        child_path_buf.push(&path);
-        child_path_buf.push(name);
+        #[cfg(windows)]
+        set_child_path(child_path_buf, &path, name);
+        #[cfg(windows)]
+        let metadata_path = child_path_buf.as_path();
+        #[cfg(not(windows))]
+        let metadata_path: &Path = Path::new("");
         #[cfg(windows)]
         let native_reparse = entry.native().is_some_and(|n| n.is_reparse());
         #[cfg(not(windows))]
         let native_reparse = false;
         let mut pre_md = None;
         if kind == EntryKind::Unknown || native_reparse {
-            match entry.metadata(child_path_buf.as_path()) {
+            match entry.metadata(metadata_path) {
                 Ok(md) => {
                     kind = EntryKind::from_metadata(&md);
                     pre_md = Some(md);
                 }
                 Err(e) => {
+                    set_child_path(child_path_buf, &path, name);
                     sh.record_error(
                         child_path_buf.as_path(),
                         ScanErrorKind::FileTypeFailed {
@@ -2040,9 +2050,10 @@ fn process_dir(
         probe::meta_call();
         let md = match pre_md {
             Some(md) => md,
-            None => match entry.metadata(child_path_buf.as_path()) {
+            None => match entry.metadata(metadata_path) {
                 Ok(m) => m,
                 Err(e) => {
+                    set_child_path(child_path_buf, &path, name);
                     sh.record_error(
                         child_path_buf.as_path(),
                         ScanErrorKind::MetadataFailed {
@@ -2060,6 +2071,8 @@ fn process_dir(
         let is_reparse = platform::is_reparse_point(&md);
 
         if kind.is_dir() && !kind.is_symlink() && !is_reparse {
+            #[cfg(not(windows))]
+            set_child_path(child_path_buf, &path, name);
             if sh.cfg.skip_pseudo && path::is_pseudo_path(child_path_buf.as_path()) {
                 continue;
             }
@@ -2109,7 +2122,23 @@ fn process_dir(
         }
 
         if kind.is_file() {
-            let child_identity = sh.identity_scope(child_path_buf.as_path(), &md, parent_identity);
+            #[cfg(not(windows))]
+            let needs_path = sh.cfg.shared_blocks || sh.cfg.collect_identity();
+            #[cfg(all(not(windows), test))]
+            let needs_path = needs_path || sh.cfg.fs_mock.is_some();
+            #[cfg(not(windows))]
+            if needs_path {
+                set_child_path(child_path_buf, &path, name);
+            }
+            #[cfg(not(windows))]
+            let file_path = if needs_path {
+                child_path_buf.as_path()
+            } else {
+                Path::new("")
+            };
+            #[cfg(windows)]
+            let file_path = child_path_buf.as_path();
+            let child_identity = sh.identity_scope(file_path, &md, parent_identity);
             sh.add_file(
                 batch,
                 names,
@@ -2117,7 +2146,7 @@ fn process_dir(
                 node,
                 depth + 1,
                 &md,
-                child_path_buf.as_path(),
+                file_path,
                 None,
                 child_identity.allowed,
                 &mut progress,
@@ -2128,6 +2157,8 @@ fn process_dir(
         // シンボリックリンク / 再解析ポイント (ジャンクション等) / 特殊ファイル
         // 既定では辿らない。辿るのは --follow-links 指定時のみ。
         // リンク自体は、リンクが存在する親ディレクトリのスコープで判定する。
+        #[cfg(not(windows))]
+        set_child_path(child_path_buf, &path, name);
         let leaf_id = sh.identity(
             &md,
             child_path_buf.as_path(),
