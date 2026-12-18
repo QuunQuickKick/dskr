@@ -54,6 +54,16 @@ fn jstr(s: &str) -> String {
 fn push_json_str(buf: &mut Vec<u8>, s: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     buf.push(b'"');
+    // 通常のファイル名・パスはエスケープ不要な ASCII なので、走査後に
+    // まとめてコピーする。制御文字 (0x7f を含む) と引用符 / 逆斜線があれば
+    // 従来の文字単位エスケープへフォールバックする。
+    if s.bytes()
+        .all(|b| (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\')
+    {
+        buf.extend_from_slice(s.as_bytes());
+        buf.push(b'"');
+        return;
+    }
     for c in s.chars() {
         match c {
             '"' => buf.extend_from_slice(b"\\\""),
@@ -83,6 +93,10 @@ fn push_json_os_str(buf: &mut Vec<u8>, s: &std::ffi::OsStr) {
 }
 
 fn push_u64(buf: &mut Vec<u8>, mut n: u64) {
+    if n == 0 {
+        buf.push(b'0');
+        return;
+    }
     let mut tmp = [0u8; 20];
     let mut i = tmp.len();
     loop {
@@ -255,16 +269,15 @@ fn append_json_node(
     has_children: bool,
     shared_once: Option<u64>,
 ) -> bool {
-    let ty = match n.kind {
-        NodeKind::Dir => "dir",
-        NodeKind::File => "file",
-        NodeKind::Other => "other",
-        NodeKind::Blocked => "blocked",
-    };
     buf.extend_from_slice(b"{\"name\":");
     push_json_os_str(buf, name);
     buf.extend_from_slice(b",\"type\":");
-    push_json_str(buf, ty);
+    buf.extend_from_slice(match n.kind {
+        NodeKind::Dir => b"\"dir\"" as &[u8],
+        NodeKind::File => b"\"file\"",
+        NodeKind::Other => b"\"other\"",
+        NodeKind::Blocked => b"\"blocked\"",
+    });
     buf.extend_from_slice(b",\"allocated\":");
     push_u64(buf, n.total_alloc);
     buf.extend_from_slice(b",\"logical\":");
@@ -366,6 +379,19 @@ fn push_csv_field(buf: &mut Vec<u8>, s: &str) {
     // スプレッドシートの数式インジェクション対策:
     // 先頭が = + - @ タブ CR の場合は無害な接頭辞を付ける。
     let formula = s.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    // 通常のパスは制御文字も CSV の区切り / 引用符も含まない ASCII なので、
+    // 走査してそのままコピーする。
+    let bytes = s.as_bytes();
+    if bytes
+        .iter()
+        .all(|&b| (0x20..0x7f).contains(&b) && b != b',' && b != b'"')
+    {
+        if formula {
+            buf.push(b'\'');
+        }
+        buf.extend_from_slice(bytes);
+        return;
+    }
     // 端末エスケープ注入対策と CSV クォート判定。
     // 改行・タブ以外の制御文字 (\r を含む) は '?' に置換されるため、
     // クォート判定には , " \n だけを使う。
@@ -594,6 +620,24 @@ mod tests {
         assert_eq!(jstr("日本語"), "\"日本語\"");
         assert_eq!(jstr("\u{1}"), "\"\\u0001\"");
         assert_eq!(jstr("\u{7f}"), "\"\\u007f\"");
+    }
+
+    #[test]
+    fn push_json_str_matches_jstr_around_ascii_fast_path() {
+        for s in [
+            "plain",
+            "a\"b\\c\n",
+            "日本語",
+            "\u{1}",
+            "\u{7f}",
+            "a\u{85}b",
+            "quote\"and\\slash",
+            "tab\tline\nend",
+        ] {
+            let mut out = Vec::new();
+            push_json_str(&mut out, s);
+            assert_eq!(String::from_utf8(out).unwrap(), jstr(s), "{s:?}");
+        }
     }
 
     #[test]
