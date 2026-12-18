@@ -28,6 +28,14 @@
   を同一ハンドルで再検証し、読み取り専用ボリューム・読み取り専用属性・
   ハードリンク数・FS 種別を確認してから disposition を設定します。リンク削除は
   ローカル NTFS / ReFS のみ、ネットワーク共有は NTFS のみのままです。
+- 実験的な `--shared-blocks` を Windows ローカル ReFS に対応しました。
+  `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` の VCN / LCN extent から物理
+  クラスタ範囲を求め、block clone された共有ブロックを走査対象内で 1 回だけ
+  計上します。スパースの穴 (`LCN = -1`) は無視し、resident ファイルや範囲不一致・
+  照会失敗・照会中の変更は baseline に戻します。Windows ローカル NTFS と
+  ネットワークパスは baseline（ネットワークでは FSCTL を呼ばない）、ローカル
+  exFAT / FAT32 は共有機能なしとして exact に集計します。ハードリンクは従来どおり
+  1 回だけ計上します。
 
 ### 変更
 

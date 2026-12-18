@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -23,6 +23,8 @@ use super::node::{FileId, Node, Tree};
 use super::platform;
 #[cfg(target_os = "linux")]
 use super::shared::linux;
+#[cfg(windows)]
+use super::shared::windows;
 #[cfg(target_os = "linux")]
 use super::shared::AddressSpaceComparability;
 use super::shared::{
@@ -785,7 +787,7 @@ struct Shared {
     /// 共有ブロック対象ファイルの記録。
     shared_records: Mutex<Vec<SharedRecord>>,
     /// これまでに保持した共有範囲の数。上限で baseline に切り替える。
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     shared_range_count: AtomicUsize,
     /// ファイル単位で判定できなかった共有状態。
     shared_statuses: Mutex<Vec<SharedBlockStatus>>,
@@ -943,7 +945,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         #[cfg(target_os = "linux")]
         shared_fs_cache: Mutex::new(HashMap::new()),
         shared_records: Mutex::new(Vec::new()),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         shared_range_count: AtomicUsize::new(0),
         shared_statuses: Mutex::new(Vec::new()),
         cfg,
@@ -1045,6 +1047,8 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
     let mut shared_records = std::mem::take(&mut *lock(&shared.shared_records));
     let shared_statuses = std::mem::take(&mut *lock(&shared.shared_statuses));
+    #[cfg(windows)]
+    collapse_hardlink_shared_records(&mut shared_records, &hardlink_groups);
     align_shared_hardlink_records(&mut shared_records, &hardlink_groups);
     finalize_shared(&mut tree, &shared.cfg, shared_records, shared_statuses);
     #[cfg(feature = "probe")]
@@ -1158,6 +1162,51 @@ fn align_shared_hardlink_records(
     }
 }
 
+/// Windows ではハードリンクの全ノードが共有レコードを持つため、代表 1 件にまとめる。
+///
+/// 同じ実体の記録が複数残ると namespace 内で同一ファイルを共有相手として
+/// 誤認する。失敗状態がある場合は安全側でそれを残す。
+#[cfg(windows)]
+fn collapse_hardlink_shared_records(
+    records: &mut Vec<SharedRecord>,
+    groups: &HashMap<(u64, u64), Vec<u32>>,
+) {
+    let mut rep_of = HashMap::new();
+    for nodes in groups.values() {
+        let Some(&representative) = nodes.first() else {
+            continue;
+        };
+        for &node in nodes {
+            rep_of.insert(node, representative);
+        }
+    }
+    if rep_of.is_empty() {
+        return;
+    }
+
+    let mut kept: Vec<SharedRecord> = Vec::with_capacity(records.len());
+    let mut index_by_rep: HashMap<u32, usize> = HashMap::new();
+    for mut record in records.drain(..) {
+        let Some(&representative) = rep_of.get(&record.node) else {
+            kept.push(record);
+            continue;
+        };
+        record.node = representative;
+        if let Some(&index) = index_by_rep.get(&representative) {
+            let existing = &mut kept[index];
+            existing.own_alloc = existing.own_alloc.max(record.own_alloc);
+            if existing.status.is_none() && record.status.is_some() {
+                existing.status = record.status;
+                existing.ranges = record.ranges;
+            }
+        } else {
+            index_by_rep.insert(representative, kept.len());
+            kept.push(record);
+        }
+    }
+    *records = kept;
+}
+
 /// 共有ブロックの記録を namespace ごとに集計し、Tree へ反映する。
 ///
 /// `exact` は namespace ごとの capability と comparability で決まる。
@@ -1174,7 +1223,7 @@ fn finalize_shared(
         tree.shared_once = None;
         return;
     }
-    if !cfg!(target_os = "linux") {
+    if !cfg!(any(target_os = "linux", windows)) {
         tree.shared_blocks =
             SharedBlockSummary::unavailable(SharedBlockStatus::UnsupportedPlatform);
         tree.shared_once = None;
@@ -1620,7 +1669,10 @@ fn process_dir(
         // 圧縮 / スパース / 再解析ポイントは従来経路でメタデータを確認する。
         #[cfg(windows)]
         if let Some(native) = entry.native() {
+            // 共有ブロック集計ではパスとメタデータを使ってファイル単位の
+            // 分類・extent 取得を行うため、ネイティブ高速経路を使わない。
             if kind.is_file()
+                && !sh.cfg.shared_blocks
                 && !native.is_reparse()
                 && !platform::attributes_are_compressed_or_sparse(native.attributes)
             {
@@ -2117,7 +2169,33 @@ impl Shared {
         })
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    fn collect_shared(&self, path: &Path, md: &Metadata, own_alloc: u64) -> Option<PendingShared> {
+        let limits = SharedBlockLimits::default();
+        let collected =
+            windows::collect_shared_file(path, md, own_alloc, limits.max_ranges_per_file);
+        let mut ranges = collected.ranges;
+        let mut status = collected.status;
+        if !ranges.is_empty() {
+            let max_total = limits.max_total_memory / std::mem::size_of::<SharedRange>();
+            let used = self
+                .shared_range_count
+                .fetch_add(ranges.len(), Ordering::Relaxed);
+            if used.saturating_add(ranges.len()) > max_total {
+                // 容量も解放して上限を超えて保持しない。
+                ranges = Vec::new();
+                status = Some(SharedBlockStatus::ResourceLimitExceeded);
+            }
+        }
+        Some(PendingShared {
+            namespace: collected.namespace,
+            capability: collected.capability,
+            ranges,
+            status,
+        })
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn collect_shared(
         &self,
         _path: &Path,
@@ -3315,7 +3393,7 @@ mod tests {
     }
 
     /// 共有ブロックの exact 判定用フィクスチャ。a / b は同一 namespace。
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     fn shared_tree_fixture() -> (Tree, u32, u32) {
         use std::ffi::OsStr;
         let mut tree = Tree::with_root(OsStr::new("root"), 0);
@@ -3338,7 +3416,7 @@ mod tests {
         (tree, a, b)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     fn shared_record(
         node: u32,
         namespace: PhysicalNamespace,
@@ -3362,14 +3440,14 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     fn btrfs_namespace(byte: u8) -> PhysicalNamespace {
         PhysicalNamespace::LinuxBtrfs {
             btrfs_fsid: [byte; 16],
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn finalize_shared_marks_verified_profile_exact() {
         let dir = tempdir().unwrap();
@@ -3397,7 +3475,7 @@ mod tests {
         assert_eq!(values[tree.root as usize], 4096);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn finalize_shared_keeps_unverified_profile_baseline() {
         let dir = tempdir().unwrap();
@@ -3438,7 +3516,7 @@ mod tests {
         assert_eq!(values[b as usize], 4096);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn finalize_shared_records_group_nodes_on_compute_fallback() {
         let dir = tempdir().unwrap();
@@ -3463,7 +3541,7 @@ mod tests {
         assert!(tree.shared_nodes.contains(&b));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn shared_records_follow_hardlink_representative() {
         let a = 10;
@@ -3490,7 +3568,7 @@ mod tests {
         assert_eq!(records[1].node, b);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn finalize_shared_keeps_non_sharing_filesystem_exact() {
         let dir = tempdir().unwrap();
@@ -3539,7 +3617,7 @@ mod tests {
         assert_eq!(values[tree.root as usize], 8192);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn finalize_shared_requires_every_namespace_exact() {
         let dir = tempdir().unwrap();

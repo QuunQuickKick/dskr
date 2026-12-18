@@ -459,6 +459,12 @@ The non-NTFS checks include:
 - Recursive deletion through `std::fs::remove_dir_all`.
 - Stable FileId when the filesystem provides one; otherwise deletion remains
   refused safely.
+- Shared-block accounting: on local ReFS, block-cloned files are counted once,
+  a partial rewrite leaves the modified cluster private, sparse holes are
+  ignored, resident small files fall back to baseline, and hard links are
+  counted once; the CLI `--metric shared-once` JSON is exact. Local NTFS uses
+  the baseline, exFAT / FAT32 report the non-sharing exact value, and Windows
+  network paths never call the FSCTL.
 
 `tests/windows_fs.rs` is run automatically by the orchestrator for each
 profile. To run it alone for debugging, set `DSKR_TEST_ROOT` and

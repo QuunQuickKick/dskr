@@ -43,7 +43,7 @@ fn shared_blocks_outputs_consistent_summary() {
     let root = out.tree.node(out.tree.root);
     let summary = &out.tree.shared_blocks;
 
-    if !cfg!(target_os = "linux") {
+    if !cfg!(any(target_os = "linux", windows)) {
         assert!(!summary.published);
         assert_eq!(summary.shared_blocks_once, None);
         assert!(summary
@@ -53,6 +53,18 @@ fn shared_blocks_outputs_consistent_summary() {
     }
 
     assert!(summary.applied);
+    #[cfg(windows)]
+    if dskr::scan::platform::filesystem_name(dir.path())
+        .is_some_and(|name| name.eq_ignore_ascii_case("NTFS"))
+    {
+        assert!(summary.published);
+        assert!(summary.baseline);
+        assert!(!summary.exact);
+        assert_eq!(summary.shared_blocks_once, Some(root.total_alloc));
+        assert!(summary
+            .statuses
+            .contains(&dskr::scan::shared::SharedBlockStatus::UnverifiedAddressSpace));
+    }
     if summary.published {
         let value = summary.shared_blocks_once.unwrap();
         assert!(value <= root.total_alloc);

@@ -13,6 +13,7 @@
 #![allow(clippy::permissions_set_readonly_false)]
 
 use std::fs;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -27,7 +28,12 @@ use dskr::scan::node::{FileId, NodeKind};
 use dskr::scan::platform;
 use dskr::scan::ScanOutcome;
 
+use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceW;
+use windows_sys::Win32::System::Ioctl::{
+    DUPLICATE_EXTENTS_DATA, FSCTL_DUPLICATE_EXTENTS_TO_FILE, FSCTL_SET_SPARSE,
+};
+use windows_sys::Win32::System::IO::DeviceIoControl;
 
 /// テスト対象のルートとファイルシステム名。未設定なら None。
 fn test_root() -> Option<(PathBuf, String)> {
@@ -1040,4 +1046,393 @@ fn tui_delete_flow_on_test_volume() {
     app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!empty.exists(), "TUI 経由で空ディレクトリを削除できる");
     assert_eq!(app.mode, Mode::Normal);
+}
+
+fn scan_with_shared_blocks(root: &Path) -> ScanOutcome {
+    let cfg = EngineConfig {
+        root: root.to_path_buf(),
+        follow_links: false,
+        one_file_system: false,
+        excludes: Vec::new(),
+        skip_hidden: false,
+        min_size: 0,
+        max_depth: None,
+        max_nodes: dskr::scan::MAX_NODES_DEFAULT,
+        threads: 2,
+        rate_limit: 0,
+        skip_cloud_placeholders: false,
+        want_allocated: true,
+        shared_blocks: true,
+        want_identity: false,
+        skip_pseudo: false,
+        network: false,
+        root_is_network: false,
+        allow_network_delete: false,
+        local_only: false,
+    };
+    dskr::scan::run(
+        cfg,
+        std::sync::Arc::new(Progress::new()),
+        std::sync::Arc::new(Control::new()),
+    )
+}
+
+/// ReFS の block cloning で src の range を dst の同じ range へ共有する。
+fn clone_extents(src: &Path, dst: &Path, offset: u64, len: u64) -> Result<(), u32> {
+    let src_file = fs::File::open(src).unwrap();
+    let dst_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dst)
+        .unwrap();
+    let data = DUPLICATE_EXTENTS_DATA {
+        FileHandle: src_file.as_raw_handle() as HANDLE,
+        SourceFileOffset: offset as i64,
+        TargetFileOffset: offset as i64,
+        ByteCount: len as i64,
+    };
+    let mut returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            dst_file.as_raw_handle() as HANDLE,
+            FSCTL_DUPLICATE_EXTENTS_TO_FILE,
+            &data as *const DUPLICATE_EXTENTS_DATA as *const std::ffi::c_void,
+            std::mem::size_of::<DUPLICATE_EXTENTS_DATA>() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    Ok(())
+}
+
+/// ローカル ReFS で FSCTL_SET_SPARSE を有効にする。
+fn enable_sparse(file: &fs::File) -> bool {
+    let mut returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle() as HANDLE,
+            FSCTL_SET_SPARSE,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    ok != 0
+}
+
+fn find_child(tree: &dskr::scan::node::Tree, parent: u32, name: &str) -> u32 {
+    tree.children(parent)
+        .iter()
+        .copied()
+        .find(|&idx| tree.name(idx).to_string_lossy() == name)
+        .unwrap_or_else(|| panic!("node {name} not found"))
+}
+
+/// 各ファイルシステムの共有ブロック分類 (ReFS は共有なしの単一ファイルでも exact)。
+#[test]
+fn shared_blocks_classification_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if platform::is_network_path(&root) {
+        println!("スキップ: ローカルボリュームのみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-shared-classify-");
+    let file = dir.path().join("single.bin");
+    {
+        let mut file = fs::File::create(&file).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0x5Au8; 8192]).unwrap();
+        file.sync_all().unwrap();
+    }
+
+    let out = scan_with_shared_blocks(dir.path());
+    assert_eq!(out.error_count, 0, "scan errors: {:?}", out.errors);
+    let root_node = out.tree.node(out.tree.root);
+    let summary = &out.tree.shared_blocks;
+    assert!(summary.applied, "shared-block accounting not applied");
+    assert!(
+        summary.published,
+        "shared-block value not published: {:?}",
+        summary.statuses
+    );
+    assert_eq!(summary.shared_blocks_once, Some(root_node.total_alloc));
+    if fs_name.eq_ignore_ascii_case("NTFS") {
+        assert!(summary.baseline);
+        assert!(!summary.exact);
+        assert!(summary
+            .statuses
+            .contains(&dskr::scan::shared::SharedBlockStatus::UnverifiedAddressSpace));
+    } else {
+        assert!(!summary.baseline, "{:?}", summary.statuses);
+        assert!(summary.exact, "{:?}", summary.statuses);
+        assert!(summary
+            .statuses
+            .contains(&dskr::scan::shared::SharedBlockStatus::Exact));
+    }
+}
+
+/// ローカル ReFS で block clone したファイルが 1 回だけ計上される。
+#[test]
+fn refs_block_clone_is_counted_once_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-shared-clone-");
+    let original = dir.path().join("original.bin");
+    let clone = dir.path().join("clone.bin");
+    let len = 1024 * 1024u64;
+    {
+        let mut file = fs::File::create(&original).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0x5Au8; len as usize]).unwrap();
+        file.sync_all().unwrap();
+    }
+    fs::File::create(&clone).unwrap().set_len(len).unwrap();
+    clone_extents(&original, &clone, 0, len).expect("ReFS block clone failed");
+
+    let out = scan_with_shared_blocks(dir.path());
+    assert_eq!(out.error_count, 0, "scan errors: {:?}", out.errors);
+    let root_node = out.tree.node(out.tree.root);
+    let summary = &out.tree.shared_blocks;
+    assert!(
+        summary.applied && summary.published,
+        "{:?}",
+        summary.statuses
+    );
+    assert!(summary.exact, "{:?}", summary.statuses);
+    assert!(!summary.baseline);
+    assert_eq!(summary.shared_blocks_once, Some(len));
+    assert!(summary.shared_blocks_once.unwrap() < root_node.total_alloc);
+
+    let original_idx = find_child(&out.tree, out.tree.root, "original.bin");
+    let clone_idx = find_child(&out.tree, out.tree.root, "clone.bin");
+    let values = out.tree.shared_once.as_ref().expect("per-node shared_once");
+    assert_eq!(
+        values[original_idx as usize] + values[clone_idx as usize],
+        len
+    );
+    assert!(out.tree.shared_nodes.contains(&original_idx));
+    assert!(out.tree.shared_nodes.contains(&clone_idx));
+    assert_eq!(values[out.tree.root as usize], len);
+}
+
+/// ローカル ReFS で clone の一部を書き換えると、そのクラスタだけが private になる。
+#[test]
+fn refs_partial_clone_rewrite_keeps_private_bytes_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-shared-rewrite-");
+    let original = dir.path().join("original.bin");
+    let clone = dir.path().join("clone.bin");
+    let len = 1024 * 1024u64;
+    {
+        let mut file = fs::File::create(&original).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0x5Au8; len as usize]).unwrap();
+        file.sync_all().unwrap();
+    }
+    fs::File::create(&clone).unwrap().set_len(len).unwrap();
+    clone_extents(&original, &clone, 0, len).expect("ReFS block clone failed");
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = fs::OpenOptions::new().write(true).open(&clone).unwrap();
+        file.seek(SeekFrom::Start(64 * 1024)).unwrap();
+        file.write_all(&[0u8; 4096]).unwrap();
+        file.sync_all().unwrap();
+    }
+
+    let out = scan_with_shared_blocks(dir.path());
+    assert_eq!(out.error_count, 0, "scan errors: {:?}", out.errors);
+    let summary = &out.tree.shared_blocks;
+    assert!(
+        summary.applied && summary.published,
+        "{:?}",
+        summary.statuses
+    );
+    assert!(summary.exact, "{:?}", summary.statuses);
+    assert!(!summary.baseline);
+    let shared_once = summary.shared_blocks_once.unwrap();
+    let cluster = bytes_per_cluster(dir.path()).expect("cluster size");
+    assert_eq!(shared_once, len + cluster, "unexpected COW accounting");
+    assert_eq!(out.tree.shared_nodes.len(), 2);
+}
+
+/// ローカル ReFS のスパース extent と resident ファイルの fail-closed 動作。
+#[test]
+fn refs_sparse_and_resident_shared_blocks_behavior_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+
+    // スパース: LCN=-1 の穴を無視し、実割当と一致すれば exact。
+    let sparse_dir = temp_dir(&root, "dskr-winf-shared-sparse-");
+    let sparse = sparse_dir.path().join("sparse.bin");
+    {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&sparse)
+            .unwrap();
+        if !enable_sparse(&file) {
+            println!("スキップ: FSCTL_SET_SPARSE を利用できない");
+            return;
+        }
+        file.set_len(1024 * 1024).unwrap();
+    }
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = fs::OpenOptions::new().write(true).open(&sparse).unwrap();
+        file.write_all(&[0x44u8; 4096]).unwrap();
+        file.seek(SeekFrom::Start(512 * 1024)).unwrap();
+        file.write_all(&[0x33u8; 4096]).unwrap();
+        file.sync_all().unwrap();
+    }
+    let out = scan_with_shared_blocks(sparse_dir.path());
+    assert_eq!(out.error_count, 0, "scan errors: {:?}", out.errors);
+    let root_node = out.tree.node(out.tree.root);
+    let summary = &out.tree.shared_blocks;
+    assert!(summary.published, "{:?}", summary.statuses);
+    assert!(summary.exact, "{:?}", summary.statuses);
+    assert!(!summary.baseline);
+    assert_eq!(summary.shared_blocks_once, Some(root_node.total_alloc));
+
+    // resident (1 KiB 以下): extent を持たないため baseline に戻る。
+    let resident_dir = temp_dir(&root, "dskr-winf-shared-resident-");
+    fs::write(resident_dir.path().join("tiny.txt"), vec![0x11u8; 100]).unwrap();
+    let out = scan_with_shared_blocks(resident_dir.path());
+    assert_eq!(out.error_count, 0, "scan errors: {:?}", out.errors);
+    let root_node = out.tree.node(out.tree.root);
+    let summary = &out.tree.shared_blocks;
+    assert!(summary.published, "{:?}", summary.statuses);
+    assert!(summary.baseline);
+    assert!(!summary.exact);
+    assert_eq!(summary.shared_blocks_once, Some(root_node.total_alloc));
+    assert!(summary
+        .statuses
+        .contains(&dskr::scan::shared::SharedBlockStatus::UnsupportedExtent));
+}
+
+/// ローカル ReFS / NTFS のハードリンクは 1 件のファイルとして共有ブロック集計される。
+#[test]
+fn shared_blocks_hardlink_is_counted_once_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if platform::is_network_path(&root)
+        || !(fs_name.eq_ignore_ascii_case("ReFS") || fs_name.eq_ignore_ascii_case("NTFS"))
+    {
+        println!("スキップ: ローカル NTFS / ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-shared-hardlink-");
+    let original = dir.path().join("a-original.bin");
+    let link = dir.path().join("b-link.bin");
+    {
+        let mut file = fs::File::create(&original).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0x77u8; 1024 * 1024]).unwrap();
+        file.sync_all().unwrap();
+    }
+    fs::hard_link(&original, &link).expect("hard link creation failed");
+
+    let out = scan_with_shared_blocks(dir.path());
+    assert_eq!(out.error_count, 0, "scan errors: {:?}", out.errors);
+    let root_node = out.tree.node(out.tree.root);
+    let summary = &out.tree.shared_blocks;
+    assert!(
+        summary.applied && summary.published,
+        "{:?}",
+        summary.statuses
+    );
+    if fs_name.eq_ignore_ascii_case("NTFS") {
+        assert!(summary.baseline);
+        assert!(!summary.exact);
+        assert!(summary
+            .statuses
+            .contains(&dskr::scan::shared::SharedBlockStatus::UnverifiedAddressSpace));
+    } else {
+        assert!(summary.exact, "{:?}", summary.statuses);
+        assert!(!summary.baseline);
+    }
+    assert_eq!(summary.shared_blocks_once, Some(root_node.total_alloc));
+    let values = out.tree.shared_once.as_ref().expect("per-node shared_once");
+    assert_eq!(values[out.tree.root as usize], root_node.total_alloc);
+}
+
+/// ローカル ReFS で CLI の `--metric shared-once` が exact な値を返す。
+#[test]
+fn refs_cli_shared_once_metric_is_exact_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-shared-cli-");
+    let original = dir.path().join("original.bin");
+    let clone = dir.path().join("clone.bin");
+    let len = 1024 * 1024u64;
+    {
+        let mut file = fs::File::create(&original).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0x5Au8; len as usize]).unwrap();
+        file.sync_all().unwrap();
+    }
+    fs::File::create(&clone).unwrap().set_len(len).unwrap();
+    clone_extents(&original, &clone, 0, len).expect("ReFS block clone failed");
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dskr"))
+        .arg(dir.path())
+        .args([
+            "--no-config",
+            "--no-tui",
+            "--shared-blocks",
+            "--metric",
+            "shared-once",
+            "--format",
+            "json",
+            "--color",
+            "never",
+        ])
+        .output()
+        .expect("run dskr");
+    assert!(
+        output.status.success(),
+        "dskr failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("parse dskr JSON");
+    assert_eq!(json["metric"], "shared-once");
+    assert_eq!(json["shared_blocks_exact"], true);
+    assert_eq!(json["shared_blocks_baseline"], false);
+    let shared_once = json["shared_blocks_once"]
+        .as_u64()
+        .expect("published shared_blocks_once");
+    let allocated = json["tree"]["allocated"].as_u64().unwrap();
+    assert!(
+        shared_once < allocated,
+        "clone was not deduplicated: shared_once={shared_once} allocated={allocated}"
+    );
+    assert_eq!(json["tree"]["shared_once"].as_u64(), Some(shared_once));
 }

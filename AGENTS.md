@@ -133,6 +133,13 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   ヘッドレスの既定形式は `report`。`--json` 単独でもヘッドレスになりファイル
   だけを書き出す。`--format json` と `--json` は併用不可。`--allow-delete` は
   TUI 専用。Markdown/HTML は外部参照のない単一ファイル。
+- **共有ブロック集計（`--shared-blocks`）:** 実験的。Linux は検証済み Btrfs
+  single-device profile だけ exact にし、それ以外の Btrfs profile は baseline に
+  する。Windows はローカル ReFS だけ `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT`
+  で VCN / LCN extent を取得して exact にし、resident ファイル・範囲不一致・
+  照会失敗は baseline に戻す。ローカル NTFS とネットワークパスは baseline
+  （ネットワークでは FSCTL を呼び出さない）。exFAT / FAT32 は共有機能なしとして
+  exact。`allocated` の意味は変えない。
 - MSRV は 1.85 (`Cargo.toml` の `rust-version`)。それより新しい std API を
   使わない。
 
@@ -167,6 +174,9 @@ Linux / macOS / Windows の差異は CI で検証する。ローカルで複数�
   64-bit)、ボリューム識別、マウントポイント / 読み取り専用 FS の判定、優先度処理を
   `cfg` で分岐。Linux の FUSE と macOS の macFUSE は、ローカル block device
   上のものだけ `Local` として扱う。
+- `src/scan/shared/` — 共有ブロック集計。`mod.rs` が範囲の正規化・和集合・
+  namespace 集計と baseline への fail-closed フォールバック、`linux.rs` が
+  Btrfs の FIEMAP、`windows.rs` がローカル ReFS の VCN / LCN extent 取得を担当する。
 - `src/output/` — report/tree/flat/Markdown/HTML。`src/report.rs` —
   ストリーミング JSON/CSV。
 - `src/app.rs` / `src/ui.rs` — TUI の状態と描画。
