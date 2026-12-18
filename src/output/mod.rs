@@ -197,15 +197,17 @@ pub(crate) fn collect_top(
     while let Some((idx, depth)) = stack.pop() {
         parts.truncate(depth);
         let is_root = idx == root;
-        if !is_root {
-            parts.push(tree.name(idx));
-        }
         let node = tree.node(idx);
         let include = match filter {
             EntryFilter::Dirs => node.kind == NodeKind::Dir && !is_root,
             EntryFilter::Files => node.kind == NodeKind::File,
             EntryFilter::All => true,
         };
+        // ディレクトリ名は子孫のパスに必要。それ以外は出力対象のノードだけ
+        // パス構成要素へ積む。子を持たないノードの名前を積む処理を省ける。
+        if !is_root && (include || node.kind == NodeKind::Dir) {
+            parts.push(tree.name(idx));
+        }
         if include {
             let size = node_size(tree, idx, metric);
             // 上位 N 件に残る可能性があるときだけフルパスを構築する。
@@ -239,8 +241,12 @@ pub(crate) fn collect_top(
                 }
             }
 
-        for &child in tree.children(idx).iter().rev() {
-            stack.push((child, parts.len()));
+        // 子を持ち得るのはディレクトリだけなので、通常ファイルの多い木では
+        // 葉ノード分の子リスト参照を省く。
+        if node.kind == NodeKind::Dir {
+            for &child in tree.children(idx).iter().rev() {
+                stack.push((child, parts.len()));
+            }
         }
     }
 
@@ -291,8 +297,10 @@ pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metr
             mtime: node.mtime,
             kind: node.kind,
         });
-        for &child in tree.children(idx).iter().rev() {
-            stack.push((child, parts.len()));
+        if node.kind == NodeKind::Dir {
+            for &child in tree.children(idx).iter().rev() {
+                stack.push((child, parts.len()));
+            }
         }
     }
     entries
