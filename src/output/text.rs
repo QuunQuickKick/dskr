@@ -2,8 +2,8 @@ use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
 use super::{
-    ansi, collect_all, collect_top, collect_top_dirs_and_files, count, human_bytes, percent,
-    sanitize, sort_children_for, sort_entries, OutputOptions,
+    ansi, collect_all, collect_top, collect_top_dirs_and_files, collect_top_sorted, count,
+    human_bytes, percent, sanitize, sort_children_for, sort_entries, OutputOptions,
 };
 use crate::l10n::{blocked_note, root_kind_display, text_errors_header};
 use crate::report::ReportMeta;
@@ -224,10 +224,14 @@ pub(crate) fn write_flat(
     opts: &OutputOptions,
 ) -> io::Result<()> {
     let total = super::root_total(outcome, opts.metric);
-    // 既定のサイズ降順は上位N件を有界ヒープで集める。それ以外は全件集めて並び替える。
+    // 既定のサイズ降順は従来の高速経路を維持する。名前順は ASCII 比較の
+    // fast path を効かせて全件を並び替え、それ以外の top > 0 は上位 N 件だけを
+    // 有界ヒープで集める。無制限 (top == 0) は全件を並び替える。
     let mut entries =
         if opts.sort_field == SortField::Size && opts.sort_dir == SortDir::Desc && opts.top > 0 {
             collect_top(outcome, meta, opts.top, opts.metric)
+        } else if opts.sort_field != SortField::Name && opts.top > 0 {
+            collect_top_sorted(outcome, meta, opts)
         } else {
             let mut all = collect_all(outcome, meta, opts.metric);
             sort_entries(&mut all, opts.sort_field, opts.sort_dir, opts.top);

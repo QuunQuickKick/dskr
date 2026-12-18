@@ -397,7 +397,7 @@ pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metr
 
 /// パスを大小文字を無視して比較する (通常はアロケートしない)。
 /// 語末 Σ → ς の文脈依存変換があるため、Σ を含む場合は文字列化して比較する。
-fn path_case_cmp(a: &str, b: &str) -> Ordering {
+fn path_case_cmp_unicode(a: &str, b: &str) -> Ordering {
     if a.contains('Σ') || b.contains('Σ') {
         return a.to_lowercase().cmp(&b.to_lowercase());
     }
@@ -406,26 +406,208 @@ fn path_case_cmp(a: &str, b: &str) -> Ordering {
         .cmp(b.chars().flat_map(char::to_lowercase))
 }
 
+fn path_case_cmp(a: &str, b: &str) -> Ordering {
+    // 通常の ASCII パスは char ごとの to_lowercase を避けてバイト列で比較する。
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let common = ab.len().min(bb.len());
+    for i in 0..common {
+        let ac = ab[i];
+        let bc = bb[i];
+        if ac >= 0x80 || bc >= 0x80 {
+            return path_case_cmp_unicode(a, b);
+        }
+        let al = ac.to_ascii_lowercase();
+        let bl = bc.to_ascii_lowercase();
+        if al != bl {
+            return al.cmp(&bl);
+        }
+    }
+    if ab.len() == bb.len() {
+        return Ordering::Equal;
+    }
+    let tail = if ab.len() < bb.len() {
+        &bb[common..]
+    } else {
+        &ab[common..]
+    };
+    if tail.iter().any(|&byte| byte >= 0x80) {
+        return path_case_cmp_unicode(a, b);
+    }
+    ab.len().cmp(&bb.len())
+}
+
+/// フラット一覧を指定の並び順で上位 N 件だけ集める (`top > 0` 専用)。
+///
+/// `collect_all` + `sort_entries(top)` と同じ比較順・同順位時の順序を保ちつつ、
+/// 上位 N 件に残る候補だけパスを所有し、全件ソートを避ける。
+pub(crate) fn collect_top_sorted(
+    outcome: &ScanOutcome,
+    meta: &ReportMeta,
+    opts: &OutputOptions,
+) -> Vec<Entry> {
+    debug_assert!(opts.top > 0);
+    let tree = &outcome.tree;
+    let root = tree.root;
+    let top = opts.top;
+    let field = opts.sort_field;
+    let dir = opts.sort_dir;
+    let metric = opts.metric;
+    let mut parts: Vec<&OsStr> = Vec::new();
+    let mut stack: Vec<(u32, usize)> = vec![(root, 0)];
+    let mut heap: BinaryHeap<HeapCandidate> = BinaryHeap::new();
+    let mut path_scratch = String::new();
+    let mut order = 0usize;
+
+    while let Some((idx, depth)) = stack.pop() {
+        parts.truncate(depth);
+        if idx != root {
+            parts.push(tree.name(idx));
+        }
+        let node = tree.node(idx);
+        let size = node_size(tree, idx, metric);
+        let files = node.file_count;
+        let mtime = node.mtime;
+        let kind = node.kind;
+        let full = heap.len() >= top;
+        let mut path_ready = false;
+        let better = if !full {
+            true
+        } else {
+            let worst = heap.peek().expect("non-empty top heap");
+            let primary = match field {
+                SortField::Size => size.cmp(&worst.entry.size),
+                SortField::Count => files.cmp(&worst.entry.files),
+                SortField::Mtime => mtime.cmp(&worst.entry.mtime),
+                SortField::Name => {
+                    push_display_path(&mut path_scratch, &meta.root, &parts);
+                    path_ready = true;
+                    path_case_cmp(&path_scratch, &worst.entry.path)
+                        .then_with(|| path_scratch.cmp(&worst.entry.path))
+                }
+            };
+            let primary = if dir == SortDir::Desc {
+                primary.reverse()
+            } else {
+                primary
+            };
+            let cmp = if field == SortField::Name || primary != Ordering::Equal {
+                primary
+            } else {
+                if !path_ready {
+                    push_display_path(&mut path_scratch, &meta.root, &parts);
+                    path_ready = true;
+                }
+                path_scratch.cmp(&worst.entry.path)
+            };
+            let cmp = if cmp == Ordering::Equal {
+                order.cmp(&worst.order)
+            } else {
+                cmp
+            };
+            cmp == Ordering::Less
+        };
+        if better {
+            if !path_ready {
+                push_display_path(&mut path_scratch, &meta.root, &parts);
+            }
+            if full {
+                // 最下位の候補を置き換え、そのパスバッファを次のスクラッチへ
+                // 回して候補ごとの String 確保を避ける。
+                let mut worst = heap.peek_mut().expect("non-empty top heap");
+                let old_path =
+                    std::mem::replace(&mut worst.entry.path, std::mem::take(&mut path_scratch));
+                path_scratch = old_path;
+                worst.entry.size = size;
+                worst.entry.logical = node.total_logical;
+                worst.entry.files = files;
+                worst.entry.mtime = mtime;
+                worst.entry.kind = kind;
+                worst.order = order;
+            } else {
+                let entry = Entry {
+                    path: std::mem::take(&mut path_scratch),
+                    size,
+                    logical: node.total_logical,
+                    files,
+                    mtime,
+                    kind,
+                };
+                heap.push(HeapCandidate {
+                    entry,
+                    order,
+                    field,
+                    dir,
+                });
+            }
+        }
+        order += 1;
+
+        if kind == NodeKind::Dir {
+            for &child in tree.children(idx).iter().rev() {
+                stack.push((child, parts.len()));
+            }
+        }
+    }
+
+    let mut candidates: Vec<HeapCandidate> = heap.into_iter().collect();
+    candidates.sort();
+    candidates.into_iter().map(|c| c.entry).collect()
+}
+
+/// 上位 N 件ヒープの要素。`Ord` は `sort_entries` と同じ順序に、
+/// 同値時の安定順序を保つ走査順序を加えたもの。
+struct HeapCandidate {
+    entry: Entry,
+    order: usize,
+    field: SortField,
+    dir: SortDir,
+}
+
+impl PartialEq for HeapCandidate {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for HeapCandidate {}
+
+impl PartialOrd for HeapCandidate {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HeapCandidate {
+    fn cmp(&self, other: &Self) -> Ordering {
+        compare_entries(&self.entry, &other.entry, self.field, self.dir)
+            .then_with(|| self.order.cmp(&other.order))
+    }
+}
+
+/// フラット一覧の 1 要素比較。`sort_entries` と上位 N 件選択で共有する。
+fn compare_entries(a: &Entry, b: &Entry, field: SortField, dir: SortDir) -> Ordering {
+    let primary = match field {
+        SortField::Size => a.size.cmp(&b.size),
+        SortField::Name => path_case_cmp(&a.path, &b.path).then_with(|| a.path.cmp(&b.path)),
+        SortField::Count => a.files.cmp(&b.files),
+        SortField::Mtime => a.mtime.cmp(&b.mtime),
+    };
+    let primary = if dir == SortDir::Desc {
+        primary.reverse()
+    } else {
+        primary
+    };
+    if field == SortField::Name {
+        primary
+    } else {
+        primary.then_with(|| a.path.cmp(&b.path))
+    }
+}
+
 /// フラット一覧の並び替え。top は切り詰め件数 (0 = 無制限)。
 pub(crate) fn sort_entries(entries: &mut Vec<Entry>, field: SortField, dir: SortDir, top: usize) {
-    entries.sort_by(|a, b| {
-        let primary = match field {
-            SortField::Size => a.size.cmp(&b.size),
-            SortField::Name => path_case_cmp(&a.path, &b.path).then_with(|| a.path.cmp(&b.path)),
-            SortField::Count => a.files.cmp(&b.files),
-            SortField::Mtime => a.mtime.cmp(&b.mtime),
-        };
-        let primary = if dir == SortDir::Desc {
-            primary.reverse()
-        } else {
-            primary
-        };
-        if field == SortField::Name {
-            primary
-        } else {
-            primary.then_with(|| a.path.cmp(&b.path))
-        }
-    });
+    entries.sort_by(|a, b| compare_entries(a, b, field, dir));
     if top > 0 {
         entries.truncate(top);
     }
@@ -435,16 +617,24 @@ pub(crate) fn root_total(outcome: &ScanOutcome, metric: Metric) -> u64 {
     node_size(&outcome.tree, outcome.tree.root, metric)
 }
 
-/// ルート表記 + 相対要素から表示用パスを作る。
-pub(crate) fn display_path(root: &str, parts: &[&OsStr]) -> String {
+/// ルート表記 + 相対要素から表示用パスを `out` へ書く。
+fn push_display_path(out: &mut String, root: &str, parts: &[&OsStr]) {
+    out.clear();
     if parts.is_empty() {
-        return root.to_string();
+        out.push_str(root);
+        return;
     }
-    let mut out = root.trim_end_matches(['/', '\\']).to_string();
+    out.push_str(root.trim_end_matches(['/', '\\']));
     for part in parts {
         out.push(MAIN_SEPARATOR);
         out.push_str(&part.to_string_lossy());
     }
+}
+
+/// ルート表記 + 相対要素から表示用パスを作る。
+pub(crate) fn display_path(root: &str, parts: &[&OsStr]) -> String {
+    let mut out = String::new();
+    push_display_path(&mut out, root, parts);
     out
 }
 
@@ -966,6 +1156,51 @@ mod tests {
         let sep = MAIN_SEPARATOR;
         assert!(s.contains(&format!("/root{sep}large{sep}a.bin")), "{s}");
         assert!(s.contains(&format!("/root{sep}top.bin")), "{s}");
+    }
+
+    #[test]
+    fn ascii_path_case_cmp_matches_unicode_fallback() {
+        for (a, b) in [
+            ("/root/a", "/root/a"),
+            ("/root/A", "/root/a"),
+            ("/root/a", "/root/B"),
+            ("/root/ab", "/root/a"),
+            ("/root/a", "/root/ab"),
+            ("/root/a", "/root/日本"),
+            ("/root/日本", "/root/にほん"),
+            ("aΣb", "aσb"),
+            ("/root/z", "/root/Ω"),
+        ] {
+            assert_eq!(
+                path_case_cmp(a, b),
+                path_case_cmp_unicode(a, b),
+                "a={a:?} b={b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn flat_top_sorted_matches_full_sort() {
+        let (outcome, meta) = fixture();
+        for field in [
+            SortField::Size,
+            SortField::Name,
+            SortField::Count,
+            SortField::Mtime,
+        ] {
+            for dir in [SortDir::Asc, SortDir::Desc] {
+                for top in [1, 2, 3, 5, 20] {
+                    let mut o = opts(OutputFormat::Flat);
+                    o.sort_field = field;
+                    o.sort_dir = dir;
+                    o.top = top;
+                    let actual = collect_top_sorted(&outcome, &meta, &o);
+                    let mut expected = collect_all(&outcome, &meta, o.metric);
+                    sort_entries(&mut expected, field, dir, top);
+                    assert_eq!(actual, expected, "field={field:?} dir={dir:?} top={top}");
+                }
+            }
+        }
     }
 
     #[test]
