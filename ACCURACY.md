@@ -429,20 +429,21 @@ described above.
 
 ### Windows 11 handle-based deletion
 
-Regular files on Windows 11 / local NTFS and local ReFS are opened with a
-deletion handle via `CreateFileW`, verified on the same handle, and then
+Regular files on Windows 11 / local NTFS, ReFS, exFAT, and FAT32 are opened
+with a deletion handle via `CreateFileW`, verified on the same handle, and then
 `SetFileInformationByHandle(FileDispositionInfo)` is executed.
 
 - Matches the FileId recorded during the scan using the same identity source:
   128-bit `FILE_ID_INFO` (`WindowsFileId128`) or the tagged 64-bit file index
   (`WindowsFileIndex64`). Local ReFS requires `WindowsFileId128`; a 64-bit-only
-  identity is refused.
+  identity is refused. exFAT / FAT32 use `WindowsFileIndex64`.
 - Has no DIRECTORY attribute
 - Has no reparse point attribute
 - Has no `FILE_ATTRIBUTE_READONLY`
 - `nNumberOfLinks == 1`
-- The filesystem name is `NTFS` or `ReFS` for local paths. On network paths only
-  `NTFS` is accepted; network ReFS shares are refused.
+- The filesystem name is `NTFS`, `ReFS`, `exFAT`, or `FAT32` for local paths.
+  On network paths only `NTFS` is accepted; network ReFS / exFAT / FAT32 shares
+  are refused.
 
 The handle is opened under the following conditions:
 
@@ -478,12 +479,13 @@ does not completely eliminate TOCTOU.
 
 The regular-file path excludes hard links, read-only files, links / reparse
 points, directories, and unsupported filesystems. Local ReFS is supported with
-128-bit FileId verification. FAT / exFAT and network ReFS remain refused as
+128-bit FileId verification; local exFAT / FAT32 are supported with tagged
+64-bit file-index verification. Network ReFS / exFAT / FAT32 remain refused as
 `UnsupportedFs`; Windows 10 is not verified. UNC / network NTFS shares are
 verified with the same handle path only when `--allow-network-delete` is
-specified (see §22). Local empty directories on NTFS / ReFS are also deleted on
-the same handle; other local filesystems and non-Windows links keep the existing
-path-based path.
+specified (see §22). Local empty directories on NTFS / ReFS / exFAT / FAT32 are
+also deleted on the same handle; other local filesystems and non-Windows links
+keep the existing path-based path.
 
 ### Windows 11 handle-based deletion of links / junctions
 
@@ -850,14 +852,15 @@ deep hierarchies does not occur.
   `64-bit`-only behavior is retained only as the tagged fallback where
   `FileIdInfo` is unavailable.
 - Handle-based deletion policy is explicit and path-based:
-  - Local paths: `NTFS` and `ReFS` are allowed for regular files, empty
-    directories, and links / reparse points.
+  - Local paths: `NTFS`, `ReFS`, `exFAT`, and `FAT32` are allowed for regular
+    files and empty directories. Links / reparse points are allowed only on
+    `NTFS` and `ReFS`.
   - Network paths: only `NTFS` is allowed (with `--allow-network-delete`).
-    Network ReFS remains refused with `UnsupportedFs` / `LinkUnsupportedFs`.
+    Network ReFS / exFAT / FAT32 remain refused with `UnsupportedFs` /
+    `LinkUnsupportedFs`.
   - Local ReFS requires `WindowsFileId128`; a 64-bit-only identity is refused
-    with `FileIdUnavailable`.
-  - exFAT / FAT32 normal-file refusal and the existing path-based empty
-    directory path are unchanged.
+    with `FileIdUnavailable`. Local exFAT / FAT32 use tagged
+    `WindowsFileIndex64`.
 - Local ReFS links: file / directory symlinks, dangling symlinks, and junctions
   are verified on the link's own handle and deleted without opening the target.
   Unknown reparse tags, READONLY links, hard-link counts other than 1, and
@@ -887,9 +890,13 @@ deep hierarchies does not occur.
   (`windows_fs` 22 tests on each local ReFS / NTFS volume). An exFAT / FAT32
   VHDX regression after the local FS changes also passed
   (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`:
-  `PASS: 10 FAIL: 0 SKIP: 0`); the exFAT / FAT32 volume root has no FileId, so
-  the volume-root precheck test skips with a message there while normal-file
-  refusal, empty-directory deletion, allocation, and recursive checks pass.
+  `PASS: 10 FAIL: 0 SKIP: 0`); exFAT / FAT32 `windows_fs` each passed 22 tests
+  (normal-file / empty-directory handle deletion, parent-ID and scanned-ID
+  checks, read-only attribute refusal, non-empty directory refusal, wrong ID
+  refusal, TUI key-flow deletion). The exFAT / FAT32 volume root has no FileId,
+  so the volume-root precheck test skips with a message there; link deletion is
+  not supported and recursive read-only-file deletion still fails as the known
+  limitation.
 
 ## 24. Local volume information (unreleased)
 

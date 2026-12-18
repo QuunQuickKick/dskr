@@ -54,8 +54,17 @@ fn test_root() -> Option<(PathBuf, String)> {
     Some((root, actual))
 }
 
-/// ローカル NTFS / ReFS でハンドルベース削除が許可されるか。
+/// ローカル NTFS / ReFS / exFAT / FAT32 でハンドルベース削除が許可されるか。
 fn supports_local_handle_delete(root: &Path, fs_name: &str) -> bool {
+    !platform::is_network_path(root)
+        && (fs_name.eq_ignore_ascii_case("NTFS")
+            || fs_name.eq_ignore_ascii_case("ReFS")
+            || fs_name.eq_ignore_ascii_case("exFAT")
+            || fs_name.eq_ignore_ascii_case("FAT32"))
+}
+
+/// ローカル NTFS / ReFS でリンク削除が許可されるか。
+fn supports_local_link_delete(root: &Path, fs_name: &str) -> bool {
     !platform::is_network_path(root)
         && (fs_name.eq_ignore_ascii_case("NTFS") || fs_name.eq_ignore_ascii_case("ReFS"))
 }
@@ -188,6 +197,13 @@ fn file_id_is_stable_when_available() {
             dskr::scan::node::IdentitySource::WindowsFileId128,
             "ローカル ReFS は 128-bit FileId を使う"
         );
+    } else if fs_name.eq_ignore_ascii_case("exFAT") || fs_name.eq_ignore_ascii_case("FAT32") {
+        let id = first.expect("exFAT / FAT32 では 64-bit FileId を取得できる");
+        assert_eq!(
+            id.source,
+            dskr::scan::node::IdentitySource::WindowsFileIndex64,
+            "ローカル exFAT / FAT32 は取得源付き 64-bit FileId を使う"
+        );
     }
     println!("file id: {first:?}");
 
@@ -205,7 +221,7 @@ fn file_id_is_stable_when_available() {
 
 /// テストボリュームの通常ファイル削除の挙動を確認する。
 ///
-/// ローカル NTFS / ReFS では成功してファイルが消える。exFAT / FAT32 や
+/// ローカル NTFS / ReFS / exFAT / FAT32 では成功してファイルが消える。
 /// ネットワーク共有では拒否されてファイルが残る。
 #[test]
 fn normal_file_deletion_behavior_on_test_volume() {
@@ -526,7 +542,9 @@ fn remove_tree_read_only_file_behavior_on_test_volume() {
 
     let result = recursive_delete::remove_tree(&victim);
     println!("読み取り専用ファイルを含む再帰削除 ({fs_name}): {result:?}");
-    if supports_local_handle_delete(&root, &fs_name) {
+    let expect_success = !platform::is_network_path(&root)
+        && (fs_name.eq_ignore_ascii_case("NTFS") || fs_name.eq_ignore_ascii_case("ReFS"));
+    if expect_success {
         result.unwrap_or_else(|e| {
             panic!("{fs_name} では読み取り専用ファイルを再帰削除できる: {e:?}")
         });
@@ -604,7 +622,7 @@ fn symlink_deletion_keeps_target_on_test_volume() {
     let Some((root, fs_name)) = test_root() else {
         return;
     };
-    if !supports_local_handle_delete(&root, &fs_name) {
+    if !supports_local_link_delete(&root, &fs_name) {
         println!("スキップ: ローカル NTFS / ReFS のみ対象");
         return;
     }
@@ -654,7 +672,7 @@ fn dangling_symlink_deletion_on_test_volume() {
     let Some((root, fs_name)) = test_root() else {
         return;
     };
-    if !supports_local_handle_delete(&root, &fs_name) {
+    if !supports_local_link_delete(&root, &fs_name) {
         println!("スキップ: ローカル NTFS / ReFS のみ対象");
         return;
     }
@@ -680,7 +698,7 @@ fn junction_deletion_keeps_target_on_test_volume() {
     let Some((root, fs_name)) = test_root() else {
         return;
     };
-    if !supports_local_handle_delete(&root, &fs_name) {
+    if !supports_local_link_delete(&root, &fs_name) {
         println!("スキップ: ローカル NTFS / ReFS のみ対象");
         return;
     }
@@ -764,7 +782,7 @@ fn sparse_file_allocation_and_deletion_on_test_volume() {
     let Some((root, fs_name)) = test_root() else {
         return;
     };
-    if !supports_local_handle_delete(&root, &fs_name) {
+    if !supports_local_link_delete(&root, &fs_name) {
         println!("スキップ: ローカル NTFS / ReFS のみ対象");
         return;
     }

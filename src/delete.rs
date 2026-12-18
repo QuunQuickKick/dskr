@@ -1183,8 +1183,8 @@ fn is_mount_busy(e: &std::io::Error) -> bool {
 
 /// ハンドルベース削除を許可するファイルシステム方針。
 ///
-/// ローカルでは NTFS と ReFS を許可する。ネットワーク共有では従来どおり
-/// NTFS だけを許可し、ReFS 共有は拒否する。
+/// ローカルでは NTFS / ReFS / exFAT / FAT32 を許可する。ネットワーク共有では
+/// 従来どおり NTFS だけを許可し、ReFS / exFAT / FAT32 共有は拒否する。
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HandleFsPolicy {
@@ -1222,6 +1222,7 @@ impl HandleFsPolicy {
     }
 
     /// ローカル ReFS のように 128-bit 取得源を必須とする FS か。
+    /// exFAT / FAT32 は 64-bit file index を取得源付きで照合する。
     fn requires_128_bit_identity(self, fs_name: &str) -> bool {
         self == Self::Local && platform::LocalFsKind::from_name(fs_name).is_refs()
     }
@@ -3046,10 +3047,16 @@ mod tests {
             );
             assert!(HandleFsPolicy::Local.allows("NTFS"));
             assert!(HandleFsPolicy::Local.allows("ReFS"));
+            assert!(HandleFsPolicy::Local.allows("exFAT"));
+            assert!(HandleFsPolicy::Local.allows("FAT32"));
             assert!(HandleFsPolicy::Local.allows_link("ReFS"));
-            assert!(!HandleFsPolicy::Local.allows("FAT32"));
+            assert!(!HandleFsPolicy::Local.allows_link("FAT32"));
+            assert!(!HandleFsPolicy::Local.allows_link("exFAT"));
+            assert!(!HandleFsPolicy::Local.allows("FAT"));
             assert!(HandleFsPolicy::NetworkServerEnforced.allows("NTFS"));
             assert!(!HandleFsPolicy::NetworkServerEnforced.allows("ReFS"));
+            assert!(!HandleFsPolicy::NetworkServerEnforced.allows("FAT32"));
+            assert!(!HandleFsPolicy::NetworkServerEnforced.allows("exFAT"));
             assert!(!HandleFsPolicy::NetworkServerEnforced.allows_link("NTFS"));
         }
 
@@ -3138,9 +3145,12 @@ mod tests {
         }
 
         #[test]
-        fn handle_validation_rejects_unsupported_filesystem_policies() {
+        fn handle_validation_accepts_fat_family_and_rejects_unknown_filesystems() {
             let info = info_for(id());
-            for fs in ["FAT32", "exFAT", ""] {
+            // exFAT / FAT32 は取得源付き 64-bit file index で許可する。
+            local_validate(&info, None, id_64(), "FAT32").unwrap();
+            local_validate(&info, None, id_64(), "exFAT").unwrap();
+            for fs in ["", "FAT", "BTRFS"] {
                 assert_eq!(
                     local_validate(&info, Some(id()), id(), fs)
                         .unwrap_err()
@@ -3148,7 +3158,7 @@ mod tests {
                     "unsupported_fs"
                 );
             }
-            // ネットワーク方針では ReFS を許可しない (NTFS のみ)。
+            // ネットワーク方針では ReFS / exFAT / FAT32 を許可しない (NTFS のみ)。
             assert_eq!(
                 validate_handle_info(
                     &info,
@@ -3189,12 +3199,8 @@ mod tests {
                 .code(),
                 "unsupported_fs"
             );
-            assert_eq!(
-                validate_dir_handle_info(&info, Some(id()), id(), "FAT32", HandleFsPolicy::Local)
-                    .unwrap_err()
-                    .code(),
-                "unsupported_fs"
-            );
+            validate_dir_handle_info(&info, None, id_64(), "FAT32", HandleFsPolicy::Local).unwrap();
+            validate_dir_handle_info(&info, None, id_64(), "exFAT", HandleFsPolicy::Local).unwrap();
         }
 
         #[test]

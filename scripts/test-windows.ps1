@@ -16,10 +16,12 @@
     8. -Manual 指定時のみ、TUI 削除の手動確認
 
     VHDX 上の非 NTFS を検証する場合は -TestRoot と -ExpectedFileSystem を
-    指定します。ローカル NTFS / ReFS では通常削除と再帰削除を確認し、
-    exFAT / FAT32 などでは通常ファイル削除の拒否を確認します。-Manual の
-    期待値はファイルシステムで異なります。再帰削除は管理者権限ではハード
-    拒否されるため、-Manual は通常ユーザーのシェルで実行してください。
+    指定します。ローカル NTFS / ReFS / exFAT / FAT32 では通常削除を確認し、
+    再帰削除も確認します (exFAT / FAT32 は読み取り専用ファイルを含む再帰削除が
+    失敗する既知の制限があります)。その他のファイルシステムでは通常ファイル
+    削除の拒否を確認します。-Manual の期待値はファイルシステムで異なります。
+    再帰削除は管理者権限ではハード拒否されるため、-Manual は通常ユーザーの
+    シェルで実行してください。
 
     TUI の削除は自動化しません。-Manual を指定すると、一時ディレクトリに
     ファイル・空ディレクトリ・非空ディレクトリ・ジャンクションを作成し、
@@ -54,9 +56,9 @@
     長いパス (>260 文字) のスモークテストを実行しない。
 
 .PARAMETER Manual
-    TUI 削除の手動確認を行う。ローカル NTFS / ReFS では通常削除と再帰削除、
-    exFAT / FAT32 などでは通常削除の拒否と再帰削除を確認する。再帰削除は
-    管理者権限では実行できない。
+    TUI 削除の手動確認を行う。ローカル NTFS / ReFS / exFAT / FAT32 では通常削除と
+    再帰削除、その他のファイルシステムでは通常削除の拒否と再帰削除を確認する。
+    再帰削除は管理者権限では実行できない。
 
 .PARAMETER KeepTemp
     一時ディレクトリを削除せずに残す。手動確認や調査に使う。
@@ -430,7 +432,9 @@ function Test-Environment {
         $script:ActualFileSystem = [string]$volume.FileSystem
         $script:IsNtfs = $script:ActualFileSystem -ieq 'NTFS'
         $script:IsRefs = $script:ActualFileSystem -ieq 'ReFS'
-        $script:IsHandleDeleteFs = ($script:IsNtfs -or $script:IsRefs)
+        $script:IsHandleDeleteFs = ($script:IsNtfs -or $script:IsRefs -or
+            ($script:ActualFileSystem -ieq 'exFAT') -or
+            ($script:ActualFileSystem -ieq 'FAT32'))
         $script:VolumeRoot = $drive + ':\'
         $script:ClusterSize = [int]$volume.AllocationUnitSize
         if ($script:ClusterSize -le 0) {
@@ -1334,7 +1338,7 @@ function Test-ManualDeletion {
                 $hasReadonly = $true
             }
         }
-        if (-not $script:IsHandleDeleteFs -and $hasReadonly) {
+        if (-not ($script:IsNtfs -or $script:IsRefs) -and $hasReadonly) {
             # exFAT / FAT32 などの remove_dir_all は読み取り専用ファイルで失敗する。
             # 途中まで削除されている場合があるため、残存内容を表示する。
             Write-Skip 'TUI: 非 NTFS / ReFS では読み取り専用ファイルが原因で再帰削除が失敗 (既知の制限)'
@@ -1354,7 +1358,7 @@ function Test-ManualDeletion {
     if ($recursiveReadonlySet -and -not (Test-Path $recursiveReadonly)) {
         Write-Pass 'TUI: 読み取り専用ファイルを再帰削除'
     } elseif ($recursiveReadonlySet -and (Test-Path $recursiveReadonly)) {
-        if ($script:IsHandleDeleteFs) {
+        if ($script:IsNtfs -or $script:IsRefs) {
             Write-Info '  読み取り専用ファイル readonly.txt が残っています'
         } else {
             Write-Info '  読み取り専用ファイルは既知の制限として残存'

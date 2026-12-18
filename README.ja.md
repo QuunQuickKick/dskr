@@ -125,11 +125,13 @@ dskr /var --no-tui --json out.json --csv out.csv
   `Unknown` とフィルタ走査は警告付きで許可します
 - シンボリックリンク / ジャンクションはリンク先を辿りません。削除できるのは
   リンク自体だけで、リンク経由で到達した子孫は削除しません
-- Windows のハンドルベース削除（通常ファイル / 空フォルダ / リンク）は
-  Windows 11 のローカル NTFS とローカル ReFS で検証済みです。ローカル ReFS は
-  128-bit FileId を必須とします。Windows 10、FAT / exFAT、ネットワーク上の
-  ReFS はこの経路の対象外です。UNC / ネットワーク共有は
-  `--allow-network-delete` 指定時だけ同じハンドル経路を使います
+- Windows の通常ファイル / 空フォルダのハンドルベース削除は Windows 11 の
+  ローカル NTFS / ReFS / exFAT / FAT32 で検証済みです。ローカル ReFS は 128-bit
+  FileId を必須とし、exFAT / FAT32 は取得源付き 64-bit file index を使います。
+  リンク / ジャンクション削除はローカル NTFS / ReFS のみ検証済みです。
+  Windows 10 とネットワーク上の exFAT / FAT32 / ReFS はこの経路の対象外です。
+  UNC / ネットワーク共有は NTFS のみ `--allow-network-delete` 指定時だけ
+  同じハンドル経路を使います
 - `--allow-network-delete`（`--allow-delete` が必要）は、Windows の
   ネットワーク共有（UNC パス / ネットワークドライブ）で通常ファイル /
   空フォルダ削除を有効にします。共有が読み取り専用属性を返す場合は拒否し、

@@ -54,8 +54,11 @@ impl LocalFsKind {
     }
 
     /// ローカルのハンドルベース削除を許可するか。
+    ///
+    /// exFAT / FAT32 はファイル / 空ディレクトリの削除に対応する。ただし
+    /// 取得できる識別子は 64-bit file index のみで、リンクは対象外。
     pub fn supports_local_handle_delete(self) -> bool {
-        matches!(self, Self::Ntfs | Self::Refs)
+        matches!(self, Self::Ntfs | Self::Refs | Self::ExFat | Self::Fat32)
     }
 
     /// ネットワーク共有のハンドルベース削除を許可するか。
@@ -1720,14 +1723,21 @@ mod tests {
         assert_eq!(LocalFsKind::from_name(""), LocalFsKind::Other);
         assert!(LocalFsKind::Ntfs.is_ntfs() && !LocalFsKind::Refs.is_ntfs());
         assert!(LocalFsKind::Refs.is_refs() && !LocalFsKind::Ntfs.is_refs());
-        for kind in [LocalFsKind::Ntfs, LocalFsKind::Refs] {
+        for kind in [
+            LocalFsKind::Ntfs,
+            LocalFsKind::Refs,
+            LocalFsKind::ExFat,
+            LocalFsKind::Fat32,
+        ] {
             assert!(kind.supports_local_handle_delete());
+        }
+        for kind in [LocalFsKind::Ntfs, LocalFsKind::Refs] {
             assert!(kind.supports_local_link_delete());
         }
         for kind in [LocalFsKind::ExFat, LocalFsKind::Fat32, LocalFsKind::Other] {
-            assert!(!kind.supports_local_handle_delete());
             assert!(!kind.supports_local_link_delete());
         }
+        assert!(!LocalFsKind::Other.supports_local_handle_delete());
         assert!(LocalFsKind::Ntfs.supports_network_handle_delete());
         assert!(!LocalFsKind::Refs.supports_network_handle_delete());
         assert_eq!(LocalFsKind::Ntfs.canonical_name(), Some("NTFS"));

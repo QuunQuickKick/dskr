@@ -2,10 +2,12 @@
 
 ## 対象環境
 
-- Windows のハンドルベース削除（通常ファイル / 空フォルダ / リンク）は
-  **Windows 11 / ローカル NTFS とローカル ReFS** を対象とする。ローカル ReFS は
-  128-bit FileId を必須とする。Windows 10、ネットワーク上の ReFS、FAT / exFAT は
-  この経路の対象外。Windows 全般で安全に削除できるものではない。
+- Windows のハンドルベース削除（通常ファイル / 空フォルダ）は
+  **Windows 11 / ローカル NTFS / ReFS / exFAT / FAT32** を対象とする。ローカル
+  ReFS は 128-bit FileId を必須とし、exFAT / FAT32 は取得源付き 64-bit file index
+  を使う。リンク / ジャンクション削除はローカル NTFS / ReFS のみ対象。
+  Windows 10 とネットワーク上の ReFS / exFAT / FAT32 はこの経路の対象外。
+  Windows 全般で安全に削除できるものではない。
 - Windows のネットワーク共有（UNC / ネットワークドライブ）の通常削除は
   `--allow-delete` と `--allow-network-delete` を指定した TUI 専用操作で、
   SMB 共有でのみ検証済み。読み取り専用属性を観測できる共有では拒否し、
@@ -60,10 +62,12 @@
 
 ### Supported environment
 
-- Windows handle-based deletion (regular files / empty folders / links) applies
-  to **Windows 11 / local NTFS and local ReFS**. Local ReFS requires a 128-bit
-  FileId. Windows 10, network ReFS, and FAT / exFAT are out of scope for that
-  path. It is not a general Windows deletion guarantee.
+- Windows handle-based deletion (regular files / empty folders) applies to
+  **Windows 11 / local NTFS, ReFS, exFAT, and FAT32**. Local ReFS requires a
+  128-bit FileId; exFAT / FAT32 use the tagged 64-bit file index. Link / junction
+  deletion applies only to local NTFS and ReFS. Windows 10 and network
+  ReFS / exFAT / FAT32 are out of scope for that path. It is not a general
+  Windows deletion guarantee.
 - Normal deletion on Windows SMB shares (UNC / network drives) is TUI-only and
   requires both `--allow-delete` and `--allow-network-delete`. It was verified
   on SMB shares. Read-only handling is server-enforced: read-only items are

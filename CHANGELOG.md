@@ -23,6 +23,11 @@
   TUI ヘッダと text / Markdown / HTML レポートに表示し、JSON に `volume`
   オブジェクトを追加しました（`schema_version` 5）。ネットワークパスでは
   `volume` は `null` です。
+- Windows のローカル exFAT / FAT32 で、通常ファイルと空ディレクトリの
+  ハンドルベース削除に対応しました。取得源付き 64-bit file index (`WindowsFileIndex64`)
+  を同一ハンドルで再検証し、読み取り専用ボリューム・読み取り専用属性・
+  ハードリンク数・FS 種別を確認してから disposition を設定します。リンク削除は
+  ローカル NTFS / ReFS のみ、ネットワーク共有は NTFS のみのままです。
 
 ### 変更
 
@@ -70,6 +75,12 @@
   `PASS: 51 FAIL: 0 SKIP: 1` でファイル / 空フォルダ / 隠し項目 / システム属性 /
   ジャンクション / 再帰削除 / 読み取り専用ファイルを含む再帰削除とリンク先保持を
   確認しました。
+- ローカル exFAT / FAT32 のハンドルベース削除を VHDX で検証し、
+  `.\test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force` が
+  `PASS: 10 FAIL: 0 SKIP: 0` で成功しました。exFAT / FAT32 は各 22 テスト成功
+  （通常ファイル / 空ディレクトリ削除、親 ID 照合、走査 ID、読み取り専用属性拒否、
+  非空ディレクトリ拒否、誤 ID 拒否、TUI キー操作経路）。ボリュームルートの
+  FileId 不可によるスキップとリンク非対応は既知のとおりです。
 - 未検証: Windows 10、読み取り専用の ReFS ボリューム、他の ReFS クラスタサイズ、
   ReFS ブロッククローン、ネットワーク上の ReFS 共有の再検証。
 

@@ -403,20 +403,20 @@ TUI で `--allow-delete` を指定した場合、走査時に各ノードのフ�
 
 ### Windows 11 のハンドルベース削除
 
-Windows 11 のローカル NTFS / ReFS 上の通常ファイルは、`CreateFileW` で
-削除用ハンドルを開き、同じハンドルで以下を検証してから
+Windows 11 のローカル NTFS / ReFS / exFAT / FAT32 上の通常ファイルは、
+`CreateFileW` で削除用ハンドルを開き、同じハンドルで以下を検証してから
 `SetFileInformationByHandle(FileDispositionInfo)` を実行します。
 
 - 走査時と同じ取得源の FileId と一致: 128-bit `FILE_ID_INFO`
   (`WindowsFileId128`) または取得源付き 64-bit file index
   (`WindowsFileIndex64`)。ローカル ReFS は `WindowsFileId128` を必須とし、
-  64-bit のみの ID は拒否します
+  64-bit のみの ID は拒否します。exFAT / FAT32 は取得源付き 64-bit を使います
 - ディレクトリ属性がない
 - 再解析ポイント属性がない
 - `FILE_ATTRIBUTE_READONLY` がない
 - `nNumberOfLinks == 1`
-- ファイルシステム名がローカルでは `NTFS` または `ReFS`。ネットワークでは
-  `NTFS` のみ許可し、ネットワーク ReFS 共有は拒否します
+- ファイルシステム名がローカルでは `NTFS` / `ReFS` / `exFAT` / `FAT32`。ネットワークでは
+  `NTFS` のみ許可し、ネットワーク ReFS / exFAT / FAT32 共有は拒否します
 
 ハンドルは次の条件で開きます。
 
@@ -450,10 +450,11 @@ TOCTOU を完全には排除しません。
 
 通常ファイル経路は、ハードリンク、読み取り専用、リンク / 再解析ポイント、
 ディレクトリ、非対応ファイルシステムを対象外とします。ローカル ReFS は
-128-bit FileId 検証で対応します。FAT / exFAT とネットワーク ReFS は
-`UnsupportedFs` として拒否します。Windows 10 は未検証です。ローカルの空
-ディレクトリも NTFS / ReFS では同じハンドルで削除します。それ以外のローカル
-ファイルシステムと Windows 以外のリンクは従来の path-based 経路を維持します。
+128-bit FileId 検証、ローカル exFAT / FAT32 は取得源付き 64-bit file index で
+対応します。ネットワーク ReFS / exFAT / FAT32 は `UnsupportedFs` として拒否します。
+Windows 10 は未検証です。ローカルの空ディレクトリも NTFS / ReFS / exFAT / FAT32 では
+同じハンドルで削除します。それ以外のローカルファイルシステムと Windows 以外の
+リンクは従来の path-based 経路を維持します。
 UNC / ネットワーク NTFS 共有は `--allow-network-delete` 指定時だけ同じ
 ハンドル経路で検証します（§22 参照）。
 
@@ -792,14 +793,14 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   取得源や値が一致しない場合は拒否します。`FileIdInfo` を取得できない場合だけ
   従来の 64-bit を取得源付きフォールバックとして使います。
 - ハンドルベース削除の方針をパス基準で明示しました。
-  - ローカルパス: 通常ファイル・空ディレクトリ・リンク / 再解析ポイントで
-    `NTFS` と `ReFS` を許可する
+  - ローカルパス: 通常ファイル・空ディレクトリで `NTFS` / `ReFS` / `exFAT` /
+    `FAT32` を許可する。リンク / 再解析ポイントは `NTFS` / `ReFS` のみ許可する
   - ネットワークパス: `NTFS` のみ許可する (`--allow-network-delete` 指定時)。
-    ネットワーク ReFS は `UnsupportedFs` / `LinkUnsupportedFs` で拒否を維持する
+    ネットワーク ReFS / exFAT / FAT32 は `UnsupportedFs` / `LinkUnsupportedFs`
+    で拒否を維持する
   - ローカル ReFS は `WindowsFileId128` を必須とし、64-bit のみの ID は
-    `FileIdUnavailable` で拒否する
-  - exFAT / FAT32 の通常ファイル拒否と既存の path-based 空ディレクトリ経路は
-    変更しない
+    `FileIdUnavailable` で拒否する。ローカル exFAT / FAT32 は取得源付き
+    `WindowsFileIndex64` を使う
 - ローカル ReFS のリンク: ファイル / ディレクトリ symlink、切れた symlink、
   ジャンクションをリンク自身のハンドルで検証し、リンク先を開かずに削除します。
   未知の再解析タグ、READONLY のリンク、ハードリンク数が 1 でないリンク、
@@ -826,9 +827,12 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   (`probe` 含む)、および上記の実ボリュームテスト (`windows_fs` はローカル
   ReFS / NTFS で各 22 件)。ローカル FS 変更後の exFAT / FAT32 の VHDX 回帰も
   成功しました (`test-windows-fs.ps1 -FileSystems NTFS,exFAT,FAT32 -Force`:
-  `PASS: 10 FAIL: 0 SKIP: 0`)。exFAT / FAT32 のボリュームルートは FileId を
-  取得できないため、ルート事前検証テストはメッセージ付きでスキップし、
-  通常ファイル拒否・空ディレクトリ削除・割当・再帰削除は成功しました。
+  `PASS: 10 FAIL: 0 SKIP: 0`)。exFAT / FAT32 の `windows_fs` は各 22 テスト成功
+  でした (通常ファイル / 空ディレクトリのハンドル削除、親 ID・走査 ID 照合、
+  読み取り専用属性拒否、非空ディレクトリ拒否、誤 ID 拒否、TUI キー操作経路)。
+  ボリュームルートは FileId を取得できないためルート事前検証テストは
+  メッセージ付きでスキップし、リンク削除は非対応、読み取り専用ファイルを
+  含む再帰削除は既知の制限として失敗します。
 
 ## 24. ローカルボリューム情報（未リリース）
 
