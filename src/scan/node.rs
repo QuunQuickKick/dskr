@@ -179,6 +179,91 @@ impl NameArena {
     }
 }
 
+/// ノードの識別情報を配列へ記録する。`UNKNOWN` は記録しない。
+fn set_id_at(
+    ids: &mut Vec<FileId>,
+    id_links: &mut Vec<bool>,
+    idx: u32,
+    id: FileId,
+    link_like: bool,
+) {
+    if !id.is_known() {
+        return;
+    }
+    let i = idx as usize;
+    if i >= ids.len() {
+        ids.resize(i + 1, FileId::UNKNOWN);
+    }
+    if i >= id_links.len() {
+        id_links.resize(i + 1, false);
+    }
+    ids[i] = id;
+    id_links[i] = link_like;
+}
+
+/// 同じ親へ子をまとめて追加するためのバッチ。
+///
+/// 親の子リストはバッチの間だけ `Tree::children` から取り出して保持する。
+/// 子を 1 件追加するたびに `HashMap` を参照し直さないよう、バッチ内の
+/// 子ノード追加と ID 記録をこの型にまとめる。
+pub struct ChildBatch<'a> {
+    nodes: &'a mut Vec<Node>,
+    names: &'a mut NameArena,
+    children: &'a mut Vec<u32>,
+    ids: &'a mut Vec<FileId>,
+    id_links: &'a mut Vec<bool>,
+    parent: u32,
+    max_nodes: u64,
+}
+
+impl ChildBatch<'_> {
+    /// バッチ件数分のノード領域と子リスト容量をまとめて予約する。
+    pub fn reserve(&mut self, additional: usize) {
+        self.nodes.reserve(additional);
+        self.children.reserve(additional);
+    }
+
+    /// 子ノードを追加してインデックスを返す。
+    /// 容量上限超過時は親に `truncated` を立てて `None` を返す。
+    pub fn push(&mut self, name: &OsStr, mut node: Node) -> Option<u32> {
+        if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
+            self.nodes[self.parent as usize].truncated = true;
+            return None;
+        }
+        let Some(name_ref) = self.names.push(name) else {
+            self.nodes[self.parent as usize].truncated = true;
+            return None;
+        };
+        let idx = self.nodes.len() as u32;
+        node.name = name_ref;
+        self.nodes.push(node);
+        self.children.push(idx);
+        Some(idx)
+    }
+
+    /// ノードの識別情報を記録する。`UNKNOWN` は記録しない。
+    pub fn set_id(&mut self, idx: u32, id: FileId, link_like: bool) {
+        set_id_at(self.ids, self.id_links, idx, id, link_like);
+    }
+}
+
+/// `with_children_batch` の終了時に親の子リストを戻す。パニック時も戻す。
+struct ChildrenRestore<'a> {
+    children: &'a mut HashMap<u32, Vec<u32>>,
+    parent: u32,
+    existed: bool,
+    kids: Vec<u32>,
+}
+
+impl Drop for ChildrenRestore<'_> {
+    fn drop(&mut self) {
+        if self.existed || !self.kids.is_empty() {
+            let kids = std::mem::take(&mut self.kids);
+            self.children.insert(self.parent, kids);
+        }
+    }
+}
+
 /// アリーナ方式のツリーノード。インデックス (u32) で参照する。
 pub struct Node {
     name: NameRef,
@@ -329,18 +414,7 @@ impl Tree {
 
     /// ノードの識別情報を記録する。`UNKNOWN` は記録しない。
     pub fn set_id(&mut self, idx: u32, id: FileId, link_like: bool) {
-        if !id.is_known() {
-            return;
-        }
-        let i = idx as usize;
-        if i >= self.ids.len() {
-            self.ids.resize(i + 1, FileId::UNKNOWN);
-        }
-        if i >= self.id_links.len() {
-            self.id_links.resize(i + 1, false);
-        }
-        self.ids[i] = id;
-        self.id_links[i] = link_like;
+        set_id_at(&mut self.ids, &mut self.id_links, idx, id, link_like);
     }
 
     /// ノードの識別情報を返す。未収集・範囲外は `UNKNOWN`。
@@ -379,6 +453,51 @@ impl Tree {
     /// 保持したまま何度も再確保する。バッチ件数をまとめて予約する。
     pub fn reserve_children(&mut self, parent: u32, additional: usize) {
         self.children.entry(parent).or_default().reserve(additional);
+    }
+
+    /// 同じ親へ子ノードをまとめて追加する間、親の子リストを 1 回だけ
+    /// 取り出して `ChildBatch` として渡す。
+    ///
+    /// 子リストは `Self::children` から外し、バッチ終了時 (パニック時も
+    /// `Drop` で) 元の親へ戻す。途中で上限に達した場合も、それまでに
+    /// 追加した子は残したまま戻す。
+    pub fn with_children_batch<R>(
+        &mut self,
+        parent: u32,
+        max_nodes: u64,
+        f: impl FnOnce(&mut ChildBatch<'_>) -> R,
+    ) -> R {
+        let Tree {
+            nodes,
+            names,
+            children,
+            ids,
+            id_links,
+            ..
+        } = self;
+        let previous = children.remove(&parent);
+        let existed = previous.is_some();
+        let kids = previous.unwrap_or_default();
+        let mut restore = ChildrenRestore {
+            children,
+            parent,
+            existed,
+            kids,
+        };
+        let result = {
+            let mut batch = ChildBatch {
+                nodes,
+                names,
+                children: &mut restore.kids,
+                ids,
+                id_links,
+                parent,
+                max_nodes,
+            };
+            f(&mut batch)
+        };
+        drop(restore);
+        result
     }
 
     /// 子ノードを追加してそのインデックスを返す。容量上限超過時は親に
@@ -483,18 +602,21 @@ impl Tree {
     /// 逆順に走査して子の合計を親へ加算する。
     /// 子は必ず親より後のインデックスで作られるため、後ろから 1 回で足りる。
     pub fn aggregate(&mut self) {
-        for i in (0..self.nodes.len()).rev() {
+        let Tree {
+            nodes, children, ..
+        } = self;
+        for i in (0..nodes.len()).rev() {
             // 子を持つのはディレクトリだけなので、ファイルでは探索しない。
-            if self.nodes[i].kind != NodeKind::Dir {
+            if nodes[i].kind != NodeKind::Dir {
                 continue;
             }
             let key = i as u32;
-            let Some(children) = self.children.remove(&key) else {
+            let Some(kids) = children.get(&key) else {
                 continue;
             };
             let (mut ta, mut tl, mut fc, mut dc) = (0u64, 0u64, 0u64, 0u64);
-            for &c in &children {
-                let ch = &self.nodes[c as usize];
+            for &c in kids {
+                let ch = &nodes[c as usize];
                 ta = ta.saturating_add(ch.total_alloc);
                 tl = tl.saturating_add(ch.total_logical);
                 fc = fc.saturating_add(ch.file_count);
@@ -503,14 +625,11 @@ impl Tree {
                     dc = dc.saturating_add(1);
                 }
             }
-            {
-                let n = &mut self.nodes[i];
-                n.total_alloc = n.total_alloc.saturating_add(ta);
-                n.total_logical = n.total_logical.saturating_add(tl);
-                n.file_count = n.file_count.saturating_add(fc);
-                n.dir_count = n.dir_count.saturating_add(dc);
-            }
-            self.children.insert(key, children);
+            let n = &mut nodes[i];
+            n.total_alloc = n.total_alloc.saturating_add(ta);
+            n.total_logical = n.total_logical.saturating_add(tl);
+            n.file_count = n.file_count.saturating_add(fc);
+            n.dir_count = n.dir_count.saturating_add(dc);
         }
     }
 
@@ -717,5 +836,71 @@ mod tests {
         // detach しても祖先の集計は変化しない (中身を持たないため)。
         assert!(t.detach(b));
         assert_eq!(t.node(0).total_alloc, 10);
+    }
+
+    #[test]
+    fn children_batch_appends_to_existing_list_and_caps() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let existing = t
+            .push_child_capped(0, OsStr::new("old"), Node::file(0, 1, 1, 1, 0), 100)
+            .unwrap();
+        let id = FileId::unix(1, 2);
+        let mut added = Vec::new();
+        let complete = t.with_children_batch(0, 4, |batch| {
+            batch.reserve(3);
+            let a = batch
+                .push(OsStr::new("a"), Node::file(0, 1, 10, 10, 0))
+                .unwrap();
+            batch.set_id(a, id, false);
+            added.push(a);
+            let b = batch
+                .push(OsStr::new("b"), Node::file(0, 1, 20, 20, 0))
+                .unwrap();
+            added.push(b);
+            batch
+                .push(OsStr::new("c"), Node::file(0, 1, 30, 30, 0))
+                .is_some()
+        });
+        assert!(!complete);
+        assert_eq!(t.children(0), &[existing, added[0], added[1]]);
+        assert_eq!(t.name(added[0]), OsStr::new("a"));
+        assert_eq!(t.name(added[1]), OsStr::new("b"));
+        assert_eq!(t.id(added[0]), id);
+        assert_eq!(t.nodes.len(), 4);
+        assert!(t.node(0).truncated);
+    }
+
+    #[test]
+    fn children_batch_restores_parent_on_panic() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let old = t
+            .push_child_capped(0, OsStr::new("old"), Node::file(0, 1, 1, 1, 0), 100)
+            .unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            t.with_children_batch(0, 100, |batch| {
+                let new = batch
+                    .push(OsStr::new("new"), Node::file(0, 1, 2, 2, 0))
+                    .unwrap();
+                assert_eq!(new, old + 1);
+                panic!("injected panic inside batch");
+            });
+        }));
+        assert!(result.is_err());
+        assert_eq!(t.children(0), &[old, old + 1]);
+        assert_eq!(t.name(old + 1), OsStr::new("new"));
+    }
+
+    #[test]
+    fn children_batch_without_children_does_not_keep_empty_entry() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let complete = t.with_children_batch(0, 1, |batch| {
+            batch
+                .push(OsStr::new("a"), Node::file(0, 1, 1, 1, 0))
+                .is_some()
+        });
+        assert!(!complete);
+        assert!(t.children(0).is_empty());
+        assert!(t.node(0).truncated);
+        assert_eq!(t.nodes.len(), 1);
     }
 }

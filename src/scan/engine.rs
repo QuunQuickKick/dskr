@@ -1968,39 +1968,43 @@ impl Shared {
         probe::batch(batch.len());
         {
             let mut t = lock_tree(self);
-            t.reserve_nodes(batch.len());
-            t.reserve_children(parent, batch.len());
-            for (span, n, hardlink, identity, shared) in batch.drain(..) {
-                let name = names.get(span);
-                match self.push_locked(&mut t, parent, name, n) {
-                    Some(idx) => {
-                        if self.cfg.collect_identity() {
-                            if let Some(identity) = identity {
-                                if identity.id.is_known() {
-                                    t.set_id(idx, identity.id, identity.link_like);
+            let max_nodes = self.max_nodes();
+            let collect_identity = self.cfg.collect_identity();
+            t.with_children_batch(parent, max_nodes, |children_batch| {
+                children_batch.reserve(batch.len());
+                for (span, n, hardlink, identity, shared) in batch.drain(..) {
+                    let own_alloc = n.own_alloc;
+                    let name = names.get(span);
+                    match children_batch.push(name, n) {
+                        Some(idx) => {
+                            if collect_identity {
+                                if let Some(identity) = identity {
+                                    if identity.id.is_known() {
+                                        children_batch.set_id(idx, identity.id, identity.link_like);
+                                    }
                                 }
                             }
+                            if let Some(key) = hardlink {
+                                links.push((idx, key));
+                            }
+                            if let Some(shared) = shared {
+                                lock(&self.shared_records).push(SharedRecord {
+                                    node: idx,
+                                    own_alloc,
+                                    namespace: shared.namespace,
+                                    capability: shared.capability,
+                                    ranges: shared.ranges,
+                                    status: shared.status,
+                                });
+                            }
                         }
-                        if let Some(key) = hardlink {
-                            links.push((idx, key));
+                        None => {
+                            complete = false;
+                            break;
                         }
-                        if let Some(shared) = shared {
-                            lock(&self.shared_records).push(SharedRecord {
-                                node: idx,
-                                own_alloc: t.nodes[idx as usize].own_alloc,
-                                namespace: shared.namespace,
-                                capability: shared.capability,
-                                ranges: shared.ranges,
-                                status: shared.status,
-                            });
-                        }
-                    }
-                    None => {
-                        complete = false;
-                        break;
                     }
                 }
-            }
+            });
         }
         if !links.is_empty() {
             #[cfg(not(windows))]
@@ -2555,12 +2559,15 @@ impl Shared {
     }
 
     fn push_locked(&self, t: &mut Tree, parent: u32, name: &OsStr, n: Node) -> Option<u32> {
-        let max = if self.cfg.max_nodes == 0 {
+        t.push_child_capped(parent, name, n, self.max_nodes())
+    }
+
+    fn max_nodes(&self) -> u64 {
+        if self.cfg.max_nodes == 0 {
             u64::MAX
         } else {
             self.cfg.max_nodes
-        };
-        t.push_child_capped(parent, name, n, max)
+        }
     }
 
     fn mark_truncated(&self, node: u32) {
