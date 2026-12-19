@@ -1,5 +1,48 @@
 # Windows
 
+## 2026-12-19 - Track tree truncated flag incrementally
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache: 1,000,000 empty files (1,000 directories x 1,000), warm
+  cache
+- Privilege: standard user
+- dskr: branch `perf/tree-aggregate-dirs` (`8e7fad7`) baseline vs stacked
+  branch `perf/tree-truncated-flag` (`6e7f92b`)
+- Commands:
+  - `cargo test --release`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (15 interleaved runs;
+    baseline/new binaries built from the same host)
+  - Output comparison for `tree` on the 100,000-file fixture
+- Result:
+  - Tree scan median: baseline `124 ms` (`122-129 ms`) vs `122 ms`
+    (`120-138 ms`; mostly `120-124 ms` with three `133-138 ms` outliers),
+    about 1.6% faster.
+  - 100,000-file `tree` output matched byte-for-byte (SHA-256 identical).
+  - Rust tests passed: lib `410`, bin `6`, and all integration tests; clippy
+    with and without probe, fmt, and Linux target check passed.
+- Details:
+  - `Tree` now carries a monotonic `has_truncated` flag updated at every
+    truncation site: `push_child_capped`, `ChildBatch::push`, and
+    `Tree::mark_truncated` (used by the engine's `mark_truncated`).
+  - The scan engine uses `tree.is_truncated()` instead of
+    `tree.nodes.iter().any(|n| n.truncated)`, removing one full node-vector
+    scan per scan. `detach` leaves nodes in the tree, matching the previous
+    any-node semantics.
+  - Added assertions in truncation/cap tests for the cached flag.
+- Not run:
+  - Truncated-scan (`--max-depth` / `--max-nodes`) benchmark, non-empty
+    fixtures, cold-cache measurements, non-NTFS fixtures, or Linux / macOS
+    benchmarks (only Linux target compilation was checked).
+- Limitations:
+  - The measured wall-time reduction is about 2 ms on a 1,000,000-node scan.
+    Raw binaries and measurements are under `%TEMP%\dskr-perf` and are not
+    committed.
+
 ## 2026-12-19 - Aggregate only directory nodes with children
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
