@@ -21,7 +21,7 @@ use crate::timefmt::civil_from_days;
 pub const SCHEMA_VERSION: u32 = 5;
 
 /// JSON / CSV をまとめて書き出すバッファの目安サイズ。
-const REPORT_WRITE_CHUNK: usize = 64 * 1024;
+const REPORT_WRITE_CHUNK: usize = 256 * 1024;
 
 #[derive(Clone)]
 pub struct ReportMeta {
