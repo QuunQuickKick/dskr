@@ -264,8 +264,41 @@ pub fn write_json(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) -
 
 /// ノードの共通部分をバッファへ追加し、子を持つ場合は `children` 配列を
 /// 開く。戻り値が true のとき、呼び出し側が `]}` で閉じる必要がある。
+/// 直前に整形した mtime の JSON 数値列を保持する小さなキャッシュ。
+///
+/// 同じディレクトリ内のファイルは更新時刻が同じことが多く、連続する
+/// 同一値では整数整形を省略できる。
+#[derive(Default)]
+struct JsonMtimeCache {
+    last: Option<(i64, [u8; 20], usize)>,
+}
+
+impl JsonMtimeCache {
+    fn push(&mut self, buf: &mut Vec<u8>, mtime: i64) {
+        if mtime == 0 {
+            buf.extend_from_slice(b"null");
+            return;
+        }
+        if let Some((last, bytes, len)) = &self.last {
+            if *last == mtime {
+                buf.extend_from_slice(&bytes[..*len]);
+                return;
+            }
+        }
+        let start = buf.len();
+        push_i64(buf, mtime);
+        let len = buf.len() - start;
+        if len <= 20 {
+            let mut bytes = [0u8; 20];
+            bytes[..len].copy_from_slice(&buf[start..]);
+            self.last = Some((mtime, bytes, len));
+        }
+    }
+}
+
 fn append_json_node(
     buf: &mut Vec<u8>,
+    mtime_cache: &mut JsonMtimeCache,
     n: &crate::scan::node::Node,
     name: &std::ffi::OsStr,
     has_children: bool,
@@ -293,11 +326,7 @@ fn append_json_node(
                     push_u64(buf, n.total_logical);
                     buf.extend_from_slice(b",\"files\":1,\"dirs\":0,\"errors\":0,\"mtime\":");
                 }
-                if n.mtime == 0 {
-                    buf.extend_from_slice(b"null");
-                } else {
-                    push_i64(buf, n.mtime);
-                }
+                mtime_cache.push(buf, n.mtime);
                 buf.extend_from_slice(b",\"truncated\":false}");
                 return false;
             }
@@ -329,11 +358,7 @@ fn append_json_node(
     buf.extend_from_slice(b",\"mtime\":");
     // mtime 0 は取得できなかったことを表す (UI も "-" 表示)。
     // JSON では 1970年と誤認しないよう null にする。
-    if n.mtime == 0 {
-        buf.extend_from_slice(b"null");
-    } else {
-        push_i64(buf, n.mtime);
-    }
+    mtime_cache.push(buf, n.mtime);
     buf.extend_from_slice(b",\"truncated\":");
     buf.extend_from_slice(if n.truncated { b"true" } else { b"false" });
     if n.kind == NodeKind::Dir && has_children {
@@ -350,10 +375,12 @@ fn append_json_node(
 fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
     let mut stack: Vec<(u32, usize)> = Vec::new();
     let mut out = Vec::with_capacity(REPORT_WRITE_CHUNK);
+    let mut mtime_cache = JsonMtimeCache::default();
     let root = t.node(t.root);
     let root_has_children = root.kind == NodeKind::Dir && !t.children(t.root).is_empty();
     if append_json_node(
         &mut out,
+        &mut mtime_cache,
         root,
         t.name(t.root),
         root_has_children,
@@ -381,6 +408,7 @@ fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
             let has_children = node.kind == NodeKind::Dir && !t.children(child).is_empty();
             if append_json_node(
                 &mut out,
+                &mut mtime_cache,
                 node,
                 t.name(child),
                 has_children,
@@ -684,6 +712,27 @@ pub fn timestamp_slug() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_mtime_cache_matches_direct_formatting() {
+        let mut cache = JsonMtimeCache::default();
+        let mut actual = Vec::new();
+        let sequence = [10, 10, 0, 10, 20, 20, -1, -1, i64::MIN, i64::MIN, i64::MAX];
+        for mtime in sequence {
+            cache.push(&mut actual, mtime);
+            actual.push(b',');
+        }
+        let mut expected = Vec::new();
+        for mtime in sequence {
+            if mtime == 0 {
+                expected.extend_from_slice(b"null");
+            } else {
+                push_i64(&mut expected, mtime);
+            }
+            expected.push(b',');
+        }
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn json_escape() {
