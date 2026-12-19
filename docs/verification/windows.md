@@ -1,5 +1,49 @@
 # Windows
 
+## 2026-12-19 - Aggregate only directory nodes with children
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache: 1,000,000 empty files (1,000 directories x 1,000), warm
+  cache
+- Privilege: standard user
+- dskr: branch `pr/scan-hotpaths` (`b67d446`) baseline vs stacked branch
+  `perf/tree-aggregate-dirs` (`5dc72a8`)
+- Commands:
+  - `cargo test --release`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (11 interleaved runs;
+    baseline/new binaries built from the same host)
+- Result:
+  - Tree scan median: baseline `129 ms` (`128-137 ms`) vs `127 ms`
+    (`125-145 ms`; mostly `125-128 ms` with two `143/145 ms` outliers), about
+    1.6% faster.
+  - Rust tests passed: lib `410`, bin `6`, and all integration tests; clippy
+    with and without probe, fmt, and Linux target check passed.
+- Details:
+  - `Tree::aggregate` and `Tree::aggregate_shared_once` previously scanned
+    every node index in reverse and skipped non-directory nodes individually.
+  - Added `directory_indices_desc`, which collects only directory keys from
+    the `children` map and sorts them by descending node index. Parent nodes
+    always have smaller indices than their descendants, so one reverse pass
+    still aggregates children before parents.
+  - Removed the full `nodes` vector scan from both aggregation routines;
+    per-edge child summation, saturating arithmetic, and output values are
+    unchanged.
+- Not run:
+  - 100,000-file or non-empty fixtures, deep/wide trees with many more
+    directories, `--shared-blocks` aggregate benchmarks, cold-cache
+    measurements, non-NTFS fixtures, or Linux / macOS benchmarks (only Linux
+    target compilation was checked).
+- Limitations:
+  - The measured wall-time difference is small (about 2 ms on a 1,000,000
+    node scan); the saving scales with the number of file nodes relative to
+    directories. Raw binaries and measurements are under `%TEMP%\dskr-perf`
+    and are not committed.
+
 ## 2026-12-18 - Compact pending-node shared-block storage
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
