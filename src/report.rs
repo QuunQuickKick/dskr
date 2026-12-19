@@ -51,15 +51,17 @@ fn jstr(s: &str) -> String {
 }
 
 /// JSON 文字列をバッファへ確保せずに追加する。
+fn json_plain_byte(byte: u8) -> bool {
+    (0x20..0x7f).contains(&byte) && byte != b'"' && byte != b'\\'
+}
+
 fn push_json_str(buf: &mut Vec<u8>, s: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     buf.push(b'"');
     // 通常のファイル名・パスはエスケープ不要な ASCII なので、走査後に
     // まとめてコピーする。制御文字 (0x7f を含む) と引用符 / 逆斜線があれば
     // 従来の文字単位エスケープへフォールバックする。
-    if s.bytes()
-        .all(|b| (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\')
-    {
+    if s.bytes().all(json_plain_byte) {
         buf.extend_from_slice(s.as_bytes());
         buf.push(b'"');
         return;
@@ -269,6 +271,38 @@ fn append_json_node(
     has_children: bool,
     shared_once: Option<u64>,
 ) -> bool {
+    if n.kind == NodeKind::File
+        && n.file_count == 1
+        && n.dir_count == 0
+        && n.err_count == 0
+        && !n.truncated
+        && shared_once.is_none()
+    {
+        if let Some(name) = name.to_str() {
+            if name.bytes().all(json_plain_byte) {
+                buf.extend_from_slice(b"{\"name\":\"");
+                buf.extend_from_slice(name.as_bytes());
+                if n.total_alloc == 0 && n.total_logical == 0 {
+                    buf.extend_from_slice(
+                        b"\",\"type\":\"file\",\"allocated\":0,\"logical\":0,\"files\":1,\"dirs\":0,\"errors\":0,\"mtime\":",
+                    );
+                } else {
+                    buf.extend_from_slice(b"\",\"type\":\"file\",\"allocated\":");
+                    push_u64(buf, n.total_alloc);
+                    buf.extend_from_slice(b",\"logical\":");
+                    push_u64(buf, n.total_logical);
+                    buf.extend_from_slice(b",\"files\":1,\"dirs\":0,\"errors\":0,\"mtime\":");
+                }
+                if n.mtime == 0 {
+                    buf.extend_from_slice(b"null");
+                } else {
+                    push_i64(buf, n.mtime);
+                }
+                buf.extend_from_slice(b",\"truncated\":false}");
+                return false;
+            }
+        }
+    }
     buf.extend_from_slice(b"{\"name\":");
     push_json_os_str(buf, name);
     buf.extend_from_slice(b",\"type\":");
