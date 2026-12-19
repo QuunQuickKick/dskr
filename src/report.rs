@@ -454,6 +454,34 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
         b"path,is_dir,allocated,logical,file_count,dir_count,error_count,truncated,cancelled,scan_truncated,scan_errors,allocated_collected,scan_blocked,schema_version,shared_once,shared_blocks_exact,shared_blocks_baseline\n",
     );
     let tree = &outcome.tree;
+    // 行ごとに変化しない末尾列を、truncated の真偽別に 1 回だけ組み立てる。
+    let make_tail = |truncated: bool| {
+        let mut tail = Vec::with_capacity(48);
+        tail.push(b',');
+        push_bool(&mut tail, truncated);
+        tail.push(b',');
+        push_bool(&mut tail, meta.cancelled);
+        tail.push(b',');
+        push_bool(&mut tail, meta.truncated);
+        tail.push(b',');
+        push_u64(&mut tail, meta.errors);
+        tail.push(b',');
+        push_bool(&mut tail, meta.allocated_collected);
+        tail.push(b',');
+        push_u64(&mut tail, blocked);
+        tail.push(b',');
+        push_u64(&mut tail, u64::from(SCHEMA_VERSION));
+        tail.push(b',');
+        tail
+    };
+    let tails = [make_tail(false), make_tail(true)];
+    let shared = &tree.shared_blocks;
+    let mut shared_suffix = Vec::with_capacity(16);
+    shared_suffix.push(b',');
+    push_bool(&mut shared_suffix, shared.exact);
+    shared_suffix.push(b',');
+    push_bool(&mut shared_suffix, shared.baseline);
+    shared_suffix.push(b'\n');
     // パスは 1 本のバッファを使い回す。行ごとの join / 再確保を避ける。
     let mut path = tree.name(tree.root).to_string_lossy().into_owned();
     let formula = path.starts_with(['=', '+', '-', '@', '\t', '\r']);
@@ -465,11 +493,8 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
         &path,
         path_safe,
         formula,
-        meta.cancelled,
-        meta.truncated,
-        meta.errors,
-        meta.allocated_collected,
-        blocked,
+        &tails,
+        &shared_suffix,
     );
     if out.len() >= REPORT_WRITE_CHUNK {
         w.write_all(&out)?;
@@ -500,11 +525,8 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
                 &path,
                 path_safe,
                 formula,
-                meta.cancelled,
-                meta.truncated,
-                meta.errors,
-                meta.allocated_collected,
-                blocked,
+                &tails,
+                &shared_suffix,
             );
             if out.len() >= REPORT_WRITE_CHUNK {
                 w.write_all(&out)?;
@@ -538,11 +560,8 @@ fn append_csv_row(
     path: &str,
     path_safe: bool,
     formula: bool,
-    cancelled: bool,
-    scan_truncated: bool,
-    scan_errors: u64,
-    allocated_collected: bool,
-    scan_blocked: u64,
+    tails: &[Vec<u8>; 2],
+    shared_suffix: &[u8],
 ) {
     let n = &t.nodes[i as usize];
     let shared_once = t
@@ -550,7 +569,6 @@ fn append_csv_row(
         .as_ref()
         .and_then(|values| values.get(i as usize))
         .copied();
-    let shared = &t.shared_blocks;
 
     if path_safe {
         if formula {
@@ -560,8 +578,11 @@ fn append_csv_row(
     } else {
         push_csv_field(out, path);
     }
-    out.push(b',');
-    push_bool(out, n.kind == NodeKind::Dir);
+    out.extend_from_slice(if n.kind == NodeKind::Dir {
+        b",true" as &[u8]
+    } else {
+        b",false"
+    });
     out.push(b',');
     push_u64(out, n.total_alloc);
     out.push(b',');
@@ -572,29 +593,11 @@ fn append_csv_row(
     push_u64(out, n.dir_count);
     out.push(b',');
     push_u64(out, u64::from(n.err_count));
-    out.push(b',');
-    push_bool(out, n.truncated);
-    out.push(b',');
-    push_bool(out, cancelled);
-    out.push(b',');
-    push_bool(out, scan_truncated);
-    out.push(b',');
-    push_u64(out, scan_errors);
-    out.push(b',');
-    push_bool(out, allocated_collected);
-    out.push(b',');
-    push_u64(out, scan_blocked);
-    out.push(b',');
-    push_u64(out, u64::from(SCHEMA_VERSION));
-    out.push(b',');
+    out.extend_from_slice(&tails[usize::from(n.truncated)]);
     if let Some(value) = shared_once {
         push_u64(out, value);
     }
-    out.push(b',');
-    push_bool(out, shared.exact);
-    out.push(b',');
-    push_bool(out, shared.baseline);
-    out.push(b'\n');
+    out.extend_from_slice(shared_suffix);
 }
 
 /// UTC の ISO-8601 文字列。
