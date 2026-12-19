@@ -212,6 +212,7 @@ pub struct ChildBatch<'a> {
     children: &'a mut Vec<u32>,
     ids: &'a mut Vec<FileId>,
     id_links: &'a mut Vec<bool>,
+    has_truncated: &'a mut bool,
     parent: u32,
     max_nodes: u64,
 }
@@ -228,10 +229,12 @@ impl ChildBatch<'_> {
     pub fn push(&mut self, name: &OsStr, mut node: Node) -> Option<u32> {
         if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
             self.nodes[self.parent as usize].truncated = true;
+            *self.has_truncated = true;
             return None;
         }
         let Some(name_ref) = self.names.push(name) else {
             self.nodes[self.parent as usize].truncated = true;
+            *self.has_truncated = true;
             return None;
         };
         let idx = self.nodes.len() as u32;
@@ -381,6 +384,8 @@ pub struct Tree {
     pub shared_once: Option<Vec<u64>>,
     /// 共有範囲を持つノード。削除後の再スキャン判定に使う。
     pub shared_nodes: Vec<u32>,
+    /// いずれかのノードで truncated が立ったか。
+    has_truncated: bool,
 }
 
 impl Tree {
@@ -399,6 +404,7 @@ impl Tree {
             shared_blocks: crate::scan::shared::SharedBlockSummary::disabled(),
             shared_once: None,
             shared_nodes: Vec::new(),
+            has_truncated: false,
         }
     }
 
@@ -473,6 +479,7 @@ impl Tree {
             children,
             ids,
             id_links,
+            has_truncated,
             ..
         } = self;
         let previous = children.remove(&parent);
@@ -491,6 +498,7 @@ impl Tree {
                 children: &mut restore.kids,
                 ids,
                 id_links,
+                has_truncated,
                 parent,
                 max_nodes,
             };
@@ -515,10 +523,12 @@ impl Tree {
     ) -> Option<u32> {
         if self.nodes.len() as u64 >= max_nodes || self.nodes.len() >= u32::MAX as usize {
             self.nodes[parent as usize].truncated = true;
+            self.has_truncated = true;
             return None;
         }
         let Some(name_ref) = self.names.push(name) else {
             self.nodes[parent as usize].truncated = true;
+            self.has_truncated = true;
             return None;
         };
         let idx = self.nodes.len() as u32;
@@ -597,6 +607,17 @@ impl Tree {
             cur = n.parent;
         }
         true
+    }
+
+    /// いずれかのノードで truncated が立っているか。
+    pub fn is_truncated(&self) -> bool {
+        self.has_truncated
+    }
+
+    /// 指定ノードに truncated を立てる。
+    pub fn mark_truncated(&mut self, idx: u32) {
+        self.nodes[idx as usize].truncated = true;
+        self.has_truncated = true;
     }
 
     /// 子リストを持つディレクトリノードだけをノード番号の降順で集計する。
@@ -823,6 +844,7 @@ mod tests {
         let n2 = t.push_child_capped(0, OsStr::new("b"), Node::file(0, 1, 1, 1, 0), 2);
         assert!(n2.is_none());
         assert!(t.node(0).truncated);
+        assert!(t.is_truncated());
     }
 
     #[test]
@@ -910,6 +932,7 @@ mod tests {
         assert!(!complete);
         assert!(t.children(0).is_empty());
         assert!(t.node(0).truncated);
+        assert!(t.is_truncated());
         assert_eq!(t.nodes.len(), 1);
     }
 }

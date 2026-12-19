@@ -1137,7 +1137,7 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     );
     // max_depth だけでなく、max_nodes による打ち切りもノード単位で立つ。
     // 全体レポートの truncated に反映する。
-    let tree_truncated = tree.nodes.iter().any(|n| n.truncated);
+    let tree_truncated = tree.is_truncated();
     let errors = Arc::try_unwrap(shared.errors)
         .ok()
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
@@ -2658,7 +2658,7 @@ impl Shared {
     fn mark_truncated(&self, node: u32) {
         self.truncated.store(true, Ordering::Relaxed);
         let mut t = lock_tree(self);
-        t.nodes[node as usize].truncated = true;
+        t.mark_truncated(node);
     }
 
     fn record_error(&self, path: &Path, kind: ScanErrorKind, node: Option<u32>) {
