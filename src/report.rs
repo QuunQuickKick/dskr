@@ -375,6 +375,11 @@ fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
     Ok(())
 }
 
+/// CSV でクォート・制御文字置換が不要な印刷可能 ASCII バイトか。
+fn csv_plain_byte(byte: u8) -> bool {
+    (0x20..0x7f).contains(&byte) && byte != b',' && byte != b'"'
+}
+
 fn push_csv_field(buf: &mut Vec<u8>, s: &str) {
     // スプレッドシートの数式インジェクション対策:
     // 先頭が = + - @ タブ CR の場合は無害な接頭辞を付ける。
@@ -382,10 +387,7 @@ fn push_csv_field(buf: &mut Vec<u8>, s: &str) {
     // 通常のパスは制御文字も CSV の区切り / 引用符も含まない ASCII なので、
     // 走査してそのままコピーする。
     let bytes = s.as_bytes();
-    if bytes
-        .iter()
-        .all(|&b| (0x20..0x7f).contains(&b) && b != b',' && b != b'"')
-    {
+    if bytes.iter().all(|&b| csv_plain_byte(b)) {
         if formula {
             buf.push(b'\'');
         }
@@ -454,11 +456,15 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
     let tree = &outcome.tree;
     // パスは 1 本のバッファを使い回す。行ごとの join / 再確保を避ける。
     let mut path = tree.name(tree.root).to_string_lossy().into_owned();
+    let formula = path.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let mut path_safe = path.as_bytes().iter().all(|&b| csv_plain_byte(b));
     append_csv_row(
         &mut out,
         tree,
         tree.root,
         &path,
+        path_safe,
+        formula,
         meta.cancelled,
         meta.truncated,
         meta.errors,
@@ -470,25 +476,30 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
         out.clear();
     }
 
-    // 再帰せず preorder で出力する。(node, 次の子, このノードに入る前のパス長)
-    let mut stack: Vec<(u32, usize, usize)> = Vec::new();
+    // 再帰せず preorder で出力する。(node, 次の子, このノードに入る前のパス長,
+    // このノードに入る前のパスが CSV safe だったか)
+    let mut stack: Vec<(u32, usize, usize, bool)> = Vec::new();
     if !tree.children(tree.root).is_empty() {
-        stack.push((tree.root, 0, 0));
+        stack.push((tree.root, 0, 0, path_safe));
     }
-    while let Some(&(idx, next, parent_len)) = stack.last() {
+    while let Some(&(idx, next, parent_len, saved_safe)) = stack.last() {
         let children = tree.children(idx);
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("csv stack").1 += 1;
             let name = tree.name(child).to_string_lossy();
             let child_parent_len = path.len();
+            let parent_safe = path_safe;
             path.push(std::path::MAIN_SEPARATOR);
             path.push_str(name.as_ref());
+            path_safe = parent_safe && name.as_bytes().iter().all(|&b| csv_plain_byte(b));
             append_csv_row(
                 &mut out,
                 tree,
                 child,
                 &path,
+                path_safe,
+                formula,
                 meta.cancelled,
                 meta.truncated,
                 meta.errors,
@@ -502,13 +513,15 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
             // 子を持ち得るのはディレクトリだけ。空ディレクトリも積んで
             // 次の pop でパスを戻すため、ファイルでは子リストを参照しない。
             if tree.node(child).kind == NodeKind::Dir {
-                stack.push((child, 0, child_parent_len));
+                stack.push((child, 0, child_parent_len, parent_safe));
             } else {
                 path.truncate(child_parent_len);
+                path_safe = parent_safe;
             }
         } else {
             stack.pop();
             path.truncate(parent_len);
+            path_safe = saved_safe;
         }
     }
     if !out.is_empty() {
@@ -523,6 +536,8 @@ fn append_csv_row(
     t: &Tree,
     i: u32,
     path: &str,
+    path_safe: bool,
+    formula: bool,
     cancelled: bool,
     scan_truncated: bool,
     scan_errors: u64,
@@ -537,7 +552,14 @@ fn append_csv_row(
         .copied();
     let shared = &t.shared_blocks;
 
-    push_csv_field(out, path);
+    if path_safe {
+        if formula {
+            out.push(b'\'');
+        }
+        out.extend_from_slice(path.as_bytes());
+    } else {
+        push_csv_field(out, path);
+    }
     out.push(b',');
     push_bool(out, n.kind == NodeKind::Dir);
     out.push(b',');
