@@ -578,21 +578,33 @@ fn append_csv_row(
     } else {
         push_csv_field(out, path);
     }
-    out.extend_from_slice(if n.kind == NodeKind::Dir {
-        b",true" as &[u8]
+    if n.kind == NodeKind::File && n.file_count == 1 && n.dir_count == 0 && n.err_count == 0 {
+        if n.total_alloc == 0 && n.total_logical == 0 {
+            out.extend_from_slice(b",false,0,0,1,0,0");
+        } else {
+            out.extend_from_slice(b",false,");
+            push_u64(out, n.total_alloc);
+            out.push(b',');
+            push_u64(out, n.total_logical);
+            out.extend_from_slice(b",1,0,0");
+        }
     } else {
-        b",false"
-    });
-    out.push(b',');
-    push_u64(out, n.total_alloc);
-    out.push(b',');
-    push_u64(out, n.total_logical);
-    out.push(b',');
-    push_u64(out, n.file_count);
-    out.push(b',');
-    push_u64(out, n.dir_count);
-    out.push(b',');
-    push_u64(out, u64::from(n.err_count));
+        out.extend_from_slice(if n.kind == NodeKind::Dir {
+            b",true" as &[u8]
+        } else {
+            b",false"
+        });
+        out.push(b',');
+        push_u64(out, n.total_alloc);
+        out.push(b',');
+        push_u64(out, n.total_logical);
+        out.push(b',');
+        push_u64(out, n.file_count);
+        out.push(b',');
+        push_u64(out, n.dir_count);
+        out.push(b',');
+        push_u64(out, u64::from(n.err_count));
+    }
     out.extend_from_slice(&tails[usize::from(n.truncated)]);
     if let Some(value) = shared_once {
         push_u64(out, value);
