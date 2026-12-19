@@ -599,18 +599,13 @@ impl Tree {
         true
     }
 
-    /// 逆順に走査して子の合計を親へ加算する。
-    /// 子は必ず親より後のインデックスで作られるため、後ろから 1 回で足りる。
+    /// 子リストを持つディレクトリノードだけをノード番号の降順で集計する。
+    /// 子は必ず親より後のインデックスなので、後ろから 1 回で足りる。
     pub fn aggregate(&mut self) {
         let Tree {
             nodes, children, ..
         } = self;
-        for i in (0..nodes.len()).rev() {
-            // 子を持つのはディレクトリだけなので、ファイルでは探索しない。
-            if nodes[i].kind != NodeKind::Dir {
-                continue;
-            }
-            let key = i as u32;
+        for key in directory_indices_desc(nodes, children) {
             let Some(kids) = children.get(&key) else {
                 continue;
             };
@@ -625,7 +620,7 @@ impl Tree {
                     dc = dc.saturating_add(1);
                 }
             }
-            let n = &mut nodes[i];
+            let n = &mut nodes[key as usize];
             n.total_alloc = n.total_alloc.saturating_add(ta);
             n.total_logical = n.total_logical.saturating_add(tl);
             n.file_count = n.file_count.saturating_add(fc);
@@ -644,11 +639,7 @@ impl Tree {
         let Some(values) = shared_once.as_mut() else {
             return;
         };
-        for i in (0..nodes.len()).rev() {
-            if nodes[i].kind != NodeKind::Dir {
-                continue;
-            }
-            let key = i as u32;
+        for key in directory_indices_desc(nodes, children) {
             let Some(kids) = children.get(&key) else {
                 continue;
             };
@@ -656,9 +647,27 @@ impl Tree {
             for &child in kids {
                 sum = sum.saturating_add(values[child as usize]);
             }
-            values[i] = values[i].saturating_add(sum);
+            values[key as usize] = values[key as usize].saturating_add(sum);
         }
     }
+}
+
+/// 子リストを持つディレクトリノードの一覧を、ノード番号の降順で返す。
+///
+/// 走査木は親が子より小さい番号なので、降順なら子の集計後に親を処理できる。
+/// ファイルノードを 1 件ずつ確認する全体走査を避ける。
+fn directory_indices_desc(nodes: &[Node], children: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
+    let mut dirs: Vec<u32> = children
+        .keys()
+        .copied()
+        .filter(|&idx| {
+            nodes
+                .get(idx as usize)
+                .is_some_and(|node| node.kind == NodeKind::Dir)
+        })
+        .collect();
+    dirs.sort_unstable_by(|a, b| b.cmp(a));
+    dirs
 }
 
 #[cfg(test)]
