@@ -734,6 +734,10 @@ impl BatchNames {
         self.bytes.get(start..end).unwrap_or(&[])
     }
 
+    fn all(&self) -> &[u8] {
+        &self.bytes
+    }
+
     fn len(&self) -> usize {
         self.bytes.len()
     }
@@ -2086,10 +2090,11 @@ impl Shared {
             let collect_identity = self.cfg.collect_identity();
             t.with_children_batch(parent, max_nodes, |children_batch| {
                 children_batch.reserve(batch.len());
+                children_batch.begin_name_batch(names.all());
                 for (span, n, hardlink, identity, shared) in batch.drain(..) {
                     let own_alloc = n.own_alloc;
                     let name = names.bytes(span);
-                    match children_batch.push_bytes(name, n) {
+                    match children_batch.push_batch_item(span.start, name, n) {
                         Some(idx) => {
                             if collect_identity {
                                 if let Some(identity) = identity {

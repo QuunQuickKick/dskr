@@ -150,6 +150,31 @@ impl NameArena {
         self.push_bytes(name.as_encoded_bytes())
     }
 
+    /// バッチ全体の名前バイト列を 1 チャンクへまとめて追加し、
+    /// 書き込み開始位置 (チャンク, オフセット) を返す。
+    fn append_batch(&mut self, bytes: &[u8]) -> Option<(u16, u32)> {
+        if bytes.len() > NAME_CHUNK_BYTES {
+            return None;
+        }
+        let need_chunk = self
+            .chunks
+            .last()
+            .is_none_or(|c| c.len() + bytes.len() > NAME_CHUNK_BYTES);
+        if need_chunk {
+            if self.chunks.len() >= MAX_NAME_CHUNKS {
+                return None;
+            }
+            self.chunks.push(Vec::with_capacity(NAME_CHUNK_BYTES));
+        }
+        let chunk = self.chunks.len() - 1;
+        let offset = self.chunks[chunk].len();
+        if offset > u32::MAX as usize {
+            return None;
+        }
+        self.chunks[chunk].extend_from_slice(bytes);
+        Some((chunk as u16, offset as u32))
+    }
+
     /// エンコード済みの名前バイト列を格納して参照を返す。
     fn push_bytes(&mut self, bytes: &[u8]) -> Option<NameRef> {
         if bytes.len() > u32::MAX as usize {
@@ -231,6 +256,9 @@ pub struct ChildBatch<'a> {
     /// 名前アリーナ末尾のチャンクと書き込み位置。バッチ内では他の書き込みが
     /// ないため、チャンク境界の確認を 1 回の長さ比較に省略できる。
     name_cursor: Option<(u16, u32)>,
+    /// バッチ名前一括追加の開始位置。設定中は名前を追加済み領域の
+    /// 相対位置で参照する。
+    name_batch: Option<(u16, u32)>,
     /// バッチ内の非ディレクトリ子の集計。Drop で親へ 1 回だけ加算する。
     sum_alloc: u64,
     sum_logical: u64,
@@ -253,6 +281,23 @@ impl Drop for ChildBatch<'_> {
 }
 
 impl ChildBatch<'_> {
+    /// 名前バイト列をまとめてアリーナへ追加し、バッチ内の相対位置参照を
+    /// 使えるようにする。1 チャンクに収まらない場合は false。
+    pub(crate) fn begin_name_batch(&mut self, bytes: &[u8]) -> bool {
+        self.name_batch = None;
+        if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
+            return false;
+        }
+        match self.names.append_batch(bytes) {
+            Some((chunk_index, offset)) => {
+                self.name_batch = Some((chunk_index, offset));
+                self.name_cursor = self.names.last_cursor();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// 子リスト容量をまとめて予約する。
     pub fn reserve(&mut self, additional: usize) {
         self.children.reserve(additional);
@@ -269,11 +314,60 @@ impl ChildBatch<'_> {
     /// `bytes` は `OsStr::as_encoded_bytes()` の結果であること。
     pub(crate) fn push_bytes(&mut self, bytes: &[u8], mut node: Node) -> Option<u32> {
         if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
-            self.nodes[self.parent as usize].truncated = true;
-            *self.has_truncated = true;
+            self.mark_truncated();
             return None;
         }
-        let name_ref = match self.name_cursor {
+        let Some(name_ref) = self.write_name(bytes) else {
+            self.mark_truncated();
+            return None;
+        };
+        node.name = name_ref;
+        self.finish_push(node)
+    }
+
+    /// `begin_name_batch` で追加済みの名前領域を `start` から参照して
+    /// 子ノードを追加する。
+    pub(crate) fn push_batch_item(
+        &mut self,
+        start: u32,
+        bytes: &[u8],
+        mut node: Node,
+    ) -> Option<u32> {
+        if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
+            self.mark_truncated();
+            return None;
+        }
+        let name_ref = match self.name_batch {
+            Some((chunk_index, base)) => {
+                let Some(offset) = base.checked_add(start) else {
+                    self.mark_truncated();
+                    return None;
+                };
+                NameRef {
+                    offset,
+                    len: bytes.len() as u32,
+                    chunk: chunk_index,
+                }
+            }
+            None => {
+                let Some(name_ref) = self.write_name(bytes) else {
+                    self.mark_truncated();
+                    return None;
+                };
+                name_ref
+            }
+        };
+        node.name = name_ref;
+        self.finish_push(node)
+    }
+
+    fn mark_truncated(&mut self) {
+        self.nodes[self.parent as usize].truncated = true;
+        *self.has_truncated = true;
+    }
+
+    fn write_name(&mut self, bytes: &[u8]) -> Option<NameRef> {
+        match self.name_cursor {
             Some((chunk_index, offset))
                 if bytes.len() <= NAME_CHUNK_BYTES
                     && (offset as usize) + bytes.len() <= NAME_CHUNK_BYTES =>
@@ -283,26 +377,22 @@ impl ChildBatch<'_> {
                 chunk.extend_from_slice(bytes);
                 let len = bytes.len() as u32;
                 self.name_cursor = Some((chunk_index, offset + len));
-                NameRef {
+                Some(NameRef {
                     offset,
                     len,
                     chunk: chunk_index,
-                }
+                })
             }
-            _ => match self.names.push_bytes(bytes) {
-                Some(name_ref) => {
-                    self.name_cursor = self.names.last_cursor();
-                    name_ref
-                }
-                None => {
-                    self.nodes[self.parent as usize].truncated = true;
-                    *self.has_truncated = true;
-                    return None;
-                }
-            },
-        };
+            _ => {
+                let name_ref = self.names.push_bytes(bytes)?;
+                self.name_cursor = self.names.last_cursor();
+                Some(name_ref)
+            }
+        }
+    }
+
+    fn finish_push(&mut self, node: Node) -> Option<u32> {
         let idx = self.nodes.len() as u32;
-        node.name = name_ref;
         if node.kind == NodeKind::Dir {
             self.nodes.push(node);
             self.dir_indices.push(idx);
@@ -650,6 +740,7 @@ impl Tree {
                 parent,
                 max_nodes,
                 name_cursor,
+                name_batch: None,
                 sum_alloc: 0,
                 sum_logical: 0,
                 sum_files: 0,
@@ -965,6 +1056,31 @@ mod tests {
         assert_eq!(t.name(1), OsStr::new("alpha"));
         assert_eq!(t.name(2), OsStr::new(&long));
         assert_eq!(t.name(3), OsStr::new("omega"));
+    }
+
+    #[test]
+    fn children_batch_bulk_names_preserves_offsets_and_falls_back() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let complete = t.with_children_batch(0, 100, |batch| {
+            assert!(batch.begin_name_batch(b"alphabeta"));
+            let a = batch
+                .push_batch_item(0, b"alpha", Node::file(0, 1, 1, 1, 0))
+                .unwrap();
+            let b = batch
+                .push_batch_item(5, b"beta", Node::file(0, 1, 2, 2, 0))
+                .unwrap();
+            let huge = vec![b'x'; NAME_CHUNK_BYTES + 1];
+            assert!(!batch.begin_name_batch(&huge));
+            let c = batch
+                .push_batch_item(0, b"gamma", Node::file(0, 1, 3, 3, 0))
+                .unwrap();
+            let _ = (a, b, c);
+            true
+        });
+        assert!(complete);
+        assert_eq!(t.name(1), OsStr::new("alpha"));
+        assert_eq!(t.name(2), OsStr::new("beta"));
+        assert_eq!(t.name(3), OsStr::new("gamma"));
     }
 
     #[test]
