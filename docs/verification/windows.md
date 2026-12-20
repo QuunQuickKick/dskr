@@ -1,5 +1,56 @@
 # Windows
 
+## 2026-12-21 - Preallocate display paths for list outputs
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/tree-size-format` (`5d28a10`) baseline vs integrated
+  `perf/output-path-prealloc` (`72801ed`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <report|flat> --top 0 ...`
+    and Markdown / HTML `--depth 0 --top 0` (7 interleaved runs each)
+  - output comparisons for report, flat, Markdown, and HTML
+- Result:
+  - `report --top 0`: median `79.35 -> 72.68 ms` (`8.4%` faster).
+  - `flat --top 0`: `76.82 -> 70.33 ms` (`8.5%` faster).
+  - Markdown `--depth 0 --top 0`: `87.78 -> 81.09 ms` (`7.6%` faster).
+  - HTML `--depth 0 --top 0`: `81.61 -> 73.13 ms` (`10.4%` faster).
+  - Output equivalence: flat output byte-identical; report and Markdown
+    differed only in generated-timestamp lines; HTML differed only in
+    timestamp / scan-metadata line.
+  - Tests passed both without and with `probe` (lib `422`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - `display_path` previously started from an empty `String` and appended the
+    root then each path component, causing per-path growth/reallocation for
+    long roots.
+  - It now computes the required capacity from the trimmed root and
+    component lengths up front, writes the root once, and preserves the
+    exact same separators and output text.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement applies to list outputs that build full display paths
+    (report, flat, Markdown, HTML); JSON / CSV tree traversal does not use
+    this path builder. Values are single-host warm cache including process
+    startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Avoid size-format allocations in tree rows
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
