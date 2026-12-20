@@ -2530,6 +2530,34 @@ impl Shared {
         let limits = SharedBlockLimits::default();
         let collected =
             windows::collect_shared_file(path, md, own_alloc, limits.max_ranges_per_file);
+        Some(self.finish_shared_collected(collected, limits))
+    }
+
+    #[cfg(windows)]
+    fn collect_shared_with_open(
+        &self,
+        path: &Path,
+        md: &Metadata,
+        own_alloc: u64,
+        file: &mut platform::OpenedMetadataFile,
+    ) -> Box<PendingShared> {
+        let limits = SharedBlockLimits::default();
+        let collected = windows::collect_shared_file_with_open(
+            path,
+            md,
+            own_alloc,
+            limits.max_ranges_per_file,
+            file,
+        );
+        self.finish_shared_collected(collected, limits)
+    }
+
+    #[cfg(windows)]
+    fn finish_shared_collected(
+        &self,
+        collected: windows::WindowsCollected,
+        limits: SharedBlockLimits,
+    ) -> Box<PendingShared> {
         let mut ranges = collected.ranges;
         let mut status = collected.status;
         if !ranges.is_empty() {
@@ -2543,12 +2571,12 @@ impl Shared {
                 status = Some(SharedBlockStatus::ResourceLimitExceeded);
             }
         }
-        Some(Box::new(PendingShared {
+        Box::new(PendingShared {
             namespace: collected.namespace,
             capability: collected.capability,
             ranges,
             status,
-        }))
+        })
     }
 
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -2784,6 +2812,35 @@ impl Shared {
         // リンク自身の ID (id_override) は親スコープで決まるが、リンク先の
         // ファイル ID はリンク先のスコープでのみ収集する。
         let collect_own_identity = self.cfg.collect_identity() && identity_allowed;
+        #[cfg(windows)]
+        let (info, shared_handle) = if self.cfg.shared_blocks {
+            platform::file_size_info_with_open(
+                md,
+                path,
+                collect_alloc,
+                self.want_hardlink(),
+                collect_own_identity,
+                |info, file| {
+                    if info.alloc > 0 && info.alloc_exact {
+                        Some(self.collect_shared_with_open(path, md, info.alloc, file))
+                    } else {
+                        None
+                    }
+                },
+            )
+        } else {
+            (
+                platform::file_size_info(
+                    md,
+                    path,
+                    collect_alloc,
+                    self.want_hardlink(),
+                    collect_own_identity,
+                ),
+                None,
+            )
+        };
+        #[cfg(not(windows))]
         let info = platform::file_size_info(
             md,
             path,
@@ -2834,7 +2891,17 @@ impl Shared {
             None
         };
         let shared = if self.cfg.shared_blocks && own_alloc > 0 && info.alloc_exact {
-            self.collect_shared(path, md, own_alloc)
+            #[cfg(windows)]
+            {
+                match shared_handle {
+                    Some(shared) => shared,
+                    None => self.collect_shared(path, md, own_alloc),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                self.collect_shared(path, md, own_alloc)
+            }
         } else if self.cfg.shared_blocks && !info.alloc_exact {
             self.record_shared_status(SharedBlockStatus::AllocatedUnavailable);
             None

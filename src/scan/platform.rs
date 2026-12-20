@@ -13,6 +13,8 @@ use crate::cli::IoPriority;
 use crate::cli::IoPriority;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::HANDLE;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION;
 
 /// ローカルファイルシステムの種別。
 ///
@@ -297,19 +299,55 @@ fn merged_handle_disabled() -> bool {
     *DISABLED.get_or_init(|| std::env::var_os("DSKR_NO_MERGED_HANDLE").is_some())
 }
 
+/// Windows のメタデータ取得用に開いたハンドル。
+///
+/// `file_size_info` と共有ブロック収集で同じハンドルを再利用できるよう、
+/// 取得済みの `BY_HANDLE_FILE_INFORMATION` もキャッシュする。
 #[cfg(windows)]
-fn file_size_info_by_handle(
-    md: &Metadata,
-    path: &Path,
-    want_alloc: bool,
-    want_hardlink: bool,
-    want_identity: bool,
-) -> Option<FileSizeInfo> {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+pub(crate) struct OpenedMetadataFile {
+    handle: HANDLE,
+    file_info: Option<BY_HANDLE_FILE_INFORMATION>,
+}
+
+#[cfg(windows)]
+impl OpenedMetadataFile {
+    pub(crate) fn handle(&self) -> HANDLE {
+        self.handle
+    }
+
+    pub(crate) fn file_info(&mut self) -> Option<&BY_HANDLE_FILE_INFORMATION> {
+        if self.file_info.is_none() {
+            use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            let ok = unsafe { GetFileInformationByHandle(self.handle, &mut info) };
+            if ok == 0 || info.dwVolumeSerialNumber == 0 {
+                return None;
+            }
+            self.file_info = Some(info);
+        }
+        self.file_info.as_ref()
+    }
+}
+
+#[cfg(windows)]
+impl Drop for OpenedMetadataFile {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+
+        unsafe {
+            let _ = CloseHandle(self.handle);
+        }
+    }
+}
+
+/// 属性問い合わせ用のハンドルを 1 つ開く。
+#[cfg(windows)]
+fn open_metadata_file(path: &Path) -> Option<OpenedMetadataFile> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_EXISTING,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
 
     // 属性問い合わせのみ。FILE_READ_ATTRIBUTES はデータ読み出しを含まないため
@@ -329,46 +367,44 @@ fn file_size_info_by_handle(
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
         return None;
     }
+    Some(OpenedMetadataFile {
+        handle,
+        file_info: None,
+    })
+}
 
+#[cfg(windows)]
+fn file_size_info_from_open(
+    md: &Metadata,
+    file: &mut OpenedMetadataFile,
+    want_alloc: bool,
+    want_hardlink: bool,
+    want_identity: bool,
+) -> Option<FileSizeInfo> {
     let mut hardlink = None;
     let mut id = None;
     let mut volume_serial = None;
     if want_hardlink || want_identity {
-        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-        let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
-        if ok == 0 || info.dwVolumeSerialNumber == 0 {
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            return None;
-        }
-        volume_serial = Some(info.dwVolumeSerialNumber as u64);
+        let info = *file.file_info()?;
+        let volume = info.dwVolumeSerialNumber as u64;
         let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
         if index == 0 {
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
             return None;
         }
+        volume_serial = Some(volume);
         if want_identity {
             // 128 ビット FileId を優先し、取得できない場合だけ 64 ビットへ
             // フォールバックする。取得源は FileId に保持する。
-            id = file_id_128_from_handle(handle)
+            id = file_id_128_from_handle(file.handle)
                 .ok()
                 .or_else(|| file_id_64_from_info(&info));
         }
         // リンク数 1 のファイルは重複排除の対象外。
         if want_hardlink && info.nNumberOfLinks > 1 {
-            let volume = info.dwVolumeSerialNumber as u64;
-            let key_index = if volume_fs_kind(handle, volume) == Some(LocalFsKind::Refs) {
-                match file_id_128_from_handle(handle) {
+            let key_index = if volume_fs_kind(file.handle, volume) == Some(LocalFsKind::Refs) {
+                match file_id_128_from_handle(file.handle) {
                     Ok(id) => id.index,
-                    Err(_) => {
-                        unsafe {
-                            let _ = CloseHandle(handle);
-                        }
-                        return None;
-                    }
+                    Err(_) => return None,
                 }
             } else {
                 index as u128
@@ -380,16 +416,8 @@ fn file_size_info_by_handle(
     let mut alloc = md.len();
     let mut alloc_exact = false;
     if want_alloc {
-        let a = allocation_size_from_handle(handle, volume_serial, md.len());
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
-        alloc = a?;
+        alloc = allocation_size_from_handle(file.handle, volume_serial, md.len())?;
         alloc_exact = true;
-    } else {
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
     }
 
     Some(FileSizeInfo {
@@ -398,6 +426,57 @@ fn file_size_info_by_handle(
         hardlink,
         id,
     })
+}
+
+#[cfg(windows)]
+fn file_size_info_by_handle(
+    md: &Metadata,
+    path: &Path,
+    want_alloc: bool,
+    want_hardlink: bool,
+    want_identity: bool,
+) -> Option<FileSizeInfo> {
+    let mut file = open_metadata_file(path)?;
+    file_size_info_from_open(md, &mut file, want_alloc, want_hardlink, want_identity)
+}
+
+/// Windows: 1 回のハンドルオープンで `FileSizeInfo` を取得し、同じハンドルを
+/// `with_open` に渡す。統合ハンドル経路が使えない場合は従来のフォールバックを
+/// 返し、第 2 要素を `None` にして呼び出し側に別ハンドル経路を使わせる。
+#[cfg(windows)]
+pub(crate) fn file_size_info_with_open<T>(
+    md: &Metadata,
+    path: &Path,
+    want_alloc: bool,
+    want_hardlink: bool,
+    want_identity: bool,
+    with_open: impl FnOnce(&FileSizeInfo, &mut OpenedMetadataFile) -> T,
+) -> (FileSizeInfo, Option<T>) {
+    if !want_alloc && !want_hardlink && !want_identity {
+        return (
+            FileSizeInfo {
+                alloc: md.len(),
+                alloc_exact: false,
+                hardlink: None,
+                id: None,
+            },
+            None,
+        );
+    }
+    if !merged_handle_disabled() {
+        if let Some(mut file) = open_metadata_file(path) {
+            if let Some(info) =
+                file_size_info_from_open(md, &mut file, want_alloc, want_hardlink, want_identity)
+            {
+                let value = with_open(&info, &mut file);
+                return (info, Some(value));
+            }
+        }
+    }
+    (
+        fallback_size_info(md, path, want_alloc, want_hardlink, want_identity),
+        None,
+    )
 }
 
 #[cfg(windows)]
