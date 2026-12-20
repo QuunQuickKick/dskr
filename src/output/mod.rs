@@ -466,7 +466,7 @@ pub(crate) fn collect_top_sorted(
         }
         let node = tree.node(idx);
         let size = node_size(tree, idx, metric);
-        let files = node.file_count;
+        let files = u64::from(node.file_count);
         let mtime = node.mtime;
         let kind = node.kind;
         let full = heap.len() >= top;

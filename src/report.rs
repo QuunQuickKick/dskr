@@ -661,9 +661,9 @@ fn append_csv_row(
         out.push(b',');
         push_u64(out, n.total_logical);
         out.push(b',');
-        push_u64(out, n.file_count);
+        push_u64(out, u64::from(n.file_count));
         out.push(b',');
-        push_u64(out, n.dir_count);
+        push_u64(out, u64::from(n.dir_count));
         out.push(b',');
         push_u64(out, u64::from(n.err_count));
     }
