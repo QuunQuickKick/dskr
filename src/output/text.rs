@@ -329,7 +329,7 @@ fn render_children(
         let is_last = i + 1 == shown && shown == total_kids;
         let connector = if is_last { last } else { branch };
         let node = tree.node(idx);
-        let name = display_name(node, tree.name(idx), opts.locale);
+        let name_os = tree.name(idx);
         let size = opts.metric(tree, idx);
         let pct = percent(size, total);
         let kind_color = match node.kind {
@@ -337,17 +337,17 @@ fn render_children(
             NodeKind::Other | NodeKind::Blocked => "2",
             NodeKind::File => "0",
         };
-        let label = if color {
-            ansi(&name, kind_color, true)
-        } else {
-            name
-        };
-        let _ = write!(
-            out,
-            "{prefix}{connector}{label}  {:>10}  {:>5.1}%",
-            human_bytes(opts, size),
-            pct
-        );
+        let _ = write!(out, "{prefix}{connector}");
+        if color {
+            out.push_str("\x1b[");
+            out.push_str(kind_color);
+            out.push('m');
+        }
+        push_display_name(out, node, name_os, opts.locale);
+        if color {
+            out.push_str("\x1b[0m");
+        }
+        let _ = write!(out, "  {:>10}  {:>5.1}%", human_bytes(opts, size), pct);
         if node.kind == NodeKind::Dir {
             let unit = match opts.locale {
                 crate::locale::Locale::Ja => "ファイル",
@@ -368,20 +368,20 @@ fn render_children(
     }
 }
 
-fn display_name(
+fn push_display_name(
+    out: &mut String,
     node: &crate::scan::node::Node,
     name: &std::ffi::OsStr,
     locale: crate::locale::Locale,
-) -> String {
-    let mut name = sanitize(&name.to_string_lossy());
+) {
+    crate::format::push_sanitized_display(out, &name.to_string_lossy());
     match node.kind {
-        NodeKind::Dir => name.push('/'),
-        NodeKind::Other => name.push_str(" (link)"),
-        NodeKind::Blocked => name.push_str(match locale {
+        NodeKind::Dir => out.push('/'),
+        NodeKind::Other => out.push_str(" (link)"),
+        NodeKind::Blocked => out.push_str(match locale {
             crate::locale::Locale::Ja => " (対象外)",
             crate::locale::Locale::En => " (skipped)",
         }),
         NodeKind::File => {}
     }
-    name
 }

@@ -201,6 +201,12 @@ pub(crate) fn ellipsis(max: usize) -> &'static str {
 /// 併せて双方向制御文字 (RTL 上書き等) を除去し、表示偽装を防ぐ。
 pub fn sanitize_display(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
+    push_sanitized_display(&mut out, s);
+    out
+}
+
+/// `sanitize_display` と同じ無害化を既存の `String` へ追記する。
+pub(crate) fn push_sanitized_display(out: &mut String, s: &str) {
     for c in s.chars() {
         // Unicode の行区切り (U+2028/U+2029) は端末によって改行として
         // 描画され、TUI の行構造を壊すため制御文字と同じ扱いにする。
@@ -214,7 +220,6 @@ pub fn sanitize_display(s: &str) -> String {
         }
         out.push(c);
     }
-    out
 }
 
 fn is_bidi_control(c: char) -> bool {
