@@ -155,15 +155,25 @@ pub(crate) fn write_report(
     if dirs.is_empty() {
         writeln!(w, "  {}", t.none)?;
     }
+    let mut line = String::with_capacity(256);
+    let mut size_buf = String::with_capacity(24);
+    let mut count_buf = String::with_capacity(24);
     for e in &dirs {
-        writeln!(
-            w,
-            "  {:>12}  {:>5.1}%  {:>10}  {}",
-            human_bytes(opts, e.size),
-            percent(e.size, total),
-            count(e.files),
-            ansi(&sanitize(&e.path), "36", color)
-        )?;
+        line.clear();
+        line.push_str("  ");
+        push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
+        let _ = write!(&mut line, "  {:>5.1}%  ", percent(e.size, total));
+        push_right_aligned_count(&mut line, &mut count_buf, e.files, 10);
+        line.push_str("  ");
+        if color {
+            line.push_str("\x1b[36m");
+        }
+        crate::format::push_sanitized_display(&mut line, &e.path);
+        if color {
+            line.push_str("\x1b[0m");
+        }
+        line.push('\n');
+        w.write_all(line.as_bytes())?;
     }
 
     writeln!(w)?;
@@ -180,13 +190,13 @@ pub(crate) fn write_report(
         writeln!(w, "  {}", t.none)?;
     }
     for e in &files {
-        writeln!(
-            w,
-            "  {:>12}  {:>5.1}%  {}",
-            human_bytes(opts, e.size),
-            percent(e.size, total),
-            sanitize(&e.path)
-        )?;
+        line.clear();
+        line.push_str("  ");
+        push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
+        let _ = write!(&mut line, "  {:>5.1}%  ", percent(e.size, total));
+        crate::format::push_sanitized_display(&mut line, &e.path);
+        line.push('\n');
+        w.write_all(line.as_bytes())?;
     }
 
     if !outcome.errors.is_empty() {
@@ -239,35 +249,60 @@ pub(crate) fn write_flat(
             all
         };
     entries.shrink_to_fit();
+    let mut line = String::with_capacity(256);
+    let mut size_buf = String::with_capacity(24);
     for e in entries {
-        let mut path = sanitize(&e.path);
+        line.clear();
+        push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
+        let _ = write!(&mut line, "  {:>5.1}%  ", percent(e.size, total));
+        if opts.color && e.kind == NodeKind::Dir {
+            line.push_str("\x1b[36m");
+        }
+        crate::format::push_sanitized_display(&mut line, &e.path);
         match e.kind {
             NodeKind::Dir => {
-                if !path.ends_with(['/', '\\']) {
-                    path.push(MAIN_SEPARATOR);
+                if !line.ends_with(['/', '\\']) {
+                    line.push(MAIN_SEPARATOR);
+                }
+                if opts.color {
+                    line.push_str("\x1b[0m");
                 }
             }
-            NodeKind::Other => path.push_str(" (link)"),
-            NodeKind::Blocked => path.push_str(match opts.locale {
+            NodeKind::Other => line.push_str(" (link)"),
+            NodeKind::Blocked => line.push_str(match opts.locale {
                 crate::locale::Locale::Ja => " (対象外)",
                 crate::locale::Locale::En => " (skipped)",
             }),
             NodeKind::File => {}
         }
-        let path = if opts.color && e.kind == NodeKind::Dir {
-            ansi(&path, "36", true)
-        } else {
-            path
-        };
-        writeln!(
-            w,
-            "{:>12}  {:>5.1}%  {}",
-            human_bytes(opts, e.size),
-            percent(e.size, total),
-            path
-        )?;
+        line.push('\n');
+        w.write_all(line.as_bytes())?;
     }
     Ok(())
+}
+
+fn push_right_aligned_size(
+    out: &mut String,
+    size_buf: &mut String,
+    opts: &OutputOptions,
+    bytes: u64,
+    width: usize,
+) {
+    size_buf.clear();
+    opts.size.push_to(bytes, size_buf);
+    for _ in 0..width.saturating_sub(size_buf.len()) {
+        out.push(' ');
+    }
+    out.push_str(size_buf);
+}
+
+fn push_right_aligned_count(out: &mut String, count_buf: &mut String, count: u64, width: usize) {
+    count_buf.clear();
+    crate::format::push_human_count(count_buf, count);
+    for _ in 0..width.saturating_sub(count_buf.len()) {
+        out.push(' ');
+    }
+    out.push_str(count_buf);
 }
 
 pub(crate) fn render_tree(

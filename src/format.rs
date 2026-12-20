@@ -176,7 +176,7 @@ pub fn human_count(n: u64) -> String {
     out
 }
 
-fn push_human_count(out: &mut String, n: u64) {
+pub(crate) fn push_human_count(out: &mut String, n: u64) {
     let mut digits = [0u8; 20];
     let mut pos = digits.len();
     let mut value = n;
