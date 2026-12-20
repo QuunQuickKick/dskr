@@ -1,5 +1,36 @@
 # WSL
 
+## 2026-12-21 - Fast-path HTML escaping for plain text check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/sanitize-ascii-fastpath` (`ff4a46d`) vs
+  `perf/html-escape-fastpath` (`175cfcc`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format html --color never
+    --depth <0|2> --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - HTML depth 0: `79.7 -> 74.0 ms` (`7.2%` faster); depth 2:
+    `118.3 -> 112.8 ms` (`4.6%` faster).
+- Details:
+  - Verified the plain-text HTML escape fast path on Linux for both list
+    and embedded-tree output.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Fast-path printable ASCII sanitization check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

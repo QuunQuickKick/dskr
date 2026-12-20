@@ -1,5 +1,52 @@
 # Windows
 
+## 2026-12-21 - Fast-path HTML escaping for plain text
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/sanitize-ascii-fastpath` (`e41dae4`) baseline vs
+  integrated `perf/html-escape-fastpath` (`175cfcc`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format html --color never
+    --depth <0|2> --top 0 --output NUL` (7 interleaved runs)
+  - HTML output comparisons at depth 0 and 2
+- Result:
+  - HTML `--depth 0 --top 0`: median `62.38 -> 56.29 ms` (`9.8%` faster).
+  - HTML `--depth 2 --top 0`: `79.74 -> 73.24 ms` (`8.2%` faster).
+  - Output equivalence: only generated-timestamp / free-space / scan
+    metadata lines differed; all table and tree content matched.
+  - Tests passed both without and with `probe` (lib `424`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - `push_html_escape` now scans raw bytes for HTML specials, control bytes,
+    DEL, and UTF-8 C1 controls; when none are present it appends the input
+    unchanged instead of iterating chars and matching each char. Strings
+    needing escaping keep the existing character-based path.
+  - Added a unit test comparing fast-path and helper output for plain,
+    special-character, control, C1-control, and Unicode inputs.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement applies to HTML escaping call sites; Markdown / other
+    formats are unchanged in this step. Measurements are single-host warm
+    cache including process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Fast-path printable ASCII sanitization
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
