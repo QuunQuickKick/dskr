@@ -1,5 +1,61 @@
 # Windows
 
+## 2026-12-21 - Cache child slices during JSON / CSV traversal
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 one-byte files (100 directories x 1,000)
+  - 100,000 empty files
+- Privilege: standard user
+- dskr: parent `perf/windows-hardlink-sort-fastpath` (`08b08ff`) baseline
+  vs integrated `perf/output-traversal-slices` (`162b3cb`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format json --color never --output NUL`
+    and `--format csv` (interleaved; 21 runs on 1M, 31 runs on 100k)
+  - JSON / CSV output comparisons on the 100k one-byte fixture
+- Result:
+  - 1M JSON median `106.64 -> 95.10 ms` (`10.8%` faster); CSV median
+    `109.97 -> 99.27 ms` (`9.7%` faster).
+  - 100k one-byte JSON median `27.14 -> 25.79 ms` (`5.0%` faster); CSV
+    `27.74 -> 26.57 ms` (`4.2%` faster).
+  - 100k empty JSON median `23.30 -> 22.03 ms` (`5.5%` faster); CSV
+    `23.96 -> 22.69 ms` (`5.3%` faster).
+  - Output equivalence: 100k one-byte CSV byte-identical; JSON semantically
+    equal after normalizing `generated_at`, `stats.elapsed_ms`, and
+    `volume.available_bytes`.
+  - Tests passed both without and with `probe` (lib `421`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - JSON and CSV preorder traversal previously stored only the current node
+    index and called `Tree::children` (a `HashMap` lookup) for every child
+    visited, including files.
+  - Stack frames now hold the parent's `&[u32]` child slice directly:
+    JSON stores `(children, next)`, CSV stores
+    `(children, next, saved_path_len, saved_safe)`. This removes one HashMap
+    lookup per emitted child while preserving preorder, separators, and CSV
+    path restoration.
+- Not run:
+  - Cold-cache measurements, `tree` / `report` / `markdown` / `html` output
+    benchmarks, SMB / exFAT / FAT32, or macOS runtime benchmarks.
+- Limitations:
+  - Improvement is limited to headless JSON / CSV output traversal; scan and
+    other output formats are unchanged. Values are single-host warm-cache
+    measurements including process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Fast-path single-volume Windows hardlink candidate sorting
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

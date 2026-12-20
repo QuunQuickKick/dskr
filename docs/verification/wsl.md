@@ -1,5 +1,43 @@
 # WSL
 
+## 2026-12-21 - Cache child slices during JSON / CSV traversal check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline `<baseline-binary>` compiled from the Linux
+  scan stack (equivalent Linux code before `perf/output-traversal-slices`)
+  vs `perf/output-traversal-slices` (`162b3cb`)
+- Fixtures:
+  - `<fixture-1m>`: 1,000,000 files (1,000 files/dir)
+  - `<fixture-100k>`: 100,000 files (100 files/dir)
+- Commands:
+  - `cargo test --release --locked --offline` on the updated source
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-1m> --no-tui --format json --output /dev/null` and
+    `--format csv` (7 interleaved runs each)
+  - JSON / CSV comparisons on `<fixture-100k>`, normalizing `generated_at`,
+    `elapsed_ms`, and `available_bytes` for JSON
+- Result:
+  - PASS: glibc release tests passed.
+  - 1M JSON median `190.7 -> 177.7 ms` (`6.8%` faster); CSV
+    `189.3 -> 177.1 ms` (`6.4%` faster).
+  - 100k CSV byte-identical; JSON semantically equal after normalization.
+- Details:
+  - Verified the preorder stack change (holding parent child slices instead
+    of re-looking up the parent through the tree children map) on Linux as
+    well as Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host and warm cache; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Integrate probe phase metrics check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
