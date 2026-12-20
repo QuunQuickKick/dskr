@@ -1,5 +1,63 @@
 # WSL
 
+## 2026-12-20 - Linux scan stack integration (dirfd metadata / lazy paths / worker-local hardlinks)
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: parent `perf/windows-shared-blocks-expanded` (`8305895`) baseline vs
+  integrated `perf/linux-scan-expanded` (`c634fc8`; benchmark binaries built
+  from `5455764`, differing only in comments)
+- Fixtures:
+  - `<fixture-100k>`: 100,000 files (~1 KiB, 100 files/dir)
+  - `<fixture-1m>`: 1,000,000 files (1,000 files/dir)
+  - `<fixture-hardlinks>`: 200,000 files with 50% hardlinks
+- Commands:
+  - `cargo test --release --locked --offline` (glibc target, all tests)
+  - `cargo build --release --locked --offline --target x86_64-unknown-linux-musl`
+  - `dskr <fixture> --no-tui --format report` (interleaved, 1 warm-up
+    excluded, 7 runs; 9 runs for `<fixture-hardlinks>`)
+  - output comparisons on `<fixture-100k>` (`tree --depth 2`, `csv`, `json`)
+    and `<fixture-hardlinks>` (`json`), normalizing `generated_at`,
+    `elapsed_ms`, and `available_bytes` for JSON
+- Result:
+  - PASS: `cargo test --release --locked --offline` glibc all executed tests
+    passed (lib `401`, bin `5`, `cli_output` `33`, `config_cli` `9`,
+    `delete_mount` `6`, `docs` `1`, `docs_links` `4`, `i18n_audit` `4`,
+    `linux_fuse` `2`, `privacy` `4`, `recursive_delete` `2`, `scan` `21`,
+    `shared_blocks` `3`; Btrfs `4` ignored). Linux-only
+    `entry_metadata_matches_std_metadata` passed.
+  - glibc report medians, baseline -> integrated:
+    1M `155.2 -> 145.0 ms` (`6.6%` faster);
+    100k `18.7 -> 17.5 ms` (`6.3%` faster);
+    hardlinks 200k `108.7 -> 83.1 ms` (`23.5%` faster).
+  - musl report medians, baseline -> integrated:
+    1M `198.2 -> 153.7 ms` (`22.4%` faster);
+    hardlinks 200k `141.8 -> 113.9 ms` (`19.7%` faster).
+  - Output equivalence: 100k `tree --depth 2` and `csv` byte-identical;
+    100k and hardlinks-200k JSON semantically equal after normalization.
+  - Linux test fixture Btrfs-only tests were skipped (no mounted Btrfs).
+- Details:
+  - Integrated `dirfd`-relative `fstatat` metadata on Linux (using a compact
+    `EntryMetadata` instead of path-based `symlink_metadata`), lazy child
+    path construction on Unix, and worker-local Unix hardlink accounting
+    merged after scanning.
+  - Reconciled with the current stack: preserved `u128` hardlink keys for
+    ReFS-compatible maps, `Box<PendingShared>`, Windows native enumeration,
+    and `PendingProgress`; passed both progress and worker hardlink buffers
+    to `add_file`.
+- Not run:
+  - Native Linux (non-WSL) runtime tests, macOS runtime tests, cold-cache
+    benchmarks, Btrfs shared-block runtime tests, CI.
+- Limitations:
+  - One WSL2 host / ext4 fixture with warm cache; timings are
+    environment-dependent. Linux paths use borrowed `getdents64` names and
+    `fstatat` relative to the directory fd; non-Linux Unix/macOS keeps the
+    existing std reader and `Metadata` path.
+- Logs: not committed (`<tmp>/dskr-linux-test.log` and benchmark scripts)
+
 ## 2026-12-13 - `--shared-blocks` Btrfs 2 GiB loop ベンチマーク
 
 - Environment: WSL2 / Linux / kernel

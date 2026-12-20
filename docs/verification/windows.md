@@ -1,5 +1,35 @@
 # Windows
 
+## 2026-12-20 - Linux scan stack integration host regression checks
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory
+- Privilege: standard user
+- dskr: branch `perf/linux-scan-expanded` (`c634fc8`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+- Result:
+  - Host tests passed: lib `420`, bin `6`, `cli_output` `31`,
+    `config_cli` `9`, `network_probe` `2`, `windows_fs` `30`, `scan` `18`,
+    and all other integration tests.
+  - Both clippy configurations (with and without `probe`), `fmt --check`,
+    Linux target check, and macOS target check passed.
+  - Linux runtime tests and glibc/musl benchmarks were executed separately
+    under WSL2 (`wsl.md`).
+- Not run:
+  - Windows performance re-benchmark, dedicated local ReFS volume targeted
+    re-run, or Windows runtime checks beyond the host test suite for this
+    Linux-only stack.
+- Limitations:
+  - The integrated changes are gated to Unix/Linux paths; Windows host checks
+    confirm compilation, tests, and no regression in the Windows suite but do
+    not measure Windows performance.
+
 ## 2026-12-20 - Integrate Windows ReFS shared-block optimizations
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
