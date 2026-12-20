@@ -1,5 +1,63 @@
 # Windows
 
+## 2026-12-20 - Integrate buffered and top-list output optimizations
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 empty files and 100,000 one-byte files (100 directories x 1,000)
+  - mixed fixture (nested directories, hidden/system entries, hardlinks,
+    junction, long/Unicode names, zero and nonzero files)
+- Privilege: standard user
+- dskr: baseline branch `perf/node-drop-own-alloc` (`bdf30fd`, scan stack)
+  vs integrated branch `perf/output-stack` (`be43669`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format <fmt> --color never --output <temp>`
+    (interleaved baseline/new binaries; 15 runs for JSON/CSV, 11 for
+    report/tree at `--depth 0` on the 1,000,000-file fixture)
+  - output comparisons for `tree`, `csv`, `flat`, `json`, and `report` on
+    the 100,000-file, 100,000-one-byte, and mixed fixtures
+- Result:
+  - 1,000,000 files, JSON median: baseline `200.6 ms` (average `201.18 ms`)
+    vs `105.8 ms` (average `110.19 ms`), about 47% faster by median and 45%
+    by average.
+  - CSV median: baseline `474.8 ms` (average `475.36 ms`) vs `109.6 ms`
+    (average `109.73 ms`), about 77% faster.
+  - Report median: baseline `307.7 ms` (average `307.05 ms`) vs `73.3 ms`
+    (average `73.05 ms`), about 76% faster.
+  - Tree `--depth 0` median: `60.7 ms` vs `61.1 ms` (average `61.18 ms` vs
+    `61.22 ms`, neutral / noise).
+  - Output equivalence on all three fixtures: `tree`, `csv`, and `flat`
+    matched byte-for-byte; JSON matched after normalizing `generated_at`,
+    `elapsed_ms`, and `available_bytes`; report matched ignoring its
+    generation timestamp line.
+  - Rust tests passed: lib `419`, bin `6`, and all integration tests
+    (including `scan` `18` and `windows_fs` `28`); clippy with and without
+    probe, fmt, and Linux target check passed.
+- Details:
+  - Applied the existing verified output commit stack onto the scan stack:
+    top-N path/tree traversal improvements, bounded flat top-N selection,
+    buffered JSON/CSV writers, ASCII escape fast paths, larger output chunks
+    and stdout buffers, CSV-safe path tracking, precomputed CSV row tails,
+    CSV/JSON ordinary-file fast paths, and cached JSON mtime formatting.
+  - Reconciled conflicts with the scan stack's `u32` node counts by
+    converting counts to `u64` at the output boundaries (`output/mod.rs` and
+    `report.rs`); no output schema or bytes changed.
+- Not run:
+  - Cold-cache, piped-stdout throughput, non-NTFS/network, escaped-name-heavy
+    output, or Linux/macOS runtime benchmarks (only Linux target compilation
+    was checked).
+- Limitations:
+  - Output gains are for local warm-cache headless JSON/CSV/report on
+    shallow fixtures; tree `--depth 0` scan time is unchanged. Raw binaries
+    and measurements are under `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-20 - Fold Node own_alloc into total_alloc
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
