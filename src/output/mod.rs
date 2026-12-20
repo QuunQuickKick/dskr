@@ -666,6 +666,42 @@ pub(crate) fn percent(part: u64, total: u64) -> f64 {
     pct(part, total)
 }
 
+/// 同じ比率が連続する行で小数整形を省略する 1 要素キャッシュ。
+#[derive(Default)]
+pub(crate) struct PercentFormatCache {
+    last_bits: Option<u64>,
+    last_precision: u8,
+    text: String,
+}
+
+impl PercentFormatCache {
+    pub(crate) fn push(&mut self, out: &mut String, value: f64, width: usize, precision: u8) {
+        use std::fmt::Write as _;
+
+        let bits = value.to_bits();
+        if self.last_bits != Some(bits) || self.last_precision != precision {
+            self.text.clear();
+            match precision {
+                1 => {
+                    let _ = write!(self.text, "{value:.1}");
+                }
+                4 => {
+                    let _ = write!(self.text, "{value:.4}");
+                }
+                _ => {
+                    let _ = write!(self.text, "{value:.1}");
+                }
+            }
+            self.last_bits = Some(bits);
+            self.last_precision = precision;
+        }
+        for _ in 0..width.saturating_sub(self.text.len()) {
+            out.push(' ');
+        }
+        out.push_str(&self.text);
+    }
+}
+
 pub(crate) fn ansi(text: &str, code: &str, enabled: bool) -> String {
     if enabled {
         format!("\x1b[{code}m{text}\x1b[0m")
@@ -1297,6 +1333,19 @@ mod tests {
                     assert_eq!(actual, expected, "field={field:?} dir={dir:?} top={top}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn percent_format_cache_matches_formatting() {
+        let mut cache = PercentFormatCache::default();
+        for value in [0.0f64, 12.34, 99.96, 100.0, 0.0] {
+            let mut out = String::new();
+            cache.push(&mut out, value, 5, 1);
+            assert_eq!(out, format!("{value:>5.1}"));
+            let mut out = String::new();
+            cache.push(&mut out, value, 0, 4);
+            assert_eq!(out, format!("{value:.4}"));
         }
     }
 

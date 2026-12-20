@@ -1,10 +1,9 @@
-use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
     collect_top_dirs_and_files, count, human_bytes, md_code, md_text, percent, push_md_code,
-    write_html_escape_pre, OutputOptions,
+    write_html_escape_pre, OutputOptions, PercentFormatCache,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -127,6 +126,7 @@ pub(crate) fn write_markdown(
 
     let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
     let mut line = String::with_capacity(256);
+    let mut pct_cache = PercentFormatCache::default();
     writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
     if dirs.is_empty() {
@@ -140,7 +140,9 @@ pub(crate) fn write_markdown(
         writeln!(w, "|---:|---:|---:|---|")?;
         for e in &dirs {
             line.clear();
-            let _ = write!(line, "| {:.1}% | ", percent(e.size, total));
+            line.push_str("| ");
+            pct_cache.push(&mut line, percent(e.size, total), 0, 1);
+            line.push_str("% | ");
             opts.size.push_to(e.size, &mut line);
             line.push_str(" | ");
             crate::format::push_human_count(&mut line, e.files);
@@ -161,7 +163,9 @@ pub(crate) fn write_markdown(
         writeln!(w, "|---:|---:|---|")?;
         for e in &files {
             line.clear();
-            let _ = write!(line, "| {:.1}% | ", percent(e.size, total));
+            line.push_str("| ");
+            pct_cache.push(&mut line, percent(e.size, total), 0, 1);
+            line.push_str("% | ");
             opts.size.push_to(e.size, &mut line);
             line.push_str(" | ");
             push_md_code(&mut line, &e.path);

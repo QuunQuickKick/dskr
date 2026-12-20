@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use super::text::render_tree;
 use super::{
     collect_top_dirs_and_files, count, html_escape, human_bytes, percent, push_html_escape,
-    write_html_escape_pre, OutputOptions,
+    write_html_escape_pre, OutputOptions, PercentFormatCache,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -169,6 +169,8 @@ pub(crate) fn write_html(
 
     let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
     let mut line = String::with_capacity(512);
+    let mut pct4 = PercentFormatCache::default();
+    let mut pct1 = PercentFormatCache::default();
     writeln!(w, "<h2>{} ({})</h2>", t.largest_folders, dirs.len())?;
     if dirs.is_empty() {
         writeln!(w, "<p>{}</p>", t.none)?;
@@ -183,10 +185,13 @@ pub(crate) fn write_html(
         for e in &dirs {
             let p = percent(e.size, total);
             line.clear();
-            let _ = write!(
-                line,
-                "<tr>\n<td class=\"num\" data-value=\"{p:.4}\">{p:.1}%<span class=\"bar\"><span style=\"width:{p:.1}%\"></span></span></td>\n<td class=\"num\" data-value=\""
-            );
+            line.push_str("<tr>\n<td class=\"num\" data-value=\"");
+            pct4.push(&mut line, p, 0, 4);
+            line.push_str("\">");
+            pct1.push(&mut line, p, 0, 1);
+            line.push_str("%<span class=\"bar\"><span style=\"width:");
+            pct1.push(&mut line, p, 0, 1);
+            line.push_str("%\"></span></span></td>\n<td class=\"num\" data-value=\"");
             let _ = write!(line, "{}\">", e.size);
             opts.size.push_to(e.size, &mut line);
             line.push_str("</td>\n<td class=\"num\" data-value=\"");
@@ -214,10 +219,11 @@ pub(crate) fn write_html(
         for e in &files {
             let p = percent(e.size, total);
             line.clear();
-            let _ = write!(
-                line,
-                "<tr>\n<td class=\"num\" data-value=\"{p:.4}\">{p:.1}%</td>\n<td class=\"num\" data-value=\""
-            );
+            line.push_str("<tr>\n<td class=\"num\" data-value=\"");
+            pct4.push(&mut line, p, 0, 4);
+            line.push_str("\">");
+            pct1.push(&mut line, p, 0, 1);
+            line.push_str("%</td>\n<td class=\"num\" data-value=\"");
             let _ = write!(line, "{}\">", e.size);
             opts.size.push_to(e.size, &mut line);
             line.push_str("</td>\n<td><code>");

@@ -5,6 +5,7 @@ use std::path::MAIN_SEPARATOR;
 use super::{
     ansi, collect_all, collect_top, collect_top_dirs_and_files, collect_top_sorted, count,
     human_bytes, percent, sanitize, sort_children_for, sort_entries, OutputOptions,
+    PercentFormatCache,
 };
 use crate::l10n::{blocked_note, root_kind_display, text_errors_header};
 use crate::report::ReportMeta;
@@ -158,11 +159,14 @@ pub(crate) fn write_report(
     let mut line = String::with_capacity(256);
     let mut size_buf = String::with_capacity(24);
     let mut count_buf = String::with_capacity(24);
+    let mut pct_cache = PercentFormatCache::default();
     for e in &dirs {
         line.clear();
         line.push_str("  ");
         push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
-        let _ = write!(&mut line, "  {:>5.1}%  ", percent(e.size, total));
+        line.push_str("  ");
+        pct_cache.push(&mut line, percent(e.size, total), 5, 1);
+        line.push_str("%  ");
         push_right_aligned_count(&mut line, &mut count_buf, e.files, 10);
         line.push_str("  ");
         if color {
@@ -193,7 +197,9 @@ pub(crate) fn write_report(
         line.clear();
         line.push_str("  ");
         push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
-        let _ = write!(&mut line, "  {:>5.1}%  ", percent(e.size, total));
+        line.push_str("  ");
+        pct_cache.push(&mut line, percent(e.size, total), 5, 1);
+        line.push_str("%  ");
         crate::format::push_sanitized_display(&mut line, &e.path);
         line.push('\n');
         w.write_all(line.as_bytes())?;
@@ -251,10 +257,13 @@ pub(crate) fn write_flat(
     entries.shrink_to_fit();
     let mut line = String::with_capacity(256);
     let mut size_buf = String::with_capacity(24);
+    let mut pct_cache = PercentFormatCache::default();
     for e in entries {
         line.clear();
         push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
-        let _ = write!(&mut line, "  {:>5.1}%  ", percent(e.size, total));
+        line.push_str("  ");
+        pct_cache.push(&mut line, percent(e.size, total), 5, 1);
+        line.push_str("%  ");
         if opts.color && e.kind == NodeKind::Dir {
             line.push_str("\x1b[36m");
         }
