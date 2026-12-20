@@ -4,7 +4,7 @@
 //! Windows はローカル NTFS / ReFS / exFAT / FAT32 でハンドルベースの
 //! ネイティブ列挙を使い、それ以外は `std::fs::read_dir` を使う。
 //!
-//! Linux musl では名前を getdents64 バッファから借用する。呼び出し側は
+//! Linux では名前を getdents64 バッファから借用する。呼び出し側は
 //! 次のエントリを読む前に、必要な名前を worker-local arena へコピーする。
 
 use std::borrow::Cow;
@@ -51,7 +51,7 @@ impl EntryKind {
 
 /// 1 件分のディレクトリエントリ。
 ///
-/// Linux musl では getdents64 バッファを借用し、Windows の高速経路では
+/// Linux では getdents64 バッファを借用し、Windows の高速経路では
 /// ネイティブ列挙の情報を所有する。それ以外は std の `DirEntry` を使う。
 pub(crate) struct DirEntryItem<'a> {
     name: Cow<'a, OsStr>,
@@ -156,9 +156,10 @@ impl<'a> DirEntryItem<'a> {
 
 /// ディレクトリ列挙のイテレータ。
 ///
-/// Linux musl ではワーカーごとに再利用する `getdents64` バッファを借りる。
-/// Windows ではローカル NTFS のとき `NativeDirReader` を使い、それ以外は
-/// std の `read_dir` を使う。glibc / macOS は std の `read_dir` を使う。
+/// Linux ではワーカーごとに再利用する `getdents64` バッファを借りる。
+/// Windows ではローカル NTFS / ReFS / exFAT / FAT32 のとき
+/// `NativeDirReader` を使い、それ以外は std の `read_dir` を使う。
+/// macOS は std の `read_dir` を使う。
 #[cfg(windows)]
 enum WindowsInner<'a> {
     Native(windows::NativeDirReader<'a>),

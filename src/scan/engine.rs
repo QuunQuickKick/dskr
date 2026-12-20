@@ -839,7 +839,7 @@ struct SharedRecord {
 /// ワーカーごとに再利用する走査用バッファ。
 #[derive(Default)]
 struct WorkerBuffers {
-    /// Linux musl の getdents64 用バッファ。
+    /// Linux の getdents64 用バッファ。
     dir: Vec<u8>,
     /// Windows のネイティブ列挙用バッファ (8 byte 整列)。
     #[cfg(windows)]
