@@ -1,5 +1,38 @@
 # WSL
 
+## 2026-12-21 - Build Markdown and HTML rows without temporary strings check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-row-buffer` (`c6b7670`) vs
+  `perf/output-markdown-html-rows` (`0a04750`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <markdown|html> --color never
+    --depth <0|2> --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - Markdown depth 0 `76.4 -> 72.4 ms` (`5.2%` faster); HTML depth 0
+    `87.7 -> 80.6 ms` (`8.0%` faster).
+  - Markdown depth 2 `121.6 -> 117.4 ms` (`3.4%` faster); HTML depth 2
+    `131.7 -> 125.2 ms` (`4.9%` faster).
+- Details:
+  - Verified reusable row-buffer formatting and inline escaping on Linux
+    across depth 0 and embedded-tree depth 2 outputs.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Build report and flat rows in a reusable buffer check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
