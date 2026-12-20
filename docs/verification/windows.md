@@ -1,5 +1,54 @@
 # Windows
 
+## 2026-12-21 - Write sanitized tree display names directly
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/tree-render-fastpath` (`1303543`) baseline vs
+  integrated `perf/tree-render-name` (`c99f0aa`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output NUL` (7 interleaved runs)
+  - byte / line comparisons of tree, Markdown, and HTML outputs
+- Result:
+  - `tree --depth 2 --top 0`: median `47.26 -> 44.01 ms` (`6.9%` faster).
+  - Markdown `--depth 2 --top 0`: `124.14 -> 120.29 ms` (`3.1%` faster).
+  - HTML `--depth 2 --top 0`: `116.87 -> 113.31 ms` (`3.0%` faster).
+  - Output equivalence: tree byte-identical; Markdown differed only in its
+    generated-timestamp line; HTML differed only in timestamp and free-space
+    metadata lines.
+  - Tests passed both without and with `probe` (lib `421`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `format::push_sanitized_display` and reused it from
+    `sanitize_display`; tree rendering now writes sanitized names directly
+    into the output `String` instead of allocating a `String` through
+    `to_string_lossy` + `sanitize` per row. ANSI wrapping and suffixes are
+    emitted in the same order, preserving colored and non-colored output.
+- Not run:
+  - Cold-cache measurements, `--color always` benchmarks, SMB / exFAT /
+    FAT32, or macOS runtime benchmarks.
+- Limitations:
+  - Improvement applies to tree rendering with depth > 0 and embedded tree
+    output in Markdown / HTML; flat/CSV/JSON and depth-0 tree paths are
+    unchanged. Measurements are single-host warm cache including process
+    startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Streamline tree rendering allocations
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

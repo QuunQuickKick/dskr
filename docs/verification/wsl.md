@@ -1,5 +1,37 @@
 # WSL
 
+## 2026-12-21 - Write sanitized tree display names directly check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-render-fastpath` (`5a40063`) vs
+  `perf/tree-render-name` (`c99f0aa`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - tree median `61.2 -> 57.8 ms` (`5.5%` faster); Markdown
+    `135.4 -> 131.6 ms` (`2.8%` faster); HTML `144.6 -> 145.4 ms` (`-0.5%`,
+    neutral).
+- Details:
+  - Verified removal of per-row display-name allocation on Linux; HTML
+    result was within run noise on this host.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; Windows measured positive gains
+    across all three formats, while WSL HTML was neutral. Logs and temporary
+    binaries are outside the repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Streamline tree rendering allocations check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
