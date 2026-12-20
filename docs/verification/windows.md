@@ -1,5 +1,58 @@
 # Windows
 
+## 2026-12-20 - Maintain parent totals during child insertion
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 empty files (100 directories x 1,000)
+  - 1,000 empty directories directly under the scan root
+- Privilege: standard user
+- dskr: branch `perf/tree-chunked-nodes` (`8041e31`) baseline vs stacked
+  branch `perf/tree-live-parent-totals` (`edd3d04`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (21 interleaved runs;
+    baseline/new binaries built from the same host)
+  - Output comparisons for all three fixtures
+- Result:
+  - 1,000,000-file fixture median: baseline `69 ms` (`68-73 ms`) vs `65 ms`
+    (`64-67 ms`), about 5.8% faster.
+  - 100,000-file fixture median: baseline `19 ms` (`18-27 ms`) vs `18 ms`
+    (`18-19 ms`), about 5.3% faster.
+  - 1,000-directory fixture median: `24 ms` vs `24 ms` (unchanged).
+  - All three `tree --depth 0` outputs matched byte-for-byte (SHA-256
+    identical).
+  - Rust tests passed: lib `414`, bin `6`, and all integration tests
+    (including `scan` `18`); clippy with and without probe, fmt, and Linux
+    target check passed.
+- Details:
+  - `Tree::aggregate` previously scanned every child edge after workers joined
+    to sum file totals into directories, which took about 4.5 ms on the
+    1,000,000-file fixture.
+  - Non-directory child totals are now accumulated in `ChildBatch` and added
+    to the parent once when the batch is dropped (including panic paths);
+    `push_child_capped` updates the parent immediately. Directory nodes are
+    tracked in creation order and `aggregate` now propagates only those
+    directory totals bottom-up.
+  - Hardlink representative reassignment now updates the file node and its
+    immediate parent via `Tree::set_file_alloc` before directory aggregation.
+    Added a unit test for this adjustment and nested propagation.
+- Not run:
+  - Cold-cache, non-empty, shared-blocks runtime, ReFS/exFAT/FAT32/network,
+    or Linux/macOS runtime benchmarks (only Linux target compilation was
+    checked).
+- Limitations:
+  - Parent totals are now maintained incrementally, so callers that directly
+    mutate child total fields outside the tree helpers would need to use the
+    same update methods before calling `aggregate`. Raw binaries and
+    measurements are under `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-20 - Store tree nodes in fixed-size chunks
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
