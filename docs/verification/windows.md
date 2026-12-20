@@ -1,5 +1,71 @@
 # Windows
 
+## 2026-12-20 - Expand native directory enumeration to ReFS / exFAT / FAT32
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS and local ReFS volumes
+- Fixtures / cache (warm):
+  - NTFS: 1,000,000 empty files, 100,000 empty files, 100,000 one-byte
+    files, 1,000 empty directories, and mixed fixture
+  - local ReFS: temporary files and directories created under
+    `<refs-test-root>` (4096-byte cluster)
+- Privilege: standard user
+- dskr: baseline branch `perf/output-stack` (`c285a47`) vs integrated branch
+  `perf/windows-native-dir-expanded` (`ffb9638`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (interleaved;
+    51 runs for 100,000 one-byte files, 21 for the others)
+  - `dskr <fixture> --no-tui --format json --color never --output NUL`
+    (11 interleaved runs on 1,000,000 files)
+  - `$env:DSKR_TEST_ROOT='<refs-test-root>'; $env:DSKR_TEST_FS='ReFS';
+    cargo test --release --locked --test windows_fs <test> -- --nocapture
+    --test-threads=1` for `refs_native_scan_reports_cluster_rounded_allocation_and_hardlinks`,
+    `non_ntfs_native_scan_reports_cluster_rounded_allocation`, and
+    `scanned_identity_delete_on_test_volume`
+  - rich mixed-fixture output comparisons for `tree`, `csv`, and `json`
+- Result:
+  - Full Rust tests passed: lib `420`, bin `6`, `scan` `18`, `windows_fs`
+    `30`, and all other integration tests.
+  - Local ReFS targeted tests: 3 passed; native enumeration reported
+    cluster-rounded allocation, 128-bit FileIds, hardlink deduplication, and
+    scan-collected identity deletion for files/directories.
+  - NTFS tree comparisons vs baseline were neutral within noise:
+    1,000,000 files median `60.7` vs `61.5 ms`; 100,000 files `18.5` vs
+    `18.6 ms`; 100,000 one-byte files `22.0` vs `22.2 ms` (51-run median,
+    average `22.10` vs `22.29 ms`); 1,000 directories `24.2` vs `24.3 ms`.
+  - 1,000,000-file JSON median `105.4` vs `105.2 ms` (neutral).
+  - Mixed-fixture `tree`, `csv`, and JSON matched baseline byte-for-byte /
+    semantically (JSON excluding generation time, elapsed time, and free
+    space).
+- Details:
+  - Native `FILE_ID_BOTH_DIR_INFO` enumeration now supports local ReFS,
+    exFAT, and FAT32 in addition to NTFS, while unsupported or remote
+    filesystems still fall back to `std::fs::read_dir`.
+  - ReFS uses `FILE_ID_EXTD_DIR_INFO` and reports the enumerated allocation
+    size plus 128-bit FileIds; NTFS keeps its logical-size behavior.
+  - Directory delete IDs are collected from the enumerated native FileId
+    (64-bit, or 128-bit on ReFS) instead of re-opening metadata; ReFS
+    directory enumeration uses the extended-info cache.
+  - Hardlink candidates keep the existing 16-byte 64-bit path for NTFS /
+    exFAT / FAT32 and common ReFS IDs; a separate 32-byte candidate path
+    handles 128-bit IDs, and pending Windows hardlink keys remain compact
+    (24 bytes).
+- Not run:
+  - exFAT / FAT32 runtime tests in this run (previous branch verification
+    covered them), cold-cache or network benchmarks, Linux/macOS runtime
+    (Linux target compilation checked only).
+- Limitations:
+  - The native-directory expansion trades a small NTFS bookkeeping cost
+    (128-bit/64-bit FileId source and allocation selection) for ReFS support;
+    hardlink candidate storage can be larger for ReFS 128-bit IDs. Raw
+    binaries and measurements are under `%TEMP%\dskr-perf` and are not
+    committed.
+
 ## 2026-12-20 - Integrate buffered and top-list output optimizations
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
