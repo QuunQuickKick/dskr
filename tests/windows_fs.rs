@@ -225,6 +225,108 @@ fn file_id_is_stable_when_available() {
     println!("dir id: {first:?}");
 }
 
+/// ReFS のネイティブ列挙でも実割当サイズ・論理サイズ・ハードリンク重複排除が
+/// 従来経路と一致することを確認する。
+#[test]
+fn refs_native_scan_reports_cluster_rounded_allocation_and_hardlinks() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+    let cluster = bytes_per_cluster(&root).expect("クラスタサイズを取得できる");
+    let dir = temp_dir(&root, "dskr-winf-native-");
+    let tiny = dir.path().join("tiny.bin");
+    fs::write(&tiny, b"x").unwrap();
+    let link = dir.path().join("link.bin");
+    fs::hard_link(&tiny, &link).unwrap();
+    let empty = dir.path().join("empty.bin");
+    fs::write(&empty, b"").unwrap();
+    let over_size = cluster + 1;
+    fs::write(
+        dir.path().join("cluster_plus_one.bin"),
+        vec![0x5Au8; over_size as usize],
+    )
+    .unwrap();
+    let sub = dir.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let nested_size = 2 * cluster + 1;
+    fs::write(sub.join("nested.bin"), vec![0x3Cu8; nested_size as usize]).unwrap();
+
+    let out = scan_allocated(dir.path());
+    assert_eq!(out.error_count, 0);
+    // ReFS: 1 クラスタ以下は 8 byte 境界、それ以外はクラスタ境界に丸める。
+    let expected_alloc = 8 + 2 * cluster + 3 * cluster;
+    let expected_logical = 1 + 1 + over_size + nested_size;
+    assert_eq!(out.tree.node(out.tree.root).total_alloc, expected_alloc);
+    assert_eq!(out.tree.node(out.tree.root).total_logical, expected_logical);
+    assert_eq!(out.tree.node(out.tree.root).file_count, 5);
+    assert_eq!(out.tree.node(out.tree.root).dir_count, 1);
+    assert_eq!(out.bytes_alloc, expected_alloc);
+    assert_eq!(out.bytes_logical, expected_logical);
+    assert!(
+        out.hardlink_groups.values().any(|nodes| nodes.len() == 2),
+        "ハードリンクの 2 パスが同じグループにまとまっていない"
+    );
+}
+
+/// ローカル ReFS / exFAT / FAT32 のネイティブ列挙が、クラスタ丸め後の
+/// 実割当サイズと論理サイズを正しく集計することを確認する。
+#[test]
+fn non_ntfs_native_scan_reports_cluster_rounded_allocation() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if platform::is_network_path(&root)
+        || !(fs_name.eq_ignore_ascii_case("ReFS")
+            || fs_name.eq_ignore_ascii_case("exFAT")
+            || fs_name.eq_ignore_ascii_case("FAT32"))
+    {
+        println!("スキップ: ローカル ReFS / exFAT / FAT32 のみ対象");
+        return;
+    }
+    let cluster = bytes_per_cluster(&root).expect("クラスタサイズを取得できる");
+    assert!(cluster > 0);
+    let dir = temp_dir(&root, "dskr-winf-native-alloc-");
+    fs::write(dir.path().join("empty.bin"), b"").unwrap();
+    fs::write(dir.path().join("tiny.bin"), b"x").unwrap();
+    fs::write(
+        dir.path().join("cluster.bin"),
+        vec![0x11u8; cluster as usize],
+    )
+    .unwrap();
+    let over_size = cluster + 1;
+    fs::write(
+        dir.path().join("over.bin"),
+        vec![0x22u8; over_size as usize],
+    )
+    .unwrap();
+    let sub = dir.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let nested_size = 2 * cluster + 1;
+    fs::write(sub.join("nested.bin"), vec![0x33u8; nested_size as usize]).unwrap();
+
+    let out = scan_allocated(dir.path());
+    assert_eq!(out.error_count, 0);
+    // ReFS は 1 クラスタ以下を 8 バイト境界に丸め、exFAT / FAT32 は全ファイルを
+    // クラスタ境界に丸める。
+    let tiny_alloc = if fs_name.eq_ignore_ascii_case("ReFS") {
+        8
+    } else {
+        cluster
+    };
+    let expected_alloc = tiny_alloc + cluster + 2 * cluster + 3 * cluster;
+    let expected_logical = 1 + cluster + over_size + nested_size;
+    assert_eq!(out.tree.node(out.tree.root).total_alloc, expected_alloc);
+    assert_eq!(out.tree.node(out.tree.root).total_logical, expected_logical);
+    assert_eq!(out.tree.node(out.tree.root).file_count, 5);
+    assert_eq!(out.tree.node(out.tree.root).dir_count, 1);
+    assert_eq!(out.bytes_alloc, expected_alloc);
+    assert_eq!(out.bytes_logical, expected_logical);
+}
+
 /// テストボリュームの通常ファイル削除の挙動を確認する。
 ///
 /// ローカル NTFS / ReFS / exFAT / FAT32 では成功してファイルが消える。
@@ -751,6 +853,35 @@ fn volume_root_is_refused_by_precheck_on_test_volume() {
     let err = delete::check_target(&volume, NodeKind::Dir, id, false, false).unwrap_err();
     assert!(matches!(err, DeleteError::Refused(_)), "{err:?}");
     assert!(volume.is_dir());
+}
+
+fn scan_allocated(root: &Path) -> ScanOutcome {
+    let cfg = EngineConfig {
+        root: root.to_path_buf(),
+        follow_links: false,
+        one_file_system: false,
+        excludes: Vec::new(),
+        skip_hidden: false,
+        min_size: 0,
+        max_depth: None,
+        max_nodes: dskr::scan::MAX_NODES_DEFAULT,
+        threads: 2,
+        rate_limit: 0,
+        skip_cloud_placeholders: false,
+        want_allocated: true,
+        shared_blocks: false,
+        want_identity: false,
+        skip_pseudo: false,
+        network: false,
+        root_is_network: false,
+        allow_network_delete: false,
+        local_only: false,
+    };
+    dskr::scan::run(
+        cfg,
+        std::sync::Arc::new(Progress::new()),
+        std::sync::Arc::new(Control::new()),
+    )
 }
 
 fn scan_with_identity(root: &Path) -> ScanOutcome {

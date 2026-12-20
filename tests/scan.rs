@@ -528,18 +528,37 @@ fn windows_hidden_and_system_attributes_are_included_by_default() {
         assert_ne!(ok, 0, "SetFileAttributesW failed for {name}");
     }
     fs::write(dir.path().join("visible.bin"), vec![0u8; 10]).unwrap();
+    let hidden_dir = dir.path().join("hidden.dir");
+    fs::create_dir(&hidden_dir).unwrap();
+    fs::write(hidden_dir.join("inside.bin"), vec![0u8; 10]).unwrap();
+    let mut wide: Vec<u16> = hidden_dir
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let ok = unsafe { SetFileAttributesW(wide.as_mut_ptr(), FILE_ATTRIBUTE_HIDDEN) };
+    assert_ne!(ok, 0, "SetFileAttributesW failed for hidden.dir");
 
     let out = scan(dir.path(), cfg(dir.path()));
-    assert_eq!(out.tree.node(out.tree.root).file_count, 3);
+    assert_eq!(out.tree.node(out.tree.root).file_count, 4);
+    assert_eq!(out.tree.node(out.tree.root).dir_count, 1);
     assert!(child(&out, "hidden.bin").is_some());
     assert!(child(&out, "system.bin").is_some());
+    let hidden_dir_idx = child(&out, "hidden.dir").expect("hidden directory");
+    assert!(out
+        .tree
+        .children(hidden_dir_idx)
+        .iter()
+        .any(|&i| { out.tree.name(i) == std::ffi::OsStr::new("inside.bin") }));
 
     let mut c = cfg(dir.path());
     c.skip_hidden = true;
     let out = scan(dir.path(), c);
     assert_eq!(out.tree.node(out.tree.root).file_count, 1);
+    assert_eq!(out.tree.node(out.tree.root).dir_count, 0);
     assert!(child(&out, "hidden.bin").is_none());
     assert!(child(&out, "system.bin").is_none());
+    assert!(child(&out, "hidden.dir").is_none());
 }
 
 #[cfg(windows)]

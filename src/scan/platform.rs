@@ -195,7 +195,9 @@ pub struct FileSizeInfo {
     pub alloc_exact: bool,
     /// 同一実体の判定キー。ハードリンク数が 2 以上のファイルのみ設定される。
     /// 取得できない、または重複排除が不要な場合は None。
-    pub hardlink: Option<(u64, u64)>,
+    /// Windows ReFS は 128-bit FileId、その他は 64-bit file index を u128 に
+    /// 格納する。
+    pub hardlink: Option<(u64, u128)>,
     /// 削除時の同一性検証用の ID。要求されない、または取得できない場合は None。
     pub id: Option<FileId>,
 }
@@ -224,7 +226,7 @@ pub fn file_size_info(
             // リンク数 1 のファイルは重複排除の対象外。キーを保持しないことで
             // スキャン後のハードリンクグループも実際の重複だけに限定する。
             hardlink: if want_hardlink && md.is_file() && md.nlink() > 1 {
-                Some((md.dev(), md.ino()))
+                Some((md.dev(), md.ino() as u128))
             } else {
                 None
             },
@@ -357,7 +359,21 @@ fn file_size_info_by_handle(
         }
         // リンク数 1 のファイルは重複排除の対象外。
         if want_hardlink && info.nNumberOfLinks > 1 {
-            hardlink = Some((info.dwVolumeSerialNumber as u64, index));
+            let volume = info.dwVolumeSerialNumber as u64;
+            let key_index = if volume_fs_kind(handle, volume) == Some(LocalFsKind::Refs) {
+                match file_id_128_from_handle(handle) {
+                    Ok(id) => id.index,
+                    Err(_) => {
+                        unsafe {
+                            let _ = CloseHandle(handle);
+                        }
+                        return None;
+                    }
+                }
+            } else {
+                index as u128
+            };
+            hardlink = Some((volume, key_index));
         }
     }
 
@@ -386,17 +402,54 @@ fn file_size_info_by_handle(
 
 #[cfg(windows)]
 fn file_info_by_handle(path: &Path) -> Option<(u64, u64)> {
-    handle_file_info(path, false)
+    handle_file_info(path)
 }
 
 /// ハードリンクの重複排除用キー。リンク数 1 のファイルは None。
 #[cfg(windows)]
-fn hardlink_info_by_handle(path: &Path) -> Option<(u64, u64)> {
-    handle_file_info(path, true)
+fn hardlink_info_by_handle(path: &Path) -> Option<(u64, u128)> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    };
+    let wide = to_wide(path);
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        return None;
+    }
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
+    let volume = info.dwVolumeSerialNumber as u64;
+    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
+    let key = if ok == 0 || volume == 0 || index == 0 || info.nNumberOfLinks <= 1 {
+        None
+    } else if volume_fs_kind(handle, volume) == Some(LocalFsKind::Refs) {
+        file_id_128_from_handle(handle)
+            .ok()
+            .map(|id| (id.volume, id.index))
+    } else {
+        Some((volume, index as u128))
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    key
 }
 
 #[cfg(windows)]
-fn handle_file_info(path: &Path, hardlink_only: bool) -> Option<(u64, u64)> {
+fn handle_file_info(path: &Path) -> Option<(u64, u64)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -424,9 +477,6 @@ fn handle_file_info(path: &Path, hardlink_only: bool) -> Option<(u64, u64)> {
         let _ = CloseHandle(handle);
     }
     if ok == 0 || info.dwVolumeSerialNumber == 0 {
-        return None;
-    }
-    if hardlink_only && info.nNumberOfLinks <= 1 {
         return None;
     }
     let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
@@ -1472,13 +1522,6 @@ pub(crate) fn volume_fs_kind(handle: HANDLE, volume: u64) -> Option<LocalFsKind>
     Some(kind)
 }
 
-/// ハンドルが NTFS ボリューム上のものかを判定する。結果はボリューム単位で
-/// キャッシュする。判定できない場合は None。
-#[cfg(windows)]
-pub(crate) fn is_ntfs_volume(handle: HANDLE, volume: u64) -> Option<bool> {
-    volume_fs_kind(handle, volume).map(LocalFsKind::is_ntfs)
-}
-
 /// FileCompressionInfo.CompressedFileSize による従来の割当サイズ。
 ///
 /// NTFS の圧縮 / スパースを反映する。非 NTFS では論理サイズを返すことがある。
@@ -2233,8 +2276,8 @@ mod win_real_env_tests {
         u64,
         u64,
         u64,
-        Option<(u64, u64)>,
-        Option<(u64, u64)>,
+        Option<(u64, u128)>,
+        Option<(u64, u128)>,
         bool,
     );
 
