@@ -1,5 +1,38 @@
 # WSL
 
+## 2026-12-21 - Streamline tree rendering allocations check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-node-name-lookup` (`ce2e95d`) vs
+  `perf/tree-render-fastpath` (`5a40063`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - tree median `77.5 -> 60.9 ms` (`21.4%` faster); Markdown
+    `149.2 -> 134.2 ms` (`10.1%` faster); HTML `160.1 -> 145.7 ms`
+    (`9.0%` faster).
+- Details:
+  - Verified the allocation reduction in tree rendering and embedded
+    Markdown / HTML tree output on Linux as well as Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; gains differ from Windows because
+    of fixture / runtime differences, but all measured formats improved.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Avoid duplicate node lookup during CSV traversal check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

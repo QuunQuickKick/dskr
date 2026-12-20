@@ -1,5 +1,57 @@
 # Windows
 
+## 2026-12-21 - Streamline tree rendering allocations
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-node-name-lookup` (`d1ff7c9`) baseline vs
+  integrated `perf/tree-render-fastpath` (`5a40063`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format tree --color never --depth 2
+    --top 0 --output NUL` (7 interleaved runs)
+  - the same for `--format markdown` and `--format html`
+  - byte comparisons of tree / Markdown / HTML outputs on the fixture
+- Result:
+  - `tree --depth 2 --top 0` median `83.30 -> 47.02 ms` (`43.5%` faster).
+  - Markdown `--depth 2 --top 0` median `159.11 -> 124.57 ms` (`21.7%`
+    faster); HTML `151.99 -> 116.30 ms` (`23.5%` faster).
+  - `tree --depth 0` was neutral (`19.65 -> 19.62 ms`).
+  - Output equivalence: tree output byte-identical; Markdown and HTML
+    differed only in their generated-timestamp lines.
+  - Tests passed both without and with `probe` (lib `421`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - `render_children` previously allocated a child-prefix `String` for every
+    entry (including files and leaves), built an `extra` `String` per row,
+    and formatted each line into a temporary `String` before appending.
+  - Prefix allocation now happens only when recursively rendering a
+    directory below the depth limit; directory extras and line output are
+    written directly into the output `String` via `std::fmt::Write`,
+    preserving the exact formatting.
+- Not run:
+  - Cold-cache measurements, `--color always`, SMB / exFAT / FAT32, or
+    macOS runtime benchmarks.
+- Limitations:
+  - Gains apply to tree rendering with depth > 0 and to Markdown / HTML
+    outputs that embed the tree; flat list and default depth-0 tree output
+    are unchanged. Measurements are single-host warm cache including
+    process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Avoid duplicate node lookup during CSV traversal
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
