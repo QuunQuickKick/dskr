@@ -1,5 +1,51 @@
 # Windows
 
+## 2026-12-21 - Avoid duplicate node lookup during CSV traversal
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 one-byte files (100 directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-name-fastpath` (`d269b97`) baseline vs
+  integrated `perf/output-node-name-lookup` (`ce2e95d`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format csv --color never --output NUL`
+    (51 interleaved runs on 1M; 31 on 100k one-byte)
+  - CSV byte-for-byte comparison on the 100k one-byte fixture
+- Result:
+  - 1M CSV median `93.12 -> 88.22 ms` (`5.3%` faster); 100k one-byte
+    median `26.10 -> 25.66 ms` (`1.7%` faster).
+  - 100k one-byte CSV output was byte-identical.
+  - Tests passed both without and with `probe` (lib `421`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `Tree::node_and_name`, which reads the node once from the chunked
+    `NodeStore` and returns both the node and its arena name.
+  - CSV traversal now uses that pair and passes the already-fetched `Node`
+    to `append_csv_row`, removing duplicate `NodeStore` indexing for each
+    emitted file and directory. JSON / other output paths are unchanged.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement is specific to CSV output on Windows in these measurements;
+    WSL2 showed a neutral result. Values are single-host warm cache including
+    process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Fast-path JSON / CSV name handling without lossy conversion
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

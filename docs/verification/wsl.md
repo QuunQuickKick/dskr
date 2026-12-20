@@ -1,5 +1,35 @@
 # WSL
 
+## 2026-12-21 - Avoid duplicate node lookup during CSV traversal check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-name-fastpath` (`1f11eb4`) vs
+  `perf/output-node-name-lookup` (`ce2e95d`)
+- Fixture: `<fixture-1m>` (1,000,000 files, 1,000 files/dir)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-1m> --no-tui --format csv --output /dev/null`
+    (9 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - 1M CSV median `172.7 -> 172.6 ms` (`0.1%`, neutral).
+- Details:
+  - Confirmed the `Tree::node_and_name` / CSV node-reference change does not
+    regress Linux output.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 9 runs; gain was not observed on this
+    Linux run, while Windows measured a positive CSV gain. Logs and temporary
+    binaries are outside the repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Fast-path JSON / CSV name handling check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
