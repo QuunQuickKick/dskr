@@ -1,5 +1,58 @@
 # Windows
 
+## 2026-12-20 - Store tree node counts as u32
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 empty files (100 directories x 1,000)
+- Privilege: standard user
+- dskr: branch `perf/node-drop-own-logical` (`176c121`) baseline vs stacked
+  branch `perf/node-u32-counts` (`fe28d23`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (two rounds of 31
+    interleaved runs for the 1,000,000-file fixture; baseline/new binaries
+    built from the same host)
+  - Output comparisons for `tree`, `csv`, and `flat --sort name` on the
+    100,000-file fixture
+- Result:
+  - 1,000,000-file fixture, round 1: baseline median `63 ms`
+    (average `63.16 ms`) vs `63 ms` (average `62.45 ms`, `60-66 ms`).
+  - Round 2: baseline median `63 ms` (average `63.23 ms`) vs `62 ms`
+    (average `62.03 ms`, `61-69 ms`).
+  - Across both rounds the new build improved by roughly 1-2 ms (median
+    about 1.6%, average about 1.1-1.9%).
+  - 100,000-file `tree`, `csv`, and `flat --sort name` outputs matched
+    byte-for-byte (SHA-256 identical).
+  - Rust tests passed: lib `415`, bin `6`, and all integration tests
+    (including `scan` `18`); clippy with and without probe, fmt, and Linux
+    target check passed.
+- Details:
+  - `Node::file_count` and `Node::dir_count` were `u64`; the number of
+    entries in a tree is bounded by the `u32` node index space, so subtree
+    counts fit in `u32` without changing saturation semantics.
+  - Changed both fields and `ChildBatch` sum accumulators to `u32`,
+    narrowing `Node` from 72 to 64 bytes (about 11% smaller). Conversion
+    points in output, reporting, UI, and delete-target creation cast counts
+    to `u64` where existing public structs use `u64`.
+  - Tightened the layout regression test bound from `72` to `64` bytes.
+- Not run:
+  - Cold-cache, non-empty, shared-blocks runtime, ReFS/exFAT/FAT32/network,
+    or Linux/macOS runtime benchmarks (only Linux target compilation was
+    checked).
+- Limitations:
+  - Public `Node::file_count` and `Node::dir_count` field types changed from
+    `u64` to `u32`; callers outside the crate that name these fields need
+    to convert. The measured gain is about 1-2 ms on the 1,000,000-file
+    fixture. Raw binaries and measurements are under `%TEMP%\dskr-perf` and
+    are not committed.
+
 ## 2026-12-20 - Remove unused Node own_logical field
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
