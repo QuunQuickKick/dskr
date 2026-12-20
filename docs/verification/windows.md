@@ -1,5 +1,56 @@
 # Windows
 
+## 2026-12-20 - Integrate Windows ReFS shared-block optimizations
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS and local ReFS volumes
+- Fixtures / cache (warm):
+  - local ReFS: temporary 5,000 x 64-byte files for a sanity benchmark;
+    `windows_fs` suite under `<refs-test-root>` (4096-byte cluster,
+    including block-clone / shared-block tests)
+- Privilege: standard user
+- dskr: branch `perf/windows-native-dir-expanded` (`9fc94bc`) baseline vs
+  integrated branch `perf/windows-shared-blocks-expanded` (`f4f9881`)
+- Commands:
+  - `cargo test --release --locked`
+  - `DSKR_TEST_ROOT=<refs-test-root> DSKR_TEST_FS=ReFS
+    cargo test --release --locked --test windows_fs -- --test-threads=1`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <refs-fixture> --no-tui --format json --shared-blocks --color
+    never --output NUL` (9 interleaved runs)
+- Result:
+  - All Rust tests passed: lib `420`, bin `6`, `scan` `18`, `windows_fs`
+    `30`, and all other integration tests.
+  - Local ReFS full `windows_fs` suite: `30 passed; 0 failed`, including
+    block-clone accounting, shared-block hardlink counting, ReFS native
+    directory enumeration, CLI `shared-once` exactness, and identity
+    deletion.
+  - ReFS `--shared-blocks` JSON sanity run against the pre-ReFS-integration
+    output stack (`c285a47`) showed median `113.4 ms` -> `111.6 ms`
+    (about 1.6% faster; combined effect with the native-directory work).
+  - `clippy` (with and without probe), `fmt --check`, and Linux target
+    `cargo check` passed.
+- Details:
+  - Applied the verified Windows shared-block optimizations: reuse the
+    extent query buffer, cache `BY_HANDLE_FILE_INFORMATION` for snapshots,
+    cache Windows drive filesystem kind, reuse the metadata handle for
+    shared-block extent collection, and snapshot-check ReFS files with
+    `FileBasicInfo`.
+  - Reconciled with the current scan stack: kept `Box<PendingShared>` for
+    ordinary batches, preserved ReFS 128-bit FileId handling, and reused
+    the open metadata handle without closing it twice.
+- Not run:
+  - Isolated timed comparison against immediate parent `9fc94bc`,
+    exFAT / FAT32 / SMB shared-block benchmarks, other ReFS cluster sizes,
+    or cold-cache / Linux / macOS runtime tests.
+- Limitations:
+  - `--shared-blocks` remains experimental and opt-in; measurements are
+    from one local ReFS volume with warm cache. Raw binaries and temporary
+    fixtures are outside the repository and not committed.
+
 ## 2026-12-20 - Expand native directory enumeration to ReFS / exFAT / FAT32
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
