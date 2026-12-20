@@ -311,25 +311,24 @@ fn append_json_node(
         && !n.truncated
         && shared_once.is_none()
     {
-        if let Some(name) = name.to_str() {
-            if name.bytes().all(json_plain_byte) {
-                buf.extend_from_slice(b"{\"name\":\"");
-                buf.extend_from_slice(name.as_bytes());
-                if n.total_alloc == 0 && n.total_logical == 0 {
-                    buf.extend_from_slice(
-                        b"\",\"type\":\"file\",\"allocated\":0,\"logical\":0,\"files\":1,\"dirs\":0,\"errors\":0,\"mtime\":",
-                    );
-                } else {
-                    buf.extend_from_slice(b"\",\"type\":\"file\",\"allocated\":");
-                    push_u64(buf, n.total_alloc);
-                    buf.extend_from_slice(b",\"logical\":");
-                    push_u64(buf, n.total_logical);
-                    buf.extend_from_slice(b",\"files\":1,\"dirs\":0,\"errors\":0,\"mtime\":");
-                }
-                mtime_cache.push(buf, n.mtime);
-                buf.extend_from_slice(b",\"truncated\":false}");
-                return false;
+        let name_bytes = name.as_encoded_bytes();
+        if name_bytes.iter().all(|&byte| json_plain_byte(byte)) {
+            buf.extend_from_slice(b"{\"name\":\"");
+            buf.extend_from_slice(name_bytes);
+            if n.total_alloc == 0 && n.total_logical == 0 {
+                buf.extend_from_slice(
+                    b"\",\"type\":\"file\",\"allocated\":0,\"logical\":0,\"files\":1,\"dirs\":0,\"errors\":0,\"mtime\":",
+                );
+            } else {
+                buf.extend_from_slice(b"\",\"type\":\"file\",\"allocated\":");
+                push_u64(buf, n.total_alloc);
+                buf.extend_from_slice(b",\"logical\":");
+                push_u64(buf, n.total_logical);
+                buf.extend_from_slice(b",\"files\":1,\"dirs\":0,\"errors\":0,\"mtime\":");
             }
+            mtime_cache.push(buf, n.mtime);
+            buf.extend_from_slice(b",\"truncated\":false}");
+            return false;
         }
     }
     buf.extend_from_slice(b"{\"name\":");
@@ -572,12 +571,19 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("csv stack").1 += 1;
-            let name = tree.name(child).to_string_lossy();
+            let name_os = tree.name(child);
+            let name_bytes = name_os.as_encoded_bytes();
+            let name_safe = name_bytes.iter().all(|&byte| csv_plain_byte(byte));
             let child_parent_len = path.len();
             let parent_safe = path_safe;
             path.push(std::path::MAIN_SEPARATOR);
-            path.push_str(name.as_ref());
-            path_safe = parent_safe && name.as_bytes().iter().all(|&b| csv_plain_byte(b));
+            if name_safe {
+                // SAFETY: `csv_plain_byte` は印字可能 ASCII だけを許可する。
+                path.push_str(unsafe { std::str::from_utf8_unchecked(name_bytes) });
+            } else {
+                path.push_str(name_os.to_string_lossy().as_ref());
+            }
+            path_safe = parent_safe && name_safe;
             append_csv_row(
                 &mut out,
                 tree,
