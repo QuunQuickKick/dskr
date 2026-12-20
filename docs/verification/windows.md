@@ -1,5 +1,47 @@
 # Windows
 
+## 2026-12-20 - Append batch child names with a cached arena cursor
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache: 1,000,000 empty files (1,000 directories x 1,000), warm
+  cache
+- Privilege: standard user
+- dskr: branch `perf/windows-native-name-inline` (`eb1cc2e`) baseline vs
+  stacked branch `perf/tree-batch-name-cursor` (`2ce07ed`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (21 interleaved runs;
+    baseline/new binaries built from the same host)
+  - Output comparison for `tree --depth 0` on the 1,000,000-file fixture
+- Result:
+  - Tree scan median: baseline `112 ms` (`110-118 ms`) vs `109 ms`
+    (`108-116 ms`), about 2.7% faster.
+  - 1,000,000-file `tree` output matched byte-for-byte (SHA-256 identical).
+  - Rust tests passed: lib `412`, bin `6`, and all integration tests; clippy
+    with and without probe, fmt, and Linux target check passed.
+- Details:
+  - `ChildBatch` now caches the current `NameArena` chunk and write offset
+    for the duration of one flush. Typical names append after a single
+    chunk-boundary comparison; chunk rolls and huge names fall back to
+    `NameArena::push_bytes`.
+  - The flush path passes pre-encoded name bytes from `BatchNames` directly
+    to the crate-internal `ChildBatch::push_bytes`, avoiding an `OsStr`
+    round trip per child.
+  - Added a unit test covering direct byte pushes, an `OsStr` push, and a
+    name larger than one arena chunk.
+- Not run:
+  - 100,000-file, non-empty, cold-cache, non-NTFS, or non-Windows benchmarks
+    (only Linux target compilation was checked).
+- Limitations:
+  - The measured wall-time reduction is about 3 ms on a 1,000,000-file scan.
+    Raw binaries and measurements are under `%TEMP%\dskr-perf` and are not
+    committed.
+
 ## 2026-12-20 - Keep short ASCII native directory names inline
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
