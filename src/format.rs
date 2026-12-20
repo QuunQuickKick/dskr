@@ -105,6 +105,39 @@ impl SizeFormat {
         }
     }
 
+    /// `format` と同じ表記を既存の `String` へ追記する。
+    ///
+    /// ツリー描画のように行ごとに呼ばれる経路で一時 `String` の確保を避ける。
+    pub(crate) fn push_to(&self, bytes: u64, out: &mut String) {
+        use std::fmt::Write as _;
+
+        match self.display {
+            UnitDisplay::Auto => {
+                let base = self.system.base();
+                let mut value = bytes as f64;
+                let mut exponent = 0u8;
+                while value >= base && exponent < 6 {
+                    value /= base;
+                    exponent += 1;
+                }
+                if exponent == 0 {
+                    let _ = write!(out, "{bytes} B");
+                } else {
+                    let _ = write!(out, "{value:.1} {}", self.system.prefix(exponent));
+                }
+            }
+            UnitDisplay::Fixed(0) => {
+                push_human_count(out, bytes);
+                out.push_str(" B");
+            }
+            UnitDisplay::Fixed(n) => {
+                let base = self.system.base();
+                let value = bytes as f64 / base.powi(n as i32);
+                let _ = write!(out, "{value:.1} {}", self.system.prefix(n));
+            }
+        }
+    }
+
     /// 表示単位そのもののラベル (自動 / B / KiB / ...)。
     pub fn display_label(&self) -> String {
         match self.display {
@@ -138,16 +171,30 @@ impl SizeFormat {
 }
 
 pub fn human_count(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    let bytes = s.as_bytes();
-    for (i, b) in bytes.iter().enumerate() {
+    let mut out = String::with_capacity(20);
+    push_human_count(&mut out, n);
+    out
+}
+
+fn push_human_count(out: &mut String, n: u64) {
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    let mut value = n;
+    loop {
+        pos -= 1;
+        digits[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let bytes = &digits[pos..];
+    for (i, &byte) in bytes.iter().enumerate() {
         if i > 0 && (bytes.len() - i) % 3 == 0 {
             out.push(',');
         }
-        out.push(*b as char);
+        out.push(byte as char);
     }
-    out
 }
 
 /// "10M" / "512" / "2g" のような文字列をバイト数へ変換する。
@@ -241,6 +288,42 @@ mod tests {
         assert_eq!(human_size(1536), "1.5 KiB");
         assert_eq!(human_size(1024 * 1024 * 1024), "1.0 GiB");
         assert_eq!(human_size(u64::MAX), "16.0 EiB");
+    }
+
+    #[test]
+    fn push_to_matches_format() {
+        use std::fmt::Write as _;
+
+        let formats = [
+            SizeFormat::default(),
+            SizeFormat {
+                system: UnitSystem::Si,
+                display: UnitDisplay::Auto,
+            },
+            SizeFormat {
+                system: UnitSystem::Iec,
+                display: UnitDisplay::Fixed(0),
+            },
+            SizeFormat {
+                system: UnitSystem::Si,
+                display: UnitDisplay::Fixed(2),
+            },
+            SizeFormat {
+                system: UnitSystem::Iec,
+                display: UnitDisplay::Fixed(6),
+            },
+        ];
+        for format in formats {
+            for bytes in [0, 1, 999, 1000, 1023, 1024, 1536, 1 << 20, u64::MAX] {
+                let mut actual = String::new();
+                actual.push('x');
+                format.push_to(bytes, &mut actual);
+                assert_eq!(&actual[1..], format.format(bytes), "{format:?} {bytes}");
+                let mut count = String::new();
+                let _ = write!(count, "{}", format.format(bytes));
+                assert_eq!(count, format.format(bytes));
+            }
+        }
     }
 
     #[test]

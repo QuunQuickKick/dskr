@@ -324,6 +324,7 @@ fn render_children(
         kids.truncate(opts.top);
     }
     let shown = kids.len();
+    let mut size_buf = String::with_capacity(24);
 
     for (i, &idx) in kids.iter().enumerate() {
         let is_last = i + 1 == shown && shown == total_kids;
@@ -347,7 +348,14 @@ fn render_children(
         if color {
             out.push_str("\x1b[0m");
         }
-        let _ = write!(out, "  {:>10}  {:>5.1}%", human_bytes(opts, size), pct);
+        out.push_str("  ");
+        size_buf.clear();
+        opts.size.push_to(size, &mut size_buf);
+        for _ in 0..10usize.saturating_sub(size_buf.len()) {
+            out.push(' ');
+        }
+        out.push_str(&size_buf);
+        let _ = write!(out, "  {:>5.1}%", pct);
         if node.kind == NodeKind::Dir {
             let unit = match opts.locale {
                 crate::locale::Locale::Ja => "ファイル",
