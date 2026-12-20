@@ -225,11 +225,31 @@ pub struct ChildBatch<'a> {
     ids: &'a mut Vec<FileId>,
     id_links: &'a mut Vec<bool>,
     has_truncated: &'a mut bool,
+    dir_indices: &'a mut Vec<u32>,
     parent: u32,
     max_nodes: u64,
     /// 名前アリーナ末尾のチャンクと書き込み位置。バッチ内では他の書き込みが
     /// ないため、チャンク境界の確認を 1 回の長さ比較に省略できる。
     name_cursor: Option<(u16, u32)>,
+    /// バッチ内の非ディレクトリ子の集計。Drop で親へ 1 回だけ加算する。
+    sum_alloc: u64,
+    sum_logical: u64,
+    sum_files: u64,
+    sum_dirs: u64,
+}
+
+impl Drop for ChildBatch<'_> {
+    fn drop(&mut self) {
+        if self.sum_alloc == 0 && self.sum_logical == 0 && self.sum_files == 0 && self.sum_dirs == 0
+        {
+            return;
+        }
+        let parent = &mut self.nodes[self.parent as usize];
+        parent.total_alloc = parent.total_alloc.saturating_add(self.sum_alloc);
+        parent.total_logical = parent.total_logical.saturating_add(self.sum_logical);
+        parent.file_count = parent.file_count.saturating_add(self.sum_files);
+        parent.dir_count = parent.dir_count.saturating_add(self.sum_dirs);
+    }
 }
 
 impl ChildBatch<'_> {
@@ -283,7 +303,16 @@ impl ChildBatch<'_> {
         };
         let idx = self.nodes.len() as u32;
         node.name = name_ref;
-        self.nodes.push(node);
+        if node.kind == NodeKind::Dir {
+            self.nodes.push(node);
+            self.dir_indices.push(idx);
+            self.sum_dirs = self.sum_dirs.saturating_add(1);
+        } else {
+            self.sum_alloc = self.sum_alloc.saturating_add(node.total_alloc);
+            self.sum_logical = self.sum_logical.saturating_add(node.total_logical);
+            self.sum_files = self.sum_files.saturating_add(node.file_count);
+            self.nodes.push(node);
+        }
         self.children.push(idx);
         Some(idx)
     }
@@ -495,6 +524,8 @@ pub struct Tree {
     pub shared_once: Option<Vec<u64>>,
     /// 共有範囲を持つノード。削除後の再スキャン判定に使う。
     pub shared_nodes: Vec<u32>,
+    /// ルート以外のディレクトリノード番号 (作成順)。
+    dir_indices: Vec<u32>,
     /// いずれかのノードで truncated が立ったか。
     has_truncated: bool,
 }
@@ -517,6 +548,7 @@ impl Tree {
             shared_blocks: crate::scan::shared::SharedBlockSummary::disabled(),
             shared_once: None,
             shared_nodes: Vec::new(),
+            dir_indices: Vec::new(),
             has_truncated: false,
         }
     }
@@ -592,6 +624,7 @@ impl Tree {
             children,
             ids,
             id_links,
+            dir_indices,
             has_truncated,
             ..
         } = self;
@@ -613,9 +646,14 @@ impl Tree {
                 ids,
                 id_links,
                 has_truncated,
+                dir_indices,
                 parent,
                 max_nodes,
                 name_cursor,
+                sum_alloc: 0,
+                sum_logical: 0,
+                sum_files: 0,
+                sum_dirs: 0,
             };
             f(&mut batch)
         };
@@ -649,7 +687,25 @@ impl Tree {
         let idx = self.nodes.len() as u32;
         let mut node = node;
         node.name = name_ref;
-        self.nodes.push(node);
+        if node.kind == NodeKind::Dir {
+            self.nodes.push(node);
+            self.dir_indices.push(idx);
+            let parent_node = &mut self.nodes[parent as usize];
+            parent_node.dir_count = parent_node.dir_count.saturating_add(1);
+        } else {
+            let (ta, tl, fc, dc) = (
+                node.total_alloc,
+                node.total_logical,
+                node.file_count,
+                node.dir_count,
+            );
+            self.nodes.push(node);
+            let parent_node = &mut self.nodes[parent as usize];
+            parent_node.total_alloc = parent_node.total_alloc.saturating_add(ta);
+            parent_node.total_logical = parent_node.total_logical.saturating_add(tl);
+            parent_node.file_count = parent_node.file_count.saturating_add(fc);
+            parent_node.dir_count = parent_node.dir_count.saturating_add(dc);
+        }
         self.children.entry(parent).or_default().push(idx);
         Some(idx)
     }
@@ -701,6 +757,9 @@ impl Tree {
             }
             cur = n.parent;
         }
+        if kind == NodeKind::Dir {
+            self.dir_indices.retain(|&i| i != idx);
+        }
         true
     }
 
@@ -724,6 +783,27 @@ impl Tree {
         true
     }
 
+    /// ファイル 1 件の割当合計を更新し、直属の親ディレクトリの合計も
+    /// 差分だけ調整する。祖先ディレクトリは `aggregate` で伝播する。
+    pub(crate) fn set_file_alloc(&mut self, idx: u32, value: u64) {
+        let (parent, old_total) = {
+            let node = &mut self.nodes[idx as usize];
+            let old = node.total_alloc;
+            node.own_alloc = value;
+            node.total_alloc = value;
+            (node.parent, old)
+        };
+        if old_total == value || parent == u32::MAX {
+            return;
+        }
+        let parent_node = &mut self.nodes[parent as usize];
+        if value > old_total {
+            parent_node.total_alloc = parent_node.total_alloc.saturating_add(value - old_total);
+        } else {
+            parent_node.total_alloc = parent_node.total_alloc.saturating_sub(old_total - value);
+        }
+    }
+
     /// いずれかのノードで truncated が立っているか。
     pub fn is_truncated(&self) -> bool {
         self.has_truncated
@@ -735,28 +815,29 @@ impl Tree {
         self.has_truncated = true;
     }
 
-    /// 子リストを持つディレクトリノードだけをノード番号の降順で集計する。
-    /// 子は必ず親より後のインデックスなので、後ろから 1 回で足りる。
+    /// ディレクトリノードの合計を親へ伝播する。
+    ///
+    /// 非ディレクトリ子の合計は追加時に直属の親へ加算済みなので、
+    /// ディレクトリノードだけを作成順の逆 (子から親) に処理する。
     pub fn aggregate(&mut self) {
         let Tree {
-            nodes, children, ..
+            nodes, dir_indices, ..
         } = self;
-        for key in directory_indices_desc(nodes, children) {
-            let Some(kids) = children.get(&key) else {
-                continue;
+        for &idx in dir_indices.iter().rev() {
+            let (parent, ta, tl, fc, dc) = {
+                let n = &nodes[idx as usize];
+                (
+                    n.parent,
+                    n.total_alloc,
+                    n.total_logical,
+                    n.file_count,
+                    n.dir_count,
+                )
             };
-            let (mut ta, mut tl, mut fc, mut dc) = (0u64, 0u64, 0u64, 0u64);
-            for &c in kids {
-                let ch = &nodes[c as usize];
-                ta = ta.saturating_add(ch.total_alloc);
-                tl = tl.saturating_add(ch.total_logical);
-                fc = fc.saturating_add(ch.file_count);
-                dc = dc.saturating_add(ch.dir_count);
-                if ch.kind == NodeKind::Dir {
-                    dc = dc.saturating_add(1);
-                }
+            if parent == u32::MAX {
+                continue;
             }
-            let n = &mut nodes[key as usize];
+            let n = &mut nodes[parent as usize];
             n.total_alloc = n.total_alloc.saturating_add(ta);
             n.total_logical = n.total_logical.saturating_add(tl);
             n.file_count = n.file_count.saturating_add(fc);
@@ -904,6 +985,24 @@ mod tests {
         assert_eq!(store[total - 1].own_alloc, (total - 1) as u64);
         assert_eq!(store.iter().count(), total);
         assert!(store.get(total).is_none());
+    }
+
+    #[test]
+    fn set_file_alloc_adjusts_parent_before_aggregate() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let d = t
+            .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
+            .unwrap();
+        let f = t
+            .push_child_capped(d, OsStr::new("a"), Node::file(d, 2, 100, 100, 0), 100)
+            .unwrap();
+        t.set_file_alloc(f, 40);
+        assert_eq!(t.node(f).total_alloc, 40);
+        assert_eq!(t.node(d).total_alloc, 40);
+        t.aggregate();
+        assert_eq!(t.node(0).total_alloc, 40);
+        assert_eq!(t.node(0).file_count, 1);
+        assert_eq!(t.node(0).dir_count, 1);
     }
 
     #[test]

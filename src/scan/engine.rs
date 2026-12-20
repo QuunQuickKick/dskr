@@ -1512,16 +1512,10 @@ fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u
             .max()
             .unwrap_or(0);
         for &idx in nodes.iter() {
-            let node = &mut tree.nodes[idx as usize];
-            node.own_alloc = 0;
-            // aggregate() はファイルの total_alloc を再計算しないため、
-            // own_alloc と同時に更新する。
-            node.total_alloc = 0;
+            tree.set_file_alloc(idx, 0);
         }
         if let Some(&rep) = nodes.first() {
-            let node = &mut tree.nodes[rep as usize];
-            node.own_alloc = alloc;
-            node.total_alloc = alloc;
+            tree.set_file_alloc(rep, alloc);
         }
     }
 }
