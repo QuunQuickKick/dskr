@@ -1,5 +1,54 @@
 # Windows
 
+## 2026-12-21 - Byte-scan Markdown code escaping
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/html-escape-fastpath` (`42677c7`) baseline vs
+  integrated `perf/markdown-escape-fastpath` (`fc27bc5`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format markdown --color never
+    --depth <0|2> --top 0 --output NUL` (7 interleaved runs)
+  - Markdown output comparisons at depth 0 and 2
+- Result:
+  - Markdown `--depth 0 --top 0`: median `60.30 -> 58.26 ms` (`3.4%`
+    faster).
+  - Markdown `--depth 2 --top 0`: `77.76 -> 74.86 ms` (`3.7%` faster).
+  - Output equivalence: only generated-timestamp lines differed; all table
+    and tree lines matched.
+  - Tests passed both without and with `probe` (lib `425`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - `push_md_code` now scans raw UTF-8 bytes, copies unescaped runs with
+    `push_str`, and emits the same Markdown escape sequences for ASCII
+    syntax characters, control bytes/DEL, and C1 controls. Non-ASCII text
+    remains byte-identical.
+  - Added a unit test comparing the byte-scan path against the shared
+    `md_code` helper for plain, Windows path, syntax-heavy, control/C1, and
+    Unicode inputs.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement applies to Markdown inline-code path escaping; HTML / JSON
+    / CSV paths are unchanged in this step. Measurements are single-host
+    warm cache including process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Fast-path HTML escaping for plain text
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
