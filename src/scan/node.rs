@@ -437,7 +437,6 @@ pub struct Node {
     pub kind: NodeKind,
     /// ファイル/その他のノード自体のサイズ。ディレクトリは 0。
     pub own_alloc: u64,
-    pub own_logical: u64,
     /// 集計後のサブツリー合計。
     pub total_alloc: u64,
     pub total_logical: u64,
@@ -457,7 +456,6 @@ impl Node {
             parent,
             kind: NodeKind::Dir,
             own_alloc: 0,
-            own_logical: 0,
             total_alloc: 0,
             total_logical: 0,
             file_count: 0,
@@ -475,7 +473,6 @@ impl Node {
             parent,
             kind: NodeKind::File,
             own_alloc: alloc,
-            own_logical: logical,
             total_alloc: alloc,
             total_logical: logical,
             file_count: 1,
@@ -493,7 +490,6 @@ impl Node {
             parent,
             kind: NodeKind::Other,
             own_alloc: alloc,
-            own_logical: logical,
             total_alloc: alloc,
             total_logical: logical,
             file_count: 0,
@@ -513,7 +509,6 @@ impl Node {
             parent,
             kind: NodeKind::Blocked,
             own_alloc: 0,
-            own_logical: 0,
             total_alloc: 0,
             total_logical: 0,
             file_count: 0,
@@ -1012,9 +1007,9 @@ mod tests {
     #[test]
     fn node_layout_stays_compact() {
         // repr(Rust) のレイアウトは ABI 保証がないため等値では固定しない。
-        // 名前をアリーナへ移した状態 (実測 80 B) を保つための上限。
+        // 未使用の own_logical を外した状態 (実測 72 B) を保つための上限。
         let size = std::mem::size_of::<Node>();
-        assert!(size <= 84, "Node が大きくなりすぎています: {size}");
+        assert!(size <= 72, "Node が大きくなりすぎています: {size}");
     }
 
     #[test]
