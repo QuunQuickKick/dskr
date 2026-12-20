@@ -682,6 +682,10 @@ pub(crate) fn html_escape(s: &str) -> String {
 
 /// `html_escape` と同じ無害化を既存の `String` へ追記する。
 pub(crate) fn push_html_escape(out: &mut String, s: &str) {
+    if !html_escape_needed(s) {
+        out.push_str(s);
+        return;
+    }
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -693,6 +697,23 @@ pub(crate) fn push_html_escape(out: &mut String, s: &str) {
             c => out.push(c),
         }
     }
+}
+
+fn html_escape_needed(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'') || b < 0x20 || b == 0x7f {
+            return true;
+        }
+        // C1 制御文字 (U+0080..U+009F) は UTF-8 で C2 80..9F になる。
+        if b == 0xc2 && i + 1 < bytes.len() && (0x80..=0x9f).contains(&bytes[i + 1]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// `<pre>` 用。通常のツリー出力のように置換対象のない文字列は
@@ -1295,6 +1316,21 @@ mod tests {
                 "{format:?} tree should span lines: {pre}"
             );
             assert!(pre.lines().count() >= 2, "{format:?} tree too short: {pre}");
+        }
+    }
+
+    #[test]
+    fn push_html_escape_matches_string_helper() {
+        let cases = [
+            "plain/path.txt",
+            "a & b < c > d \" e ' f",
+            "tab\tnewline\nctrl\u{1}c1\u{85}",
+            "日本語 / パス",
+        ];
+        for input in cases {
+            let mut out = String::from("pre");
+            push_html_escape(&mut out, input);
+            assert_eq!(&out[3..], html_escape(input), "{input:?}");
         }
     }
 
