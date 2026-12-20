@@ -542,6 +542,65 @@ fn windows_hidden_and_system_attributes_are_included_by_default() {
     assert!(child(&out, "system.bin").is_none());
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_native_directory_fastpath_matches_metadata_path() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
+
+    let dir = tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    let nested = sub.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("deep.txt"), vec![0u8; 123]).unwrap();
+    fs::write(sub.join("child.txt"), vec![0u8; 45]).unwrap();
+    fs::create_dir(dir.path().join("empty")).unwrap();
+    let hidden = dir.path().join("hidden-dir");
+    fs::create_dir(&hidden).unwrap();
+    fs::write(hidden.join("secret.txt"), vec![0u8; 7]).unwrap();
+    let mut wide: Vec<u16> = hidden.as_os_str().encode_wide().chain(Some(0)).collect();
+    let ok = unsafe { SetFileAttributesW(wide.as_mut_ptr(), FILE_ATTRIBUTE_HIDDEN) };
+    assert_ne!(ok, 0, "SetFileAttributesW failed for hidden-dir");
+
+    let fast = scan(dir.path(), cfg(dir.path()));
+    let mut generic_cfg = cfg(dir.path());
+    // follow_links 有効時はディレクトリをメタデータ経由の従来経路で処理する。
+    generic_cfg.follow_links = true;
+    let generic = scan(dir.path(), generic_cfg);
+    assert_eq!(fast.error_count, 0);
+    assert_eq!(generic.error_count, 0);
+    for name in ["sub", "empty", "hidden-dir"] {
+        let fast_idx = child(&fast, name).expect("fast dir node");
+        let generic_idx = child(&generic, name).expect("generic dir node");
+        assert_eq!(
+            fast.tree.node(fast_idx).kind,
+            generic.tree.node(generic_idx).kind
+        );
+        assert_eq!(
+            fast.tree.node(fast_idx).mtime,
+            generic.tree.node(generic_idx).mtime
+        );
+        assert_eq!(
+            fast.tree.node(fast_idx).total_logical,
+            generic.tree.node(generic_idx).total_logical
+        );
+    }
+    assert_eq!(
+        fast.tree.node(fast.tree.root).file_count,
+        generic.tree.node(generic.tree.root).file_count
+    );
+    assert_eq!(
+        fast.tree.node(fast.tree.root).dir_count,
+        generic.tree.node(generic.tree.root).dir_count
+    );
+
+    let mut hidden_cfg = cfg(dir.path());
+    hidden_cfg.skip_hidden = true;
+    let filtered = scan(dir.path(), hidden_cfg);
+    assert!(child(&filtered, "hidden-dir").is_none());
+    assert!(child(&filtered, "sub").is_some());
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_hidden_flag_is_included_by_default() {

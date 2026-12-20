@@ -1769,6 +1769,51 @@ fn process_dir(
                 );
                 continue;
             }
+            // 通常のディレクトリも列挙時の属性・時刻だけで登録する。
+            // 再解析ポイント、およびメタデータや ID が必要なオプション付き走査は
+            // 従来経路で確認する。
+            if kind.is_dir()
+                && !native.is_reparse()
+                && !sh.cfg.local_only
+                && !sh.cfg.one_file_system
+                && !sh.cfg.collect_identity()
+                && !sh.cfg.follow_links
+            {
+                if sh.cfg.max_depth.is_some_and(|m| depth + 1 > m) {
+                    sh.mark_truncated(node);
+                    continue;
+                }
+                if sh.cfg.skip_hidden
+                    && platform::attributes_have_hidden_or_system(native.attributes)
+                {
+                    continue;
+                }
+                child_path_buf.clear();
+                child_path_buf.push(&path);
+                child_path_buf.push(name);
+                if sh.cfg.skip_pseudo && path::is_pseudo_path(child_path_buf.as_path()) {
+                    continue;
+                }
+                let child_identity = IdentityScope {
+                    allowed: parent_identity.allowed && sh.cfg.collect_identity(),
+                    volume: None,
+                };
+                let volume = None;
+                if sh.dir_allowed(child_path_buf.as_path(), volume, false) {
+                    if !sh.queue_dir(
+                        node,
+                        name,
+                        child_path_buf.clone(),
+                        depth + 1,
+                        native.mtime,
+                        None,
+                        child_identity,
+                    ) {
+                        break;
+                    }
+                    continue;
+                }
+            }
         }
 
         child_path_buf.clear();
