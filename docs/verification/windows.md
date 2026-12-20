@@ -1,5 +1,55 @@
 # Windows
 
+## 2026-12-20 - Register native NTFS directories without metadata calls
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 1,000 empty directories directly under the scan root
+- Privilege: standard user
+- dskr: branch `perf/tree-batch-name-cursor` (`a030f21`) baseline vs stacked
+  branch `perf/windows-native-dir-fastpath2` (`466e8af`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (21 interleaved runs
+    for the 1,000,000-file fixture, 15 for the 1,000-directory fixture;
+    baseline/new binaries built from the same host)
+  - Output comparisons for both fixtures
+- Result:
+  - 1,000,000-file fixture median: baseline `107 ms` (`105-110 ms`) vs
+    `88 ms` (`87-99 ms`), about 17.8% faster.
+  - 1,000-directory fixture median: baseline `50 ms` (`50-61 ms`) vs
+    `23 ms` (`21-24 ms`), about 54% faster.
+  - Both fixtures' `tree` output matched byte-for-byte (SHA-256 identical).
+  - Rust tests passed: lib `412`, bin `6`, and all integration tests
+    (including `scan` `18`); clippy with and without probe, fmt, and Linux
+    target check passed.
+- Details:
+  - Normal NTFS directory entries from the native `GetFileInformationByHandleEx`
+    enumeration were already returning kind, attributes, and mtime, but the
+    engine still called `symlink_metadata` for every directory before queueing.
+  - Added a native directory fast path that checks `max_depth`, hidden/system
+    attributes, pseudo paths, and `dir_allowed` using the enumerated fields,
+    then queues the directory with the native mtime and no metadata syscall.
+  - The fast path is limited to non-reparse directories when `local_only`,
+    `one_file_system`, `collect_identity`, and `follow_links` are all disabled;
+    reparse points and those option combinations keep the existing metadata
+    path. Added a Windows scan test comparing fast/generic results, mtime, and
+    hidden-directory filtering.
+- Not run:
+  - Cold-cache, 100,000-file, non-empty, ReFS/exFAT/FAT32/network, or
+    Linux/macOS benchmarks (only Linux target compilation was checked).
+- Limitations:
+  - This optimizes default local NTFS directory scans; scans requiring delete
+    identity collection, link following, or volume restrictions still call
+    metadata per directory. Raw binaries and measurements are under
+    `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-20 - Append batch child names with a cached arena cursor
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
