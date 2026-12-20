@@ -1,5 +1,48 @@
 # Windows
 
+## 2026-12-20 - Keep short ASCII native directory names inline
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache: 1,000,000 empty files (1,000 directories x 1,000), warm
+  cache
+- Privilege: standard user
+- dskr: branch `perf/tree-truncated-flag` (`daa13ba`) baseline vs stacked
+  branch `perf/windows-native-name-inline` (`e955fcb`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (15 interleaved runs;
+    baseline/new binaries built from the same host)
+  - Output comparison for `tree --depth 0` on the 1,000,000-file fixture
+- Result:
+  - Tree scan median: baseline `116 ms` (`114-122 ms`) vs `112 ms`
+    (`110-115 ms`), about 3.4% faster. Every new run was at or below the
+    baseline median.
+  - 1,000,000-file `tree` output matched byte-for-byte (SHA-256 identical).
+  - Rust tests passed: lib `411`, bin `6`, and all integration tests; clippy
+    with and without probe, fmt, and Linux target check passed.
+- Details:
+  - Windows native directory enumeration previously converted every UTF-16
+    name with `OsString::from_wide`, allocating a heap buffer per entry even
+    for ordinary short ASCII filenames.
+  - `NativeName` now stores short ASCII names (up to 23 bytes) inline as
+    WTF-8 and returns `&OsStr` without allocation. Longer or non-ASCII names
+    fall back to `OsString::from_wide`.
+  - Added unit coverage for the inline boundary, heap fallback, and a
+    non-ASCII filename read from the filesystem.
+- Not run:
+  - 100,000-file, non-empty, cold-cache, non-NTFS, or non-Windows benchmarks
+    (only Linux target compilation was checked).
+- Limitations:
+  - The measured wall-time reduction is about 4 ms on a 1,000,000-file scan.
+    Names longer than 23 bytes or containing non-ASCII characters still use
+    the existing heap path. Raw binaries and measurements are under
+    `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-19 - Track tree truncated flag incrementally
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
