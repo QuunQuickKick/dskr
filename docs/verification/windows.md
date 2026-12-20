@@ -1,5 +1,71 @@
 # Windows
 
+## 2026-12-20 - Fold Node own_alloc into total_alloc
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 empty files (100 directories x 1,000)
+  - 100,000 one-byte files (100 directories x 1,000)
+  - 1,000 empty directories directly under the scan root
+- Privilege: standard user
+- dskr: branch `perf/windows-hardlink-candidates-compact` (`9ea0d4a`)
+  baseline vs stacked branch `perf/node-drop-own-alloc` (`3c7d3e8`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `cargo build --release --locked`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (two rounds of 31
+    interleaved runs for the 1,000,000-file fixture, 21 for the others;
+    baseline/new binaries built from the same host)
+  - `tree`, `csv`, `flat`, and `json` output comparisons on the
+    100,000-one-byte and mixed fixture (JSON compared after normalizing
+    timestamp, elapsed time, and free-space values)
+- Result:
+  - 1,000,000-file fixture, round 1: baseline median `63.2 ms`
+    (average `65.58 ms`) vs `61.5 ms` (average `64.79 ms`), about 2.7%
+    faster by median and 1.2% by average.
+  - Round 2: baseline median `61.8 ms` (average `63.47 ms`) vs `61 ms`
+    (average `61.26 ms`), about 1.3% faster by median and 3.5% by average.
+  - 100,000 empty-file fixture: median `19.0 ms` vs `18.9 ms`
+    (averages `19.01 ms` vs `19.19 ms`, neutral within run noise).
+  - 100,000 one-byte fixture: median `22.2 ms` on both (averages
+    `22.65 ms` vs `22.30 ms`, neutral / slightly faster).
+  - 1,000-directory fixture: median `24.3 ms` on both (averages
+    `24.28 ms` vs `24.29 ms`, unchanged).
+  - `tree --depth 0` output matched byte-for-byte on all four fixtures.
+    `tree`, `csv`, and `flat` matched byte-for-byte and normalized JSON
+    matched semantically on the 100,000-one-byte and mixed fixtures.
+  - Rust tests passed: lib `415`, bin `6`, and all integration tests
+    (including `scan` `18` and `windows_fs` `28`); clippy with and without
+    probe, fmt, and Linux target check passed.
+- Details:
+  - `Node` carried both `own_alloc` and `total_alloc`. Files and `Other`
+    leaves have no children, so their post-scan `total_alloc` is already
+    their own allocation; `Dir` and `Blocked` always had own allocation 0
+    and no code read it.
+  - Removed the duplicate field and updated hardlink representative
+    selection, deletion transfer, shared-record capture, and output tests
+    to use `total_alloc`. `set_file_alloc` and `add_alloc` no longer keep
+    two allocation fields in sync.
+  - `Node` shrank from 64 to 56 bytes (about 12.5%), reducing each
+    32,768-node chunk from 2.0 MiB to 1.75 MiB. The layout regression
+    bound was tightened from 64 to 56 bytes.
+- Not run:
+  - Cold-cache, 1,000,000-file nonzero, shared-blocks runtime,
+    ReFS/exFAT/FAT32/network, or Linux/macOS runtime benchmarks (only
+    Linux target compilation was checked).
+- Limitations:
+  - The public `Node::own_alloc` field was removed; callers outside the
+    crate that need a file node's own allocation should use
+    `total_alloc`. The measured gain is small and noisy (about 1-2 ms on
+    the 1,000,000-file fixture). Raw binaries and measurements are under
+    `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-20 - Compact Windows hardlink candidates for sorting
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
