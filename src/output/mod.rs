@@ -802,31 +802,51 @@ pub(crate) fn md_code(s: &str) -> String {
 /// `md_code` と同じエスケープを既存の `String` へ追記する。
 pub(crate) fn push_md_code(out: &mut String, s: &str) {
     out.push_str("<code>");
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            '\\' => out.push_str("&#92;"),
-            '`' => out.push_str("&#96;"),
-            '*' => out.push_str("&#42;"),
-            '_' => out.push_str("&#95;"),
-            '[' => out.push_str("&#91;"),
-            ']' => out.push_str("&#93;"),
-            '|' => out.push_str("&#124;"),
-            '#' => out.push_str("&#35;"),
-            '!' => out.push_str("&#33;"),
-            '{' => out.push_str("&#123;"),
-            '}' => out.push_str("&#125;"),
-            '(' => out.push_str("&#40;"),
-            ')' => out.push_str("&#41;"),
-            '~' => out.push_str("&#126;"),
-            c if c.is_control() => out.push(' '),
-            c => out.push(c),
+    let bytes = s.as_bytes();
+    let mut run_start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let replacement = match bytes[i] {
+            b'&' => Some("&amp;"),
+            b'<' => Some("&lt;"),
+            b'>' => Some("&gt;"),
+            b'"' => Some("&quot;"),
+            b'\'' => Some("&#39;"),
+            b'\\' => Some("&#92;"),
+            b'`' => Some("&#96;"),
+            b'*' => Some("&#42;"),
+            b'_' => Some("&#95;"),
+            b'[' => Some("&#91;"),
+            b']' => Some("&#93;"),
+            b'|' => Some("&#124;"),
+            b'#' => Some("&#35;"),
+            b'!' => Some("&#33;"),
+            b'{' => Some("&#123;"),
+            b'}' => Some("&#125;"),
+            b'(' => Some("&#40;"),
+            b')' => Some("&#41;"),
+            b'~' => Some("&#126;"),
+            0x00..=0x1f | 0x7f => Some(" "),
+            _ => None,
+        };
+        if let Some(replacement) = replacement {
+            out.push_str(&s[run_start..i]);
+            out.push_str(replacement);
+            i += 1;
+            run_start = i;
+            continue;
         }
+        // C1 制御文字 (U+0080..U+009F) は UTF-8 で C2 80..9F になる。
+        if bytes[i] == 0xc2 && i + 1 < bytes.len() && (0x80..=0x9f).contains(&bytes[i + 1]) {
+            out.push_str(&s[run_start..i]);
+            out.push(' ');
+            i += 2;
+            run_start = i;
+            continue;
+        }
+        i += 1;
     }
+    out.push_str(&s[run_start..]);
     out.push_str("</code>");
 }
 
@@ -1297,6 +1317,22 @@ mod tests {
         assert_eq!(md_text("<x> & y"), "&lt;x&gt; &amp; y");
         assert_eq!(md_code("a|b"), "<code>a&#124;b</code>");
         assert!(md_code("<script>").starts_with("<code>&lt;script&gt;"));
+    }
+
+    #[test]
+    fn push_md_code_matches_string_helper() {
+        let cases = [
+            "plain/path.txt",
+            "C:\\dir\\name\\a_b-c.txt",
+            "a|b *c* `d` [e] #f !g {h} (i) ~j & < > \" '",
+            "tab\tnewline\nctrl\u{1}c1\u{85}del\u{7f}",
+            "日本語 / パス",
+        ];
+        for input in cases {
+            let mut out = String::from("pre");
+            push_md_code(&mut out, input);
+            assert_eq!(&out[3..], md_code(input), "{input:?}");
+        }
     }
 
     #[test]
