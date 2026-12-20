@@ -1,5 +1,36 @@
 # WSL
 
+## 2026-12-21 - Fast-path escaping for embedded HTML tree blocks check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-markdown-html-rows` (`0a04750`) vs
+  `perf/html-tree-escape` (`4f922c4`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <markdown|html> --color never
+    --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - Markdown median `117.4 -> 112.0 ms` (`4.6%` faster); HTML
+    `125.8 -> 119.5 ms` (`5.1%` faster).
+- Details:
+  - Verified the direct-write `<pre>` fast path on Linux; output fallback
+    behavior matches the previous escaping helper.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Build Markdown and HTML rows without temporary strings check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

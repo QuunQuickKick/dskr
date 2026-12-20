@@ -1,5 +1,55 @@
 # Windows
 
+## 2026-12-21 - Fast-path escaping for embedded HTML tree blocks
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-markdown-html-rows` (`eae9513`) baseline vs
+  integrated `perf/html-tree-escape` (`4f922c4`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <markdown|html> --color never
+    --depth 2 --top 0 --output NUL` (7 interleaved runs)
+  - output comparisons for Markdown / HTML depth-2 tree blocks
+- Result:
+  - Markdown `--depth 2 --top 0`: median `86.90 -> 82.88 ms` (`4.6%`
+    faster).
+  - HTML `--depth 2 --top 0`: `89.39 -> 82.73 ms` (`7.5%` faster).
+  - Output equivalence: Markdown / HTML differed only in generated-timestamp
+    / scan-metadata header lines; embedded tree and all rows matched.
+  - Tests passed both without and with `probe` (lib `423`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `write_html_escape_pre`: it scans raw UTF-8 bytes for HTML
+    specials, control bytes, and UTF-8 C1 controls; when none are present
+    it writes the tree String directly to the destination. Otherwise it
+    falls back to the existing `html_escape_pre` implementation.
+  - Markdown / HTML now stream the `<pre>` tree block through this writer
+    instead of allocating a second escaped String. Added a unit test
+    comparing fast-path and fallback output across plain, multibyte,
+    special-character, control, and C1-control inputs.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement targets Markdown / HTML embedded tree escaping (and avoids
+    a second allocation); fallback escaping behavior is unchanged.
+    Measurements are single-host warm cache including process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Build Markdown and HTML rows without temporary strings
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
