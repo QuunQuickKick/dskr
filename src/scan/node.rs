@@ -435,9 +435,8 @@ pub struct Node {
     name: NameRef,
     pub parent: u32,
     pub kind: NodeKind,
-    /// ファイル/その他のノード自体のサイズ。ディレクトリは 0。
-    pub own_alloc: u64,
-    /// 集計後のサブツリー合計。
+    /// 集計後のサブツリー合計。ファイルは子を持たないため、そのまま
+    /// ノード自身の割当サイズになる。
     pub total_alloc: u64,
     pub total_logical: u64,
     pub file_count: u32,
@@ -455,7 +454,6 @@ impl Node {
             name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Dir,
-            own_alloc: 0,
             total_alloc: 0,
             total_logical: 0,
             file_count: 0,
@@ -472,7 +470,6 @@ impl Node {
             name: NameRef::EMPTY,
             parent,
             kind: NodeKind::File,
-            own_alloc: alloc,
             total_alloc: alloc,
             total_logical: logical,
             file_count: 1,
@@ -489,7 +486,6 @@ impl Node {
             name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Other,
-            own_alloc: alloc,
             total_alloc: alloc,
             total_logical: logical,
             file_count: 0,
@@ -508,7 +504,6 @@ impl Node {
             name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Blocked,
-            own_alloc: 0,
             total_alloc: 0,
             total_logical: 0,
             file_count: 0,
@@ -855,8 +850,6 @@ impl Tree {
         if amount == 0 || idx == self.root || idx as usize >= self.nodes.len() {
             return false;
         }
-        self.nodes[idx as usize].own_alloc =
-            self.nodes[idx as usize].own_alloc.saturating_add(amount);
         let mut cur = idx;
         loop {
             let n = &mut self.nodes[cur as usize];
@@ -875,7 +868,6 @@ impl Tree {
         let (parent, old_total) = {
             let node = &mut self.nodes[idx as usize];
             let old = node.total_alloc;
-            node.own_alloc = value;
             node.total_alloc = value;
             (node.parent, old)
         };
@@ -1007,9 +999,10 @@ mod tests {
     #[test]
     fn node_layout_stays_compact() {
         // repr(Rust) のレイアウトは ABI 保証がないため等値では固定しない。
-        // 集計カウントを u32 にして 64 B に収めた状態を保つための上限。
+        // 集計カウントを u32、`own_alloc` を `total_alloc` に統合して 56 B に
+        // 収めた状態を保つための上限。
         let size = std::mem::size_of::<Node>();
-        assert!(size <= 64, "Node が大きくなりすぎています: {size}");
+        assert!(size <= 56, "Node が大きくなりすぎています: {size}");
     }
 
     #[test]
@@ -1087,13 +1080,13 @@ mod tests {
         }
         assert_eq!(store.len(), total);
         assert!(!store.is_empty());
-        assert_eq!(store[0].own_alloc, 0);
+        assert_eq!(store[0].total_alloc, 0);
         assert_eq!(
-            store[NODE_CHUNK_SIZE - 1].own_alloc,
+            store[NODE_CHUNK_SIZE - 1].total_alloc,
             (NODE_CHUNK_SIZE - 1) as u64
         );
-        assert_eq!(store[NODE_CHUNK_SIZE].own_alloc, NODE_CHUNK_SIZE as u64);
-        assert_eq!(store[total - 1].own_alloc, (total - 1) as u64);
+        assert_eq!(store[NODE_CHUNK_SIZE].total_alloc, NODE_CHUNK_SIZE as u64);
+        assert_eq!(store[total - 1].total_alloc, (total - 1) as u64);
         assert_eq!(store.iter().count(), total);
         assert!(store.get(total).is_none());
     }
@@ -1182,7 +1175,7 @@ mod tests {
     }
 
     #[test]
-    fn add_alloc_updates_own_and_ancestors() {
+    fn add_alloc_updates_node_and_ancestors() {
         let mut t = Tree::with_root(OsStr::new("root"), 0);
         let d = t
             .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
@@ -1194,7 +1187,6 @@ mod tests {
         assert_eq!(t.node(0).total_alloc, 0);
 
         assert!(t.add_alloc(f, 100));
-        assert_eq!(t.node(f).own_alloc, 100);
         assert_eq!(t.node(f).total_alloc, 100);
         assert_eq!(t.node(d).total_alloc, 100);
         assert_eq!(t.node(0).total_alloc, 100);

@@ -1541,11 +1541,11 @@ fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u
         nodes.extend(keyed.iter().map(|&(_, idx)| idx));
 
         // Unix は走査中に代表以外を 0 にしている。Windows の走査後グループは
-        // 全ノードが同じ own_alloc を持つため、合計ではなく最大値を使う
+        // 全ノードが同じ割当サイズを持つため、合計ではなく最大値を使う
         // (同じ実体なので本来は同値)。
         let alloc = nodes
             .iter()
-            .map(|&idx| tree.nodes[idx as usize].own_alloc)
+            .map(|&idx| tree.nodes[idx as usize].total_alloc)
             .max()
             .unwrap_or(0);
         for &idx in nodes.iter() {
@@ -2128,7 +2128,7 @@ impl Shared {
                 children_batch.reserve(batch.len());
                 children_batch.begin_name_batch(names.all());
                 for (span, n, hardlink, identity, shared) in batch.drain(..) {
-                    let own_alloc = n.own_alloc;
+                    let own_alloc = n.total_alloc;
                     let name = names.bytes(span);
                     match children_batch.push_batch_item(span.start, name, n) {
                         Some(idx) => {
@@ -3295,7 +3295,10 @@ mod tests {
         assert_eq!(nodes.len(), 2);
         assert_eq!(out.tree.node(out.tree.root).file_count, 2);
         // 割当サイズは代表 1 本だけに計上される。
-        let allocs: Vec<u64> = nodes.iter().map(|&i| out.tree.node(i).own_alloc).collect();
+        let allocs: Vec<u64> = nodes
+            .iter()
+            .map(|&i| out.tree.node(i).total_alloc)
+            .collect();
         assert_eq!(
             allocs.iter().filter(|&&a| a > 0).count(),
             1,

@@ -123,11 +123,11 @@ fn hardlink_representative_is_deterministic() {
         let n1 = find_path(&out, &["d1", "f"]).unwrap();
         let n2 = find_path(&out, &["d2", "g"]).unwrap();
         assert_eq!(
-            out.tree.node(n1).own_alloc,
+            out.tree.node(n1).total_alloc,
             blocks,
             "辞書順で先の d1/f に allocated が集約される"
         );
-        assert_eq!(out.tree.node(n2).own_alloc, 0);
+        assert_eq!(out.tree.node(n2).total_alloc, 0);
         assert_eq!(out.tree.node(out.tree.root).total_alloc, blocks);
     }
 }
