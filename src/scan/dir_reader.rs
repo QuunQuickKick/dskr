@@ -300,7 +300,7 @@ impl EntryKind {
 mod windows {
     use super::EntryKind;
     use crate::scan::platform;
-    use std::ffi::OsString;
+    use std::ffi::{OsStr, OsString};
     use std::io;
     use std::os::windows::ffi::OsStringExt;
     use std::path::Path;
@@ -314,10 +314,55 @@ mod windows {
         FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
 
+    /// インラインバッファに格納する ASCII 名の最大バイト数。
+    const INLINE_NAME_MAX: usize = 23;
+
+    /// ディレクトリ列挙で得たファイル名。
+    ///
+    /// NTFS の短い ASCII 名 (一般的なファイル名) はヒープ確保を避けて
+    /// インラインに WTF-8 (ASCII) で保持する。それ以外は `OsString` に
+    /// フォールバックする。
+    #[derive(Debug)]
+    pub(crate) enum NativeName {
+        Inline {
+            len: u8,
+            bytes: [u8; INLINE_NAME_MAX],
+        },
+        Heap(OsString),
+    }
+
+    impl NativeName {
+        fn from_wide(wide: &[u16]) -> Self {
+            if wide.len() <= INLINE_NAME_MAX && wide.iter().all(|&unit| unit < 0x80) {
+                let mut bytes = [0u8; INLINE_NAME_MAX];
+                for (dst, &src) in bytes.iter_mut().zip(wide) {
+                    *dst = src as u8;
+                }
+                NativeName::Inline {
+                    len: wide.len() as u8,
+                    bytes,
+                }
+            } else {
+                NativeName::Heap(OsString::from_wide(wide))
+            }
+        }
+
+        pub(crate) fn as_os_str(&self) -> &OsStr {
+            match self {
+                NativeName::Inline { len, bytes } => {
+                    let bytes = &bytes[..*len as usize];
+                    // SAFETY: ASCII のみを格納しており WTF-8 として妥当。
+                    unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+                }
+                NativeName::Heap(name) => name.as_os_str(),
+            }
+        }
+    }
+
     /// 名前・属性・サイズ・時刻・FileId を 1 件分保持する。
     #[derive(Debug)]
     pub(crate) struct NativeEntry {
-        pub name: OsString,
+        pub name: NativeName,
         pub kind: EntryKind,
         pub attributes: u32,
         pub logical_size: u64,
@@ -587,7 +632,7 @@ mod windows {
                                 EntryKind::File
                             };
                             let entry = NativeEntry {
-                                name: OsString::from_wide(record.name),
+                                name: NativeName::from_wide(record.name),
                                 kind,
                                 attributes: record.attributes,
                                 logical_size: record.logical_size,
@@ -722,17 +767,43 @@ mod windows {
         }
 
         #[test]
+        fn native_name_uses_inline_for_short_ascii_and_falls_back_to_heap() {
+            let short: Vec<u16> = "short.txt".encode_utf16().collect();
+            let name = NativeName::from_wide(&short);
+            assert!(matches!(name, NativeName::Inline { .. }));
+            assert_eq!(name.as_os_str(), OsStr::new("short.txt"));
+
+            let boundary: Vec<u16> = vec![b'a' as u16; INLINE_NAME_MAX];
+            assert!(matches!(
+                NativeName::from_wide(&boundary),
+                NativeName::Inline { .. }
+            ));
+
+            let too_long: Vec<u16> = vec![b'a' as u16; INLINE_NAME_MAX + 1];
+            assert!(matches!(
+                NativeName::from_wide(&too_long),
+                NativeName::Heap(_)
+            ));
+
+            let non_ascii: Vec<u16> = "日本語.txt".encode_utf16().collect();
+            let name = NativeName::from_wide(&non_ascii);
+            assert!(matches!(name, NativeName::Heap(_)));
+            assert_eq!(name.as_os_str(), OsStr::new("日本語.txt"));
+        }
+
+        #[test]
         fn native_reader_matches_std_metadata() {
             let dir = tempfile::tempdir().unwrap();
             fs::write(dir.path().join("empty"), b"").unwrap();
             fs::write(dir.path().join("small"), b"x").unwrap();
             fs::write(dir.path().join("fivek"), vec![0u8; 5000]).unwrap();
+            fs::write(dir.path().join("日本語.txt"), b"z").unwrap();
             fs::create_dir(dir.path().join("subdir")).unwrap();
             let long = "x".repeat(200);
             fs::write(dir.path().join(&long), b"y").unwrap();
 
             let entries = read_all(dir.path(), 0);
-            assert_eq!(entries.len(), 5);
+            assert_eq!(entries.len(), 6);
 
             let root_id_64 = platform::file_id_with_source(
                 &fs::symlink_metadata(dir.path()).unwrap(),
@@ -748,19 +819,14 @@ mod windows {
             drop(reader);
 
             for entry in entries {
+                let entry_name = entry.name.as_os_str();
                 assert!(!entry.is_reparse());
-                let path = dir.path().join(&entry.name);
+                let path = dir.path().join(entry_name);
                 let md = fs::symlink_metadata(&path).unwrap();
-                assert_eq!(
-                    entry.logical_size,
-                    md.len(),
-                    "logical size: {:?}",
-                    entry.name
-                );
+                assert_eq!(entry.logical_size, md.len(), "logical size: {entry_name:?}");
                 assert!(
                     entry.allocation_size >= entry.logical_size,
-                    "allocation size: {:?}",
-                    entry.name
+                    "allocation size: {entry_name:?}"
                 );
                 if entry.logical_size == 0 {
                     assert_eq!(entry.allocation_size, 0, "empty file allocation");
@@ -768,14 +834,12 @@ mod windows {
                 assert_eq!(
                     entry.mtime,
                     platform::mtime_secs(&md),
-                    "mtime: {:?}",
-                    entry.name
+                    "mtime: {entry_name:?}"
                 );
                 assert_eq!(
                     entry.kind,
                     EntryKind::from_metadata(&md),
-                    "kind: {:?}",
-                    entry.name
+                    "kind: {entry_name:?}"
                 );
                 let id = platform::file_id_with_source(
                     &md,
@@ -784,9 +848,9 @@ mod windows {
                     IdentitySource::WindowsFileIndex64,
                 )
                 .expect("file id 64");
-                assert_eq!(entry.volume, id.volume, "volume: {:?}", entry.name);
-                assert_eq!(entry.file_id, id.index as u64, "file id: {:?}", entry.name);
-                assert_ne!(entry.file_id, 0, "file id must be known: {:?}", entry.name);
+                assert_eq!(entry.volume, id.volume, "volume: {entry_name:?}");
+                assert_eq!(entry.file_id, id.index as u64, "file id: {entry_name:?}");
+                assert_ne!(entry.file_id, 0, "file id must be known: {entry_name:?}");
             }
         }
 
@@ -804,7 +868,10 @@ mod windows {
 
             // 1 KiB バッファで複数回の問い合わせを強制する。
             let entries = read_all(dir.path(), 128);
-            let actual: BTreeSet<OsString> = entries.into_iter().map(|entry| entry.name).collect();
+            let actual: BTreeSet<OsString> = entries
+                .into_iter()
+                .map(|entry| entry.name.as_os_str().to_os_string())
+                .collect();
             assert_eq!(actual.len(), 250);
             assert_eq!(actual, expected);
         }
@@ -823,7 +890,9 @@ mod windows {
 
             let entries = read_all(&long, 0);
             assert!(
-                entries.iter().any(|e| e.name == OsStr::new("leaf.txt")),
+                entries
+                    .iter()
+                    .any(|e| e.name.as_os_str() == OsStr::new("leaf.txt")),
                 "long child path must be enumerable"
             );
         }
@@ -837,7 +906,7 @@ mod windows {
             fs::write(one.path().join("only"), b"x").unwrap();
             let entries = read_all(one.path(), 128);
             assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].name, OsStr::new("only"));
+            assert_eq!(entries[0].name.as_os_str(), OsStr::new("only"));
         }
 
         fn record_words(name: &[u16], next: u32) -> Vec<u64> {
