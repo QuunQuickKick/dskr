@@ -1,5 +1,55 @@
 # Windows
 
+## 2026-12-21 - Avoid size-format allocations in tree rows
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/tree-render-name` (`2e5451f`) baseline vs integrated
+  `perf/tree-size-format` (`ea880d8`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output NUL` (7 interleaved runs)
+  - output comparisons for tree, Markdown, and HTML
+- Result:
+  - `tree --depth 2 --top 0`: median `43.76 -> 35.84 ms` (`18.1%` faster).
+  - Markdown `--depth 2 --top 0`: `120.45 -> 112.35 ms` (`6.7%` faster).
+  - HTML `--depth 2 --top 0`: `114.16 -> 105.62 ms` (`7.5%` faster).
+  - Output equivalence: tree byte-identical; Markdown and HTML each
+    differed only in the generated-timestamp line.
+  - Tests passed both without and with `probe` (lib `422`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `SizeFormat::push_to` to append the same human-readable size
+    representation directly into an existing `String`; added a reusable
+    per-directory size buffer in tree rendering and width-padded it manually
+    to preserve the `{:>10}` alignment.
+  - Replaced `human_count`'s temporary string allocation with a stack-digit
+    helper shared by both APIs. Added `push_to_matches_format` covering
+    auto / fixed unit systems and boundary values.
+- Not run:
+  - Cold-cache measurements, `--color always` benchmarks, SMB / exFAT /
+    FAT32, or macOS runtime benchmarks.
+- Limitations:
+  - Improvement applies to tree rendering with depth > 0 and embedded tree
+    output in Markdown / HTML; flat lists and other formats retain their
+    existing size formatting path. Values are single-host warm cache
+    including process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Write sanitized tree display names directly
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

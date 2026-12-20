@@ -1,5 +1,37 @@
 # WSL
 
+## 2026-12-21 - Avoid size-format allocations in tree rows check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-render-name` (`c99f0aa`) vs
+  `perf/tree-size-format` (`ea880d8`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - tree median `73.9 -> 67.9 ms` (`8.1%` faster); Markdown
+    `147.9 -> 135.9 ms` (`8.1%` faster); HTML `146.7 -> 142.0 ms`
+    (`3.2%` faster).
+- Details:
+  - Verified allocation-free size formatting in tree rows and embedded
+    Markdown / HTML output on Linux as well as Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; absolute baseline timings differ
+    between runs and fixtures. Logs and temporary binaries are outside the
+    repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Write sanitized tree display names directly check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
