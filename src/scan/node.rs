@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::ops::{Index, IndexMut};
 
 /// ファイル識別子の取得源。
 ///
@@ -218,7 +219,7 @@ fn set_id_at(
 /// 子を 1 件追加するたびに `HashMap` を参照し直さないよう、バッチ内の
 /// 子ノード追加と ID 記録をこの型にまとめる。
 pub struct ChildBatch<'a> {
-    nodes: &'a mut Vec<Node>,
+    nodes: &'a mut NodeStore,
     names: &'a mut NameArena,
     children: &'a mut Vec<u32>,
     ids: &'a mut Vec<FileId>,
@@ -232,9 +233,8 @@ pub struct ChildBatch<'a> {
 }
 
 impl ChildBatch<'_> {
-    /// バッチ件数分のノード領域と子リスト容量をまとめて予約する。
+    /// 子リスト容量をまとめて予約する。
     pub fn reserve(&mut self, additional: usize) {
-        self.nodes.reserve(additional);
         self.children.reserve(additional);
     }
 
@@ -407,8 +407,75 @@ impl Node {
     }
 }
 
+/// 1 チャンクあたりのノード数。
+const NODE_CHUNK_SHIFT: usize = 15;
+const NODE_CHUNK_SIZE: usize = 1 << NODE_CHUNK_SHIFT;
+const NODE_CHUNK_MASK: usize = NODE_CHUNK_SIZE - 1;
+
+/// ノードを固定サイズのチャンクに分けて保持する。
+///
+/// 単一の `Vec` を伸長すると、追記途中の再確保で既存ノード全体のコピーが
+/// 走査ロック内に発生する。チャンクを追加する方式にして大規模なコピーを避ける。
+pub struct NodeStore {
+    chunks: Vec<Vec<Node>>,
+    len: usize,
+}
+
+impl NodeStore {
+    fn new() -> Self {
+        NodeStore {
+            chunks: Vec::new(),
+            len: 0,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn push(&mut self, node: Node) {
+        let idx = self.len;
+        if idx & NODE_CHUNK_MASK == 0 {
+            self.chunks.push(Vec::with_capacity(NODE_CHUNK_SIZE));
+        }
+        self.chunks
+            .last_mut()
+            .expect("node chunk must exist")
+            .push(node);
+        self.len = idx + 1;
+    }
+
+    fn get(&self, idx: usize) -> Option<&Node> {
+        self.chunks
+            .get(idx >> NODE_CHUNK_SHIFT)
+            .and_then(|chunk| chunk.get(idx & NODE_CHUNK_MASK))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Node> {
+        self.chunks.iter().flat_map(|chunk| chunk.iter())
+    }
+}
+
+impl Index<usize> for NodeStore {
+    type Output = Node;
+
+    fn index(&self, idx: usize) -> &Node {
+        &self.chunks[idx >> NODE_CHUNK_SHIFT][idx & NODE_CHUNK_MASK]
+    }
+}
+
+impl IndexMut<usize> for NodeStore {
+    fn index_mut(&mut self, idx: usize) -> &mut Node {
+        &mut self.chunks[idx >> NODE_CHUNK_SHIFT][idx & NODE_CHUNK_MASK]
+    }
+}
+
 pub struct Tree {
-    pub nodes: Vec<Node>,
+    pub nodes: NodeStore,
     pub root: u32,
     /// ディレクトリ番号 → 子ノード番号。
     ///
@@ -438,8 +505,10 @@ impl Tree {
         let name_ref = names.push(name).unwrap_or(NameRef::EMPTY);
         let mut root_node = Node::dir(u32::MAX, 0, mtime);
         root_node.name = name_ref;
+        let mut nodes = NodeStore::new();
+        nodes.push(root_node);
         Tree {
-            nodes: vec![root_node],
+            nodes,
             root: 0,
             children: HashMap::new(),
             names,
@@ -493,8 +562,8 @@ impl Tree {
     }
 
     /// バッチ登録前にノード領域をまとめて予約する。
-    pub fn reserve_nodes(&mut self, additional: usize) {
-        self.nodes.reserve(additional);
+    pub fn reserve_nodes(&mut self, _additional: usize) {
+        // チャンクを追加する方式では既存ノードのコピーを伴う再確保がない。
     }
 
     /// バッチ登録前に子リストの容量をまとめて予約する。
@@ -723,7 +792,7 @@ impl Tree {
 ///
 /// 走査木は親が子より小さい番号なので、降順なら子の集計後に親を処理できる。
 /// ファイルノードを 1 件ずつ確認する全体走査を避ける。
-fn directory_indices_desc(nodes: &[Node], children: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
+fn directory_indices_desc(nodes: &NodeStore, children: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
     let mut dirs: Vec<u32> = children
         .keys()
         .copied()
@@ -815,6 +884,26 @@ mod tests {
         assert_eq!(t.name(1), OsStr::new("alpha"));
         assert_eq!(t.name(2), OsStr::new(&long));
         assert_eq!(t.name(3), OsStr::new("omega"));
+    }
+
+    #[test]
+    fn node_store_spans_chunks() {
+        let mut store = NodeStore::new();
+        let total = NODE_CHUNK_SIZE + 10;
+        for i in 0..total {
+            store.push(Node::file(0, 1, i as u64, 0, 0));
+        }
+        assert_eq!(store.len(), total);
+        assert!(!store.is_empty());
+        assert_eq!(store[0].own_alloc, 0);
+        assert_eq!(
+            store[NODE_CHUNK_SIZE - 1].own_alloc,
+            (NODE_CHUNK_SIZE - 1) as u64
+        );
+        assert_eq!(store[NODE_CHUNK_SIZE].own_alloc, NODE_CHUNK_SIZE as u64);
+        assert_eq!(store[total - 1].own_alloc, (total - 1) as u64);
+        assert_eq!(store.iter().count(), total);
+        assert!(store.get(total).is_none());
     }
 
     #[test]
