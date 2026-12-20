@@ -1,5 +1,56 @@
 # Windows
 
+## 2026-12-21 - Fast-path printable ASCII sanitization
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-path-traversal-buffer` (`2ac9eae`) baseline vs
+  integrated `perf/sanitize-ascii-fastpath` (`ff4a46d`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --color never
+    --top 0 --output NUL`, plus tree / Markdown depth 2 top 0
+    (7 interleaved runs each)
+  - output comparisons for flat / report / tree / Markdown / HTML
+- Result:
+  - `flat --top 0`: median `54.85 -> 47.07 ms` (`14.2%` faster).
+  - `report --top 0`: `57.96 -> 48.11 ms` (`17.0%` faster).
+  - `tree --depth 2 --top 0`: `35.60 -> 33.18 ms` (`6.8%` faster).
+  - Markdown `--depth 2 --top 0`: `79.06 -> 76.54 ms` (`3.2%` faster).
+  - Output equivalence: flat / tree byte-identical; report / Markdown /
+    HTML differed only in generated-timestamp / free-space / scan-metadata
+    lines.
+  - Tests passed both without and with `probe` (lib `423`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - `push_sanitized_display` now checks whether all bytes are printable
+    ASCII (`0x20..0x7e`); if so it appends the string directly. Control
+    characters, DEL, bidi controls, and Unicode still take the existing
+    character sanitization path.
+  - This benefits flat / report path output, tree name rendering, and
+    `sanitize_display` users without changing sanitization semantics.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Largest gains are on Windows text list output; WSL measured smaller
+    gains for some formats. Single-host warm-cache measurements include
+    process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Build list paths incrementally during traversal
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
