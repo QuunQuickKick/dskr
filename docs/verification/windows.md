@@ -1,5 +1,57 @@
 # Windows
 
+## 2026-12-21 - Build report and flat rows in a reusable buffer
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-path-prealloc` (`71ad320`) baseline vs
+  integrated `perf/output-row-buffer` (`c6b7670`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <report|flat> --color
+    <never|always> --top <0|10> --output NUL` (7 interleaved runs for
+    `--top 0`)
+  - output comparisons for report / flat with color never and always
+- Result:
+  - `report --top 0`: median `72.22 -> 59.04 ms` (`18.3%` faster);
+    `--top 10` `20.39 -> 20.14 ms` (`1.2%`).
+  - `flat --top 0`: `69.83 -> 56.34 ms` (`19.3%` faster); `--top 10`
+    `19.92 -> 19.57 ms` (`1.8%`).
+  - Output equivalence: flat output byte-identical for both color modes;
+    report output differed only in generated-timestamp / scan-elapsed header
+    lines.
+  - Tests passed both without and with `probe` (lib `422`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Report directory/file lists and flat rows now format each line into a
+    reusable `String` buffer, using `SizeFormat::push_to`,
+    `push_human_count`, and `push_sanitized_display` instead of allocating
+    temporary Strings for size, count, sanitized path, and ANSI wrapping.
+  - One `write_all` per row replaces multiple formatted writes while
+    preserving spacing, right alignment, path suffix rules, and ANSI color
+    placement.
+- Not run:
+  - Cold-cache measurements, Markdown / HTML row buffering, SMB / exFAT /
+    FAT32, or macOS runtime benchmarks.
+- Limitations:
+  - Improvement applies to report and flat text row rendering; tree,
+    Markdown, HTML, JSON, and CSV output paths are unchanged. Measurements
+    are single-host warm cache including process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Preallocate display paths for list outputs
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
