@@ -1,5 +1,58 @@
 # Windows
 
+## 2026-12-20 - Compact Windows hardlink candidates for sorting
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 100,000 one-byte files (100 directories x 1,000)
+  - 1,000,000 empty files (1,000 directories x 1,000; no hardlink
+    candidates)
+- Privilege: standard user
+- dskr: branch `perf/node-u32-counts` (`fe2f8da`) baseline vs stacked branch
+  `perf/windows-hardlink-candidates-compact` (`6628466`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (31 interleaved runs
+    for the 100,000-file nonzero fixture, 21 for the empty fixture;
+    baseline/new binaries built from the same host)
+  - `tree` and `csv` output comparisons on the 100,000-file nonzero fixture
+- Result:
+  - 100,000-file one-byte fixture median: baseline `23 ms`
+    (average `23.42 ms`, `22-32 ms`) vs `22 ms` (average `22.13 ms`,
+    `21-26 ms`), about 4.3% faster by median and 5.5% by average.
+  - 1,000,000-file empty fixture (no hardlink candidates): median `61 ms`
+    on both; averages differed by about 0.5 ms of run noise.
+  - `tree --depth 0` and `csv` outputs on the 100,000-file nonzero fixture
+    matched byte-for-byte (SHA-256 identical).
+  - Rust tests passed: lib `415`, bin `6`, and all integration tests
+    (including `scan` `18` and the Windows hardlink engine test); clippy with
+    and without probe, fmt, and Linux target check passed.
+- Details:
+  - For every nonzero file on Windows local NTFS, the scan collects a
+    hardlink candidate `(volume, file id, node)` and sorts them after the
+    walk to group duplicates.
+  - Replaced the 24-byte `((u64, u64), u32)` tuple with a 16-byte
+    `HardlinkCandidate { file_id: u64, volume: u32, node: u32 }`. The
+    Windows volume serial comes from the API's `u32`
+    `dwVolumeSerialNumber`; a debug assertion guards the conversion.
+  - Local per-batch link lists and the shared candidate vector now use the
+    compact candidate type directly, avoiding an extra tuple mapping during
+    append. Added a layout regression assertion (`<= 16` bytes).
+- Not run:
+  - Cold-cache, 1,000,000-file nonzero, shared-blocks runtime,
+    ReFS/exFAT/FAT32/network, or Linux/macOS runtime benchmarks (only Linux
+    target compilation was checked).
+- Limitations:
+  - The optimization helps scans with many nonzero files where hardlink
+    grouping runs; empty-file scans are unchanged. `volume` is stored as
+    `u32` based on the current Win32 volume serial API. Raw binaries and
+    measurements are under `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-20 - Store tree node counts as u32
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
