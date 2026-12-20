@@ -373,7 +373,7 @@ fn append_json_node(
 /// JSON ツリーを明示的なスタックで preorder 出力する。
 /// 再帰を使わないため、深いツリーでもスタックオーバーフローしない。
 fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
-    let mut stack: Vec<(u32, usize)> = Vec::new();
+    let mut stack: Vec<(&[u32], usize)> = Vec::new();
     let mut out = Vec::with_capacity(REPORT_WRITE_CHUNK);
     let mut mtime_cache = JsonMtimeCache::default();
     let root = t.node(t.root);
@@ -388,14 +388,13 @@ fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
             .as_ref()
             .and_then(|values| values.get(t.root as usize).copied()),
     ) {
-        stack.push((t.root, 0));
+        stack.push((t.children(t.root), 0));
     }
     if out.len() >= REPORT_WRITE_CHUNK {
         w.write_all(&out)?;
         out.clear();
     }
-    while let Some(&(idx, next)) = stack.last() {
-        let children = t.children(idx);
+    while let Some(&(children, next)) = stack.last() {
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("json stack").1 += 1;
@@ -416,7 +415,7 @@ fn write_tree_json(w: &mut dyn Write, t: &Tree) -> io::Result<()> {
                     .as_ref()
                     .and_then(|values| values.get(child as usize).copied()),
             ) {
-                stack.push((child, 0));
+                stack.push((t.children(child), 0));
             }
             if out.len() >= REPORT_WRITE_CHUNK {
                 w.write_all(&out)?;
@@ -563,14 +562,13 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
         out.clear();
     }
 
-    // 再帰せず preorder で出力する。(node, 次の子, このノードに入る前のパス長,
-    // このノードに入る前のパスが CSV safe だったか)
-    let mut stack: Vec<(u32, usize, usize, bool)> = Vec::new();
+    // 再帰せず preorder で出力する。(子リスト, 次の子, このノードに入る前の
+    // パス長, このノードに入る前のパスが CSV safe だったか)
+    let mut stack: Vec<(&[u32], usize, usize, bool)> = Vec::new();
     if !tree.children(tree.root).is_empty() {
-        stack.push((tree.root, 0, 0, path_safe));
+        stack.push((tree.children(tree.root), 0, 0, path_safe));
     }
-    while let Some(&(idx, next, parent_len, saved_safe)) = stack.last() {
-        let children = tree.children(idx);
+    while let Some(&(children, next, parent_len, saved_safe)) = stack.last() {
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("csv stack").1 += 1;
@@ -597,7 +595,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
             // 子を持ち得るのはディレクトリだけ。空ディレクトリも積んで
             // 次の pop でパスを戻すため、ファイルでは子リストを参照しない。
             if tree.node(child).kind == NodeKind::Dir {
-                stack.push((child, 0, child_parent_len, parent_safe));
+                stack.push((tree.children(child), 0, child_parent_len, parent_safe));
             } else {
                 path.truncate(child_parent_len);
                 path_safe = parent_safe;
