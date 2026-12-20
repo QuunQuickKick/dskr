@@ -1,9 +1,10 @@
+use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
     collect_top_dirs_and_files, count, html_escape_pre, human_bytes, md_code, md_text, percent,
-    OutputOptions,
+    push_md_code, OutputOptions,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -125,6 +126,7 @@ pub(crate) fn write_markdown(
     writeln!(w)?;
 
     let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
+    let mut line = String::with_capacity(256);
     writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
     if dirs.is_empty() {
@@ -137,14 +139,15 @@ pub(crate) fn write_markdown(
         )?;
         writeln!(w, "|---:|---:|---:|---|")?;
         for e in &dirs {
-            writeln!(
-                w,
-                "| {:.1}% | {} | {} | {} |",
-                percent(e.size, total),
-                human_bytes(opts, e.size),
-                count(e.files),
-                md_code(&e.path)
-            )?;
+            line.clear();
+            let _ = write!(line, "| {:.1}% | ", percent(e.size, total));
+            opts.size.push_to(e.size, &mut line);
+            line.push_str(" | ");
+            crate::format::push_human_count(&mut line, e.files);
+            line.push_str(" | ");
+            push_md_code(&mut line, &e.path);
+            line.push_str(" |\n");
+            w.write_all(line.as_bytes())?;
         }
     }
     writeln!(w)?;
@@ -157,13 +160,13 @@ pub(crate) fn write_markdown(
         writeln!(w, "| {} | {} | {} |", t.ratio, t.size, t.path)?;
         writeln!(w, "|---:|---:|---|")?;
         for e in &files {
-            writeln!(
-                w,
-                "| {:.1}% | {} | {} |",
-                percent(e.size, total),
-                human_bytes(opts, e.size),
-                md_code(&e.path)
-            )?;
+            line.clear();
+            let _ = write!(line, "| {:.1}% | ", percent(e.size, total));
+            opts.size.push_to(e.size, &mut line);
+            line.push_str(" | ");
+            push_md_code(&mut line, &e.path);
+            line.push_str(" |\n");
+            w.write_all(line.as_bytes())?;
         }
     }
     writeln!(w)?;

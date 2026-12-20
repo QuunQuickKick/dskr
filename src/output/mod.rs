@@ -672,6 +672,12 @@ pub(crate) fn ansi(text: &str, code: &str, enabled: bool) -> String {
 
 pub(crate) fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
+    push_html_escape(&mut out, s);
+    out
+}
+
+/// `html_escape` と同じ無害化を既存の `String` へ追記する。
+pub(crate) fn push_html_escape(out: &mut String, s: &str) {
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -683,7 +689,6 @@ pub(crate) fn html_escape(s: &str) -> String {
             c => out.push(c),
         }
     }
-    out
 }
 
 /// `<pre>` 用。改行だけはそのまま残し、それ以外の制御文字を無害化する。
@@ -735,6 +740,12 @@ pub(crate) fn md_text(s: &str) -> String {
 /// Markdown のインラインコード用。表の区切りや HTML も含めて実体参照にする。
 pub(crate) fn md_code(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 13);
+    push_md_code(&mut out, s);
+    out
+}
+
+/// `md_code` と同じエスケープを既存の `String` へ追記する。
+pub(crate) fn push_md_code(out: &mut String, s: &str) {
     out.push_str("<code>");
     for c in s.chars() {
         match c {
@@ -762,7 +773,6 @@ pub(crate) fn md_code(s: &str) -> String {
         }
     }
     out.push_str("</code>");
-    out
 }
 
 pub(crate) fn count(n: u64) -> String {

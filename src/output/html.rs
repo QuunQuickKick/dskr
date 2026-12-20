@@ -1,9 +1,10 @@
+use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
     collect_top_dirs_and_files, count, html_escape, html_escape_pre, human_bytes, percent,
-    OutputOptions,
+    push_html_escape, OutputOptions,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -167,6 +168,7 @@ pub(crate) fn write_html(
     writeln!(w, "</div>")?;
 
     let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
+    let mut line = String::with_capacity(512);
     writeln!(w, "<h2>{} ({})</h2>", t.largest_folders, dirs.len())?;
     if dirs.is_empty() {
         writeln!(w, "<p>{}</p>", t.none)?;
@@ -180,25 +182,20 @@ pub(crate) fn write_html(
         writeln!(w, "</tr></thead><tbody>")?;
         for e in &dirs {
             let p = percent(e.size, total);
-            writeln!(w, "<tr>")?;
-            writeln!(
-                w,
-                "<td class=\"num\" data-value=\"{p:.4}\">{p:.1}%<span class=\"bar\"><span style=\"width:{p:.1}%\"></span></span></td>",
-            )?;
-            writeln!(
-                w,
-                "<td class=\"num\" data-value=\"{}\">{}</td>",
-                e.size,
-                human_bytes(opts, e.size)
-            )?;
-            writeln!(
-                w,
-                "<td class=\"num\" data-value=\"{}\">{}</td>",
-                e.files,
-                count(e.files)
-            )?;
-            writeln!(w, "<td><code>{}</code></td>", html_escape(&e.path))?;
-            writeln!(w, "</tr>")?;
+            line.clear();
+            let _ = write!(
+                line,
+                "<tr>\n<td class=\"num\" data-value=\"{p:.4}\">{p:.1}%<span class=\"bar\"><span style=\"width:{p:.1}%\"></span></span></td>\n<td class=\"num\" data-value=\""
+            );
+            let _ = write!(line, "{}\">", e.size);
+            opts.size.push_to(e.size, &mut line);
+            line.push_str("</td>\n<td class=\"num\" data-value=\"");
+            let _ = write!(line, "{}\">", e.files);
+            crate::format::push_human_count(&mut line, e.files);
+            line.push_str("</td>\n<td><code>");
+            push_html_escape(&mut line, &e.path);
+            line.push_str("</code></td>\n</tr>\n");
+            w.write_all(line.as_bytes())?;
         }
         writeln!(w, "</tbody></table>")?;
     }
@@ -216,16 +213,17 @@ pub(crate) fn write_html(
         writeln!(w, "</tr></thead><tbody>")?;
         for e in &files {
             let p = percent(e.size, total);
-            writeln!(w, "<tr>")?;
-            writeln!(w, "<td class=\"num\" data-value=\"{p:.4}\">{p:.1}%</td>")?;
-            writeln!(
-                w,
-                "<td class=\"num\" data-value=\"{}\">{}</td>",
-                e.size,
-                human_bytes(opts, e.size)
-            )?;
-            writeln!(w, "<td><code>{}</code></td>", html_escape(&e.path))?;
-            writeln!(w, "</tr>")?;
+            line.clear();
+            let _ = write!(
+                line,
+                "<tr>\n<td class=\"num\" data-value=\"{p:.4}\">{p:.1}%</td>\n<td class=\"num\" data-value=\""
+            );
+            let _ = write!(line, "{}\">", e.size);
+            opts.size.push_to(e.size, &mut line);
+            line.push_str("</td>\n<td><code>");
+            push_html_escape(&mut line, &e.path);
+            line.push_str("</code></td>\n</tr>\n");
+            w.write_all(line.as_bytes())?;
         }
         writeln!(w, "</tbody></table>")?;
     }
