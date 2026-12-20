@@ -1,5 +1,61 @@
 # Windows
 
+## 2026-12-20 - Store tree nodes in fixed-size chunks
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 empty files (100 directories x 1,000)
+  - 1,000 empty directories directly under the scan root
+- Privilege: standard user
+- dskr: branch `perf/windows-native-dir-fastpath2` (`d41a588`) baseline vs
+  stacked branch `perf/tree-chunked-nodes` (`488825a`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (21 interleaved runs;
+    baseline/new binaries built from the same host)
+  - Output comparisons for all three fixtures (`tree --depth 0`), plus
+    `json` / `csv` / `tree` / `report` / `flat --sort name` comparisons on
+    the 100,000-file fixture
+- Result:
+  - 1,000,000-file fixture median: baseline `86 ms` (`85-95 ms`) vs `69 ms`
+    (`68-72 ms`), about 19.8% faster.
+  - 100,000-file fixture median: baseline `22 ms` (`21-25 ms`) vs `19 ms`
+    (`18-21 ms`), about 13.6% faster.
+  - 1,000-directory fixture median: `24 ms` vs `24 ms` (unchanged).
+  - All `tree --depth 0` outputs matched byte-for-byte (SHA-256 identical).
+    On the 100,000-file format comparison, CSV, full tree, and flat output
+    matched byte-for-byte; JSON and report differed only in their generation
+    timestamps.
+  - Rust tests passed: lib `413`, bin `6`, and all integration tests
+    (including `scan` `18`); clippy with and without probe, fmt, and Linux
+    target check passed.
+- Details:
+  - `Tree.nodes` was a single growing `Vec<Node>`; when it grew under the
+    tree lock, reallocating and copying the existing nodes (about 80 MB at
+    1,000,000 nodes) serialized workers. Pre-reserving capacity confirmed the
+    cost; a single 1,000,000-node scan improved by over 20% with exact fit.
+  - Replaced `Tree.nodes` with `NodeStore`, which stores nodes in 32,768-node
+    chunks (about 2.5 MiB per chunk at the tested 80-byte `Node`). Appending
+    a node allocates a new chunk only at a boundary and never copies old
+    chunks. Added `Index`/`IndexMut`, `len`, `get`, and iteration helpers,
+    and updated the child batch and directory aggregation to use the store.
+  - Added a unit test crossing a `NodeStore` chunk boundary and checking
+    indexing, iteration, length, and out-of-range lookup.
+- Not run:
+  - Cold-cache, non-empty, ReFS/exFAT/FAT32/network, or Linux/macOS
+    runtime benchmarks (only Linux target compilation was checked), and no
+    RSS measurement of the chunk granularity on very small scans.
+- Limitations:
+  - This targets scans with many nodes; scans that fit in a few nodes now
+    still allocate one chunk's capacity on the first node. Raw binaries and
+    measurements are under `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-20 - Register native NTFS directories without metadata calls
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
