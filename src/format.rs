@@ -254,6 +254,12 @@ pub fn sanitize_display(s: &str) -> String {
 
 /// `sanitize_display` と同じ無害化を既存の `String` へ追記する。
 pub(crate) fn push_sanitized_display(out: &mut String, s: &str) {
+    // 通常のファイル名・パスは印字可能 ASCII だけなので、制御文字も
+    // 双方向制御文字も含まないことを確認してまとめて追記する。
+    if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        out.push_str(s);
+        return;
+    }
     for c in s.chars() {
         // Unicode の行区切り (U+2028/U+2029) は端末によって改行として
         // 描画され、TUI の行構造を壊すため制御文字と同じ扱いにする。
