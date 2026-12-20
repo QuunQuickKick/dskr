@@ -249,24 +249,27 @@ pub(crate) fn collect_top_dirs_and_files(
 ) -> (Vec<Entry>, Vec<Entry>) {
     let tree = &outcome.tree;
     let root = tree.root;
-    let mut parts: Vec<&OsStr> = Vec::new();
+    let root_prefix_len = meta.root.trim_end_matches(['/', '\\']).len();
+    let mut path = String::new();
     let mut stack: Vec<(u32, usize)> = vec![(root, 0)];
     let mut dir_heap: BinaryHeap<std::cmp::Reverse<Ranked>> = BinaryHeap::new();
     let mut file_heap: BinaryHeap<std::cmp::Reverse<Ranked>> = BinaryHeap::new();
     let mut unlimited_dirs: Vec<Ranked> = Vec::new();
     let mut unlimited_files: Vec<Ranked> = Vec::new();
 
-    while let Some((idx, depth)) = stack.pop() {
-        parts.truncate(depth);
+    while let Some((idx, prefix_len)) = stack.pop() {
         let is_root = idx == root;
+        if is_root {
+            path.clear();
+            path.push_str(&meta.root);
+        } else {
+            path.truncate(prefix_len);
+            path.push(MAIN_SEPARATOR);
+            path.push_str(&tree.name(idx).to_string_lossy());
+        }
         let node = tree.node(idx);
         let is_dir = node.kind == NodeKind::Dir;
         let is_file = node.kind == NodeKind::File;
-        // ディレクトリ名は子孫のパスに必要。ファイル名は結果候補になった
-        // ときだけパスへ含めればよいが、借用の push は軽いためここで行う。
-        if !is_root && (is_dir || is_file) {
-            parts.push(tree.name(idx));
-        }
         if is_dir && !is_root {
             let size = node_size(tree, idx, metric);
             let keep = top == 0
@@ -275,10 +278,9 @@ pub(crate) fn collect_top_dirs_and_files(
                     .peek()
                     .is_some_and(|std::cmp::Reverse(min)| size > min.size);
             if keep {
-                let path = display_path(&meta.root, &parts);
                 let ranked = Ranked {
+                    path: path.clone(),
                     size,
-                    path,
                     logical: node.total_logical,
                     files: u64::from(node.file_count),
                     mtime: node.mtime,
@@ -301,10 +303,9 @@ pub(crate) fn collect_top_dirs_and_files(
                     .peek()
                     .is_some_and(|std::cmp::Reverse(min)| size > min.size);
             if keep {
-                let path = display_path(&meta.root, &parts);
                 let ranked = Ranked {
+                    path: path.clone(),
                     size,
-                    path,
                     logical: node.total_logical,
                     files: u64::from(node.file_count),
                     mtime: node.mtime,
@@ -322,8 +323,9 @@ pub(crate) fn collect_top_dirs_and_files(
         }
 
         if is_dir {
+            let child_prefix_len = if is_root { root_prefix_len } else { path.len() };
             for &child in tree.children(idx).iter().rev() {
-                stack.push((child, parts.len()));
+                stack.push((child, child_prefix_len));
             }
         }
     }
@@ -362,24 +364,25 @@ fn finish_ranked(
 pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metric) -> Vec<Entry> {
     let tree = &outcome.tree;
     let root = tree.root;
-    let mut parts: Vec<&OsStr> = Vec::new();
+    let root_prefix_len = meta.root.trim_end_matches(['/', '\\']).len();
+    let mut path = String::new();
     let mut stack: Vec<(u32, usize)> = vec![(root, 0)];
     let mut entries = Vec::new();
 
-    while let Some((idx, depth)) = stack.pop() {
-        parts.truncate(depth);
+    while let Some((idx, prefix_len)) = stack.pop() {
         let is_root = idx == root;
-        if !is_root {
-            parts.push(tree.name(idx));
+        if is_root {
+            path.clear();
+            path.push_str(&meta.root);
+        } else {
+            path.truncate(prefix_len);
+            path.push(MAIN_SEPARATOR);
+            path.push_str(&tree.name(idx).to_string_lossy());
         }
         let node = tree.node(idx);
         let size = node_size(tree, idx, metric);
         entries.push(Entry {
-            path: if is_root {
-                meta.root.clone()
-            } else {
-                display_path(&meta.root, &parts)
-            },
+            path: path.clone(),
             size,
             logical: node.total_logical,
             files: u64::from(node.file_count),
@@ -387,8 +390,9 @@ pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metr
             kind: node.kind,
         });
         if node.kind == NodeKind::Dir {
+            let child_prefix_len = if is_root { root_prefix_len } else { path.len() };
             for &child in tree.children(idx).iter().rev() {
-                stack.push((child, parts.len()));
+                stack.push((child, child_prefix_len));
             }
         }
     }
