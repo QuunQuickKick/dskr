@@ -643,6 +643,15 @@ impl Tree {
         self.names.get(self.nodes[idx as usize].name)
     }
 
+    /// ノードとそのファイル名をまとめて返す。
+    ///
+    /// 同じノードへ `node()` と `name()` を別々に呼ぶとノードストアの
+    /// インデックス計算が重複するため、出力のホットパスで使う。
+    pub fn node_and_name(&self, idx: u32) -> (&Node, &OsStr) {
+        let node = &self.nodes[idx as usize];
+        (node, self.names.get(node.name))
+    }
+
     /// ノードの識別情報を記録する。`UNKNOWN` は記録しない。
     pub fn set_id(&mut self, idx: u32, id: FileId, link_like: bool) {
         set_id_at(&mut self.ids, &mut self.id_links, idx, id, link_like);

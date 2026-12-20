@@ -546,9 +546,11 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
     let mut path = tree.name(tree.root).to_string_lossy().into_owned();
     let formula = path.starts_with(['=', '+', '-', '@', '\t', '\r']);
     let mut path_safe = path.as_bytes().iter().all(|&b| csv_plain_byte(b));
+    let root_node = tree.node(tree.root);
     append_csv_row(
         &mut out,
         tree,
+        root_node,
         tree.root,
         &path,
         path_safe,
@@ -571,7 +573,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
         if next < children.len() {
             let child = children[next];
             stack.last_mut().expect("csv stack").1 += 1;
-            let name_os = tree.name(child);
+            let (node, name_os) = tree.node_and_name(child);
             let name_bytes = name_os.as_encoded_bytes();
             let name_safe = name_bytes.iter().all(|&byte| csv_plain_byte(byte));
             let child_parent_len = path.len();
@@ -587,6 +589,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
             append_csv_row(
                 &mut out,
                 tree,
+                node,
                 child,
                 &path,
                 path_safe,
@@ -600,7 +603,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
             }
             // 子を持ち得るのはディレクトリだけ。空ディレクトリも積んで
             // 次の pop でパスを戻すため、ファイルでは子リストを参照しない。
-            if tree.node(child).kind == NodeKind::Dir {
+            if node.kind == NodeKind::Dir {
                 stack.push((tree.children(child), 0, child_parent_len, parent_safe));
             } else {
                 path.truncate(child_parent_len);
@@ -622,6 +625,7 @@ pub fn write_csv(w: &mut dyn Write, outcome: &ScanOutcome, meta: &ReportMeta) ->
 fn append_csv_row(
     out: &mut Vec<u8>,
     t: &Tree,
+    n: &crate::scan::node::Node,
     i: u32,
     path: &str,
     path_safe: bool,
@@ -629,7 +633,6 @@ fn append_csv_row(
     tails: &[Vec<u8>; 2],
     shared_suffix: &[u8],
 ) {
-    let n = &t.nodes[i as usize];
     let shared_once = t
         .shared_once
         .as_ref()
