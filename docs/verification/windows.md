@@ -1,5 +1,59 @@
 # Windows
 
+## 2026-12-20 - Remove unused Node own_logical field
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 empty files (100 directories x 1,000)
+  - 1,000 empty directories directly under the scan root
+- Privilege: standard user
+- dskr: branch `perf/tree-bulk-names2` (`39ac098`) baseline vs stacked
+  branch `perf/node-drop-own-logical` (`4f284cb`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (two rounds of 31
+    interleaved runs for the 1,000,000-file fixture, 15 runs for the others;
+    baseline/new binaries built from the same host)
+  - Output comparisons for all three fixtures
+- Result:
+  - 1,000,000-file fixture, round 1: baseline median `63 ms`
+    (average `63.61 ms`) vs `62 ms` (average `62.61 ms`).
+  - Round 2: baseline median `64 ms` (average `64.03 ms`, `63-76 ms`) vs
+    `62 ms` (average `62.13 ms`, `61-69 ms`), about 3.1% faster by median
+    and 3.0% by average. Across both rounds the new build's median was
+    `62 ms`; the gain is about 1.6-3.1% by median and 1.9-3.0% by average.
+  - 100,000-file fixture median: `20 ms` (average `19.8 ms`) vs `19 ms`
+    (average `19.47 ms`).
+  - 1,000-directory fixture median: `26 ms` vs `24 ms` (average `25.8 ms`
+    vs `25.27 ms`; noisy and treated as roughly unchanged).
+  - All three `tree --depth 0` outputs matched byte-for-byte (SHA-256
+    identical).
+  - Rust tests passed: lib `415`, bin `6`, and all integration tests
+    (including `scan` `18`); clippy with and without probe, fmt, and Linux
+    target check passed.
+- Details:
+  - `Node` carried `own_logical`, but no production code or test read it;
+    logical sizes are already represented by `total_logical` and output
+    paths. Removing the field reduced `Node` from 80 to 72 bytes (about 10%).
+  - This also reduces per-node memory written under the tree lock and each
+    `NodeStore` chunk from about 2.5 MiB to about 2.25 MiB at 32,768 nodes.
+    The layout regression test bound was tightened from `84` to `72` bytes.
+- Not run:
+  - Cold-cache, non-empty, shared-blocks runtime, ReFS/exFAT/FAT32/network,
+    or Linux/macOS runtime benchmarks (only Linux target compilation was
+    checked).
+- Limitations:
+  - The unused public `Node::own_logical` field was removed; no in-tree code
+    or tests referenced it. The measured gain is about 1-2 ms on the
+    1,000,000-file fixture. Raw binaries and measurements are under
+    `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-20 - Append batch names to the arena in one block
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
