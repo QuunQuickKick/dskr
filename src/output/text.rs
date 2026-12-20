@@ -110,12 +110,12 @@ pub(crate) fn write_report(
         w,
         "{}{}   {}: {}   {}: {}",
         l(t.files, t.files),
-        count(root.file_count),
+        count(u64::from(root.file_count)),
         match opts.locale {
             crate::locale::Locale::Ja => "フォルダ",
             crate::locale::Locale::En => "Folders",
         },
-        count(root.dir_count),
+        count(u64::from(root.dir_count)),
         match opts.locale {
             crate::locale::Locale::Ja => "エラー",
             crate::locale::Locale::En => "Errors",
@@ -282,7 +282,7 @@ pub(crate) fn render_tree(
         "{}  {}  {} {}\n",
         ansi(&sanitize(&meta.root), "1", color),
         human_bytes(opts, opts.metric(&outcome.tree, outcome.tree.root)),
-        count(root.file_count),
+        count(u64::from(root.file_count)),
         t.files_unit
     ));
     if opts.depth > 0 {
@@ -345,7 +345,7 @@ fn render_children(
                 crate::locale::Locale::Ja => "ファイル",
                 crate::locale::Locale::En => "files",
             };
-            extra = format!("  ({} {})", count(node.file_count), unit);
+            extra = format!("  ({} {})", count(u64::from(node.file_count)), unit);
         }
         out.push_str(&format!(
             "{prefix}{connector}{}  {:>10}  {:>5.1}%{}\n",

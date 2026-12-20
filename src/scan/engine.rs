@@ -3170,7 +3170,7 @@ mod tests {
             total as usize,
             "全ファイルが登録される"
         );
-        assert_eq!(root.file_count, u64::from(total));
+        assert_eq!(u64::from(root.file_count), u64::from(total));
         assert_eq!(out.entries, u64::from(total));
         assert_eq!(out.bytes_logical, u64::from(total));
         assert_eq!(out.bytes_alloc, root.total_alloc);

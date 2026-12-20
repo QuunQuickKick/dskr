@@ -216,7 +216,7 @@ pub(crate) fn collect_top(
                 size,
                 path,
                 logical: node.total_logical,
-                files: node.file_count,
+                files: u64::from(node.file_count),
                 mtime: node.mtime,
                 kind: node.kind,
             };
@@ -280,7 +280,7 @@ pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metr
             },
             size,
             logical: node.total_logical,
-            files: node.file_count,
+            files: u64::from(node.file_count),
             mtime: node.mtime,
             kind: node.kind,
         });
@@ -1197,8 +1197,8 @@ mod tests {
             assert_eq!(jn.kind, kind_label(n.kind));
             assert_eq!(jn.allocated, n.total_alloc);
             assert_eq!(jn.logical, n.total_logical);
-            assert_eq!(jn.files, n.file_count);
-            assert_eq!(jn.dirs, n.dir_count);
+            assert_eq!(jn.files, u64::from(n.file_count));
+            assert_eq!(jn.dirs, u64::from(n.dir_count));
             assert_eq!(jn.errors, u64::from(n.err_count));
             assert_eq!(jn.mtime, if n.mtime == 0 { None } else { Some(n.mtime) });
             assert_eq!(jn.truncated, n.truncated);

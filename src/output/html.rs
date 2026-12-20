@@ -158,8 +158,8 @@ pub(crate) fn write_html(
         &human_bytes(opts, total),
     )?;
     card(w, t.apparent_total, &human_bytes(opts, root.total_logical))?;
-    card(w, t.file_count, &count(root.file_count))?;
-    card(w, t.folder_count, &count(root.dir_count))?;
+    card(w, t.file_count, &count(u64::from(root.file_count)))?;
+    card(w, t.folder_count, &count(u64::from(root.dir_count)))?;
     card(w, t.error_count, &count(meta.errors))?;
     if blocked > 0 {
         card(w, t.skipped_folders, &count(blocked))?;

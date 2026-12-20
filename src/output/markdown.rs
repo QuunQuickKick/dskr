@@ -109,8 +109,18 @@ pub(crate) fn write_markdown(
         t.apparent_total,
         human_bytes(opts, root.total_logical)
     )?;
-    writeln!(w, "| {} | {} |", t.file_count, count(root.file_count))?;
-    writeln!(w, "| {} | {} |", t.folder_count, count(root.dir_count))?;
+    writeln!(
+        w,
+        "| {} | {} |",
+        t.file_count,
+        count(u64::from(root.file_count))
+    )?;
+    writeln!(
+        w,
+        "| {} | {} |",
+        t.folder_count,
+        count(u64::from(root.dir_count))
+    )?;
     writeln!(w, "| {} | {} |", t.error_count, count(meta.errors))?;
     writeln!(w)?;
 

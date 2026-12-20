@@ -267,9 +267,9 @@ fn append_json_node(
         push_u64(buf, value);
     }
     buf.extend_from_slice(b",\"files\":");
-    push_u64(buf, n.file_count);
+    push_u64(buf, u64::from(n.file_count));
     buf.extend_from_slice(b",\"dirs\":");
-    push_u64(buf, n.dir_count);
+    push_u64(buf, u64::from(n.dir_count));
     buf.extend_from_slice(b",\"errors\":");
     push_u64(buf, u64::from(n.err_count));
     buf.extend_from_slice(b",\"mtime\":");

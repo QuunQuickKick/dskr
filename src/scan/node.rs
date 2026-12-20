@@ -262,8 +262,8 @@ pub struct ChildBatch<'a> {
     /// バッチ内の非ディレクトリ子の集計。Drop で親へ 1 回だけ加算する。
     sum_alloc: u64,
     sum_logical: u64,
-    sum_files: u64,
-    sum_dirs: u64,
+    sum_files: u32,
+    sum_dirs: u32,
 }
 
 impl Drop for ChildBatch<'_> {
@@ -440,8 +440,8 @@ pub struct Node {
     /// 集計後のサブツリー合計。
     pub total_alloc: u64,
     pub total_logical: u64,
-    pub file_count: u64,
-    pub dir_count: u64,
+    pub file_count: u32,
+    pub dir_count: u32,
     pub err_count: u32,
     pub mtime: i64,
     pub depth: u16,
@@ -827,7 +827,7 @@ impl Tree {
             }
             children.retain(|&c| c != idx);
         }
-        let dir_delta = dc + u64::from(kind == NodeKind::Dir);
+        let dir_delta = dc + u32::from(kind == NodeKind::Dir);
         let mut cur = parent;
         loop {
             let n = &mut self.nodes[cur as usize];
@@ -1007,9 +1007,9 @@ mod tests {
     #[test]
     fn node_layout_stays_compact() {
         // repr(Rust) のレイアウトは ABI 保証がないため等値では固定しない。
-        // 未使用の own_logical を外した状態 (実測 72 B) を保つための上限。
+        // 集計カウントを u32 にして 64 B に収めた状態を保つための上限。
         let size = std::mem::size_of::<Node>();
-        assert!(size <= 72, "Node が大きくなりすぎています: {size}");
+        assert!(size <= 64, "Node が大きくなりすぎています: {size}");
     }
 
     #[test]

@@ -903,8 +903,8 @@ impl App {
         let (recorded_kind, bytes, files, dirs, truncated) = (
             n.kind,
             node_size(t, idx, self.metric),
-            n.file_count,
-            n.dir_count,
+            u64::from(n.file_count),
+            u64::from(n.dir_count),
             n.truncated,
         );
         let path = self.path_of(idx);
