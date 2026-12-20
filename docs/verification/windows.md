@@ -1,5 +1,65 @@
 # Windows
 
+## 2026-12-21 - Fast-path single-volume Windows hardlink candidate sorting
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS and local ReFS volumes
+- Fixtures / cache (warm):
+  - NTFS: 100,000 one-byte files (100 directories x 1,000)
+  - NTFS: 1,000,000 empty files (1,000 directories x 1,000; no hardlink
+    candidates)
+  - local ReFS: temporary 20,000 one-byte files (50 directories x 400)
+- Privilege: standard user
+- dskr: parent `perf/probe-phase-metrics-expanded` (`df8a124`) baseline vs
+  stacked branch `perf/windows-hardlink-sort-fastpath` (`a6450fd`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format tree --depth 0` (interleaved;
+    201 runs for NTFS 100k nonzero, 31 for NTFS 1M empty, 51 for ReFS 20k)
+  - `tree --depth 2`, `csv`, and `json` output comparisons on NTFS 100k
+    nonzero; `tree --depth 2` comparison on ReFS 20k
+- Result:
+  - NTFS 100k one-byte tree median `22.24 -> 21.82 ms` (`1.9%` faster;
+    average `22.49 -> 21.98 ms`, `2.3%` faster; p25 `22.05 -> 21.55 ms`,
+    p75 `22.62 -> 22.16 ms`).
+  - NTFS 1M empty-file tree median `61.51 -> 61.39 ms` (neutral; no
+    hardlink candidates collected).
+  - ReFS 20k one-byte tree median `14.64 -> 14.65 ms` (neutral on this
+    fixture).
+  - Output equivalence: NTFS 100k `tree` and `csv` byte-identical; JSON
+    semantically equal after normalizing `generated_at`, `stats.elapsed_ms`,
+    and `volume.available_bytes`. ReFS 20k `tree` byte-identical.
+  - Tests passed both without and with `probe` (lib `421`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests), including the new single/multi-volume candidate
+    sorting test. Clippy (both feature sets), fmt, and Linux / macOS target
+    checks passed.
+- Details:
+  - Windows hardlink candidates previously always sorted by
+    `(volume, file_id)`. `hardlink_groups_from_candidates` now detects a
+    uniform volume once and sorts by `file_id` only; the mixed-volume path
+    keeps the original ordering. The 128-bit ReFS candidate path uses the
+    same single-volume shortcut on `(file_id_hi, file_id_lo)`.
+  - Added a Windows unit test covering single-volume and multi-volume
+    grouping for both 64-bit and 128-bit candidate types.
+- Not run:
+  - 1,000,000-file nonzero fixture, hardlink-heavy fixture, cold-cache
+    measurements, network / exFAT / FAT32 benchmarks, or Linux / macOS
+    runtime benchmarks (Windows-only sort path; target compilation checked).
+- Limitations:
+  - Gain is localized to Windows scans with many nonzero files requiring
+    hardlink candidate sorting; empty-file scans are unchanged. Measurements
+    are from one host with warm cache and include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Integrate probe directory / metadata / finalize timings
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
