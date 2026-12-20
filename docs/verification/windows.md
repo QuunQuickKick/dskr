@@ -1,5 +1,61 @@
 # Windows
 
+## 2026-12-21 - Build list paths incrementally during traversal
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/html-tree-escape` (`79dc759`) baseline vs integrated
+  `perf/output-path-traversal-buffer` (`cbfb2cb`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <report|flat> --color never
+    --top 0 --output NUL` (31 interleaved runs for report / flat)
+  - Markdown / HTML depth 0 top 0 checks (7 interleaved runs)
+  - output comparisons for report / flat / Markdown / HTML
+- Result:
+  - `report --top 0`: median `58.33 -> 57.57 ms` (`1.3%` faster; average
+    `1.3%` faster).
+  - `flat --top 0`: `56.29 -> 54.61 ms` (`3.0%` faster; average `3.1%`
+    faster).
+  - Markdown depth 0 top 0 (7-run): `61.47 -> 59.90 ms` (`2.6%` faster);
+    HTML `63.27 -> 62.71 ms` (`0.9%` faster).
+  - Output equivalence: flat byte-identical; report / Markdown / HTML
+    differed only in generated-timestamp / free-space or scan-metadata
+    lines.
+  - Tests passed both without and with `probe` (lib `423`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - List traversals previously kept path components in `parts` and rebuilt
+    each display path from all ancestors via `display_path`, repeatedly
+    converting ancestor names with `to_string_lossy`.
+  - `collect_top_dirs_and_files` and `collect_all` now keep one incremental
+    path buffer; stack frames store the parent path length, and each popped
+    node truncates to its parent and appends its own separator + name once.
+    Root trailing separators are preserved by using the trimmed root length
+    for root children.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement applies to list-building traversals (report, flat,
+    Markdown, HTML); JSON / CSV tree traversal and tree rendering use their
+    existing paths. Single-host warm-cache measurements include process
+    startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Fast-path escaping for embedded HTML tree blocks
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
