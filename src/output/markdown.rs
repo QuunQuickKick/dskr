@@ -3,8 +3,8 @@ use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
-    collect_top_dirs_and_files, count, html_escape_pre, human_bytes, md_code, md_text, percent,
-    push_md_code, OutputOptions,
+    collect_top_dirs_and_files, count, human_bytes, md_code, md_text, percent, push_md_code,
+    write_html_escape_pre, OutputOptions,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -205,7 +205,8 @@ pub(crate) fn write_markdown(
         )?;
         writeln!(w)?;
         writeln!(w, "<pre>")?;
-        writeln!(w, "{}", html_escape_pre(tree.trim_end()))?;
+        write_html_escape_pre(w, tree.trim_end())?;
+        writeln!(w)?;
         writeln!(w, "</pre>")?;
         writeln!(w)?;
         writeln!(w, "</details>")?;

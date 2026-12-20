@@ -3,8 +3,8 @@ use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
-    collect_top_dirs_and_files, count, html_escape, html_escape_pre, human_bytes, percent,
-    push_html_escape, OutputOptions,
+    collect_top_dirs_and_files, count, html_escape, human_bytes, percent, push_html_escape,
+    write_html_escape_pre, OutputOptions,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -255,12 +255,13 @@ pub(crate) fn write_html(
 
     if opts.depth > 0 {
         let tree = render_tree(outcome, meta, opts, false);
-        writeln!(
+        write!(
             w,
-            "<details><summary>{}</summary><pre>{}</pre></details>",
+            "<details><summary>{}</summary><pre>",
             crate::l10n::folder_tree_summary(opts.locale, opts.depth),
-            html_escape_pre(tree.trim_end())
         )?;
+        write_html_escape_pre(w, tree.trim_end())?;
+        writeln!(w, "</pre></details>")?;
     }
 
     w.write_all(SCRIPT.as_bytes())?;

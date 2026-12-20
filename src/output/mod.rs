@@ -691,6 +691,36 @@ pub(crate) fn push_html_escape(out: &mut String, s: &str) {
     }
 }
 
+/// `<pre>` 用。通常のツリー出力のように置換対象のない文字列は
+/// 追加の String を作らずそのまま書き出す。
+pub(crate) fn write_html_escape_pre(w: &mut dyn Write, s: &str) -> io::Result<()> {
+    if !html_escape_pre_needed(s) {
+        return w.write_all(s.as_bytes());
+    }
+    let escaped = html_escape_pre(s);
+    w.write_all(escaped.as_bytes())
+}
+
+fn html_escape_pre_needed(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'' | b'\r' | b'\t')
+            || (b < 0x20 && b != b'\n')
+            || b == 0x7f
+        {
+            return true;
+        }
+        // C1 制御文字 (U+0080..U+009F) は UTF-8 で C2 80..9F になる。
+        if b == 0xc2 && i + 1 < bytes.len() && (0x80..=0x9f).contains(&bytes[i + 1]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// `<pre>` 用。改行だけはそのまま残し、それ以外の制御文字を無害化する。
 pub(crate) fn html_escape_pre(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -1261,6 +1291,26 @@ mod tests {
                 "{format:?} tree should span lines: {pre}"
             );
             assert!(pre.lines().count() >= 2, "{format:?} tree too short: {pre}");
+        }
+    }
+
+    #[test]
+    fn write_html_escape_pre_matches_string_helper() {
+        let cases = [
+            "plain\ntree line\n",
+            "a & b < c > d \" e ' f\n",
+            "tab\tcr\rctrl\u{1}del\u{7f}\n",
+            "日本語 / パス\n",
+            "c1\u{85}control\n",
+        ];
+        for input in cases {
+            let mut out = Vec::new();
+            write_html_escape_pre(&mut out, input).unwrap();
+            assert_eq!(
+                String::from_utf8(out).unwrap(),
+                html_escape_pre(input),
+                "{input:?}"
+            );
         }
     }
 
