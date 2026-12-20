@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
@@ -327,7 +328,6 @@ fn render_children(
     for (i, &idx) in kids.iter().enumerate() {
         let is_last = i + 1 == shown && shown == total_kids;
         let connector = if is_last { last } else { branch };
-        let child_prefix = format!("{prefix}{}", if is_last { space } else { vertical });
         let node = tree.node(idx);
         let name = display_name(node, tree.name(idx), opts.locale);
         let size = opts.metric(tree, idx);
@@ -342,33 +342,29 @@ fn render_children(
         } else {
             name
         };
-        let mut extra = String::new();
+        let _ = write!(
+            out,
+            "{prefix}{connector}{label}  {:>10}  {:>5.1}%",
+            human_bytes(opts, size),
+            pct
+        );
         if node.kind == NodeKind::Dir {
             let unit = match opts.locale {
                 crate::locale::Locale::Ja => "ファイル",
                 crate::locale::Locale::En => "files",
             };
-            extra = format!("  ({} {})", count(u64::from(node.file_count)), unit);
+            let _ = write!(out, "  ({} {})", count(u64::from(node.file_count)), unit);
         }
-        out.push_str(&format!(
-            "{prefix}{connector}{}  {:>10}  {:>5.1}%{}\n",
-            label,
-            human_bytes(opts, size),
-            pct,
-            extra
-        ));
+        out.push('\n');
 
         if node.kind == NodeKind::Dir && depth < opts.depth {
+            let child_prefix = format!("{prefix}{}", if is_last { space } else { vertical });
             render_children(out, tree, idx, &child_prefix, depth + 1, total, opts, color);
         }
     }
 
     if shown < total_kids {
-        out.push_str(&format!(
-            "{prefix}{}... ({} more)\n",
-            last,
-            total_kids - shown
-        ));
+        let _ = writeln!(out, "{prefix}{last}... ({} more)", total_kids - shown);
     }
 }
 
