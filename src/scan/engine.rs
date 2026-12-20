@@ -1421,11 +1421,21 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
 fn hardlink_groups_from_candidates(
     mut candidates: Vec<HardlinkCandidate>,
 ) -> HashMap<(u64, u128), Vec<u32>> {
-    candidates.sort_unstable_by(|a, b| {
-        a.volume
-            .cmp(&b.volume)
-            .then_with(|| a.file_id.cmp(&b.file_id))
-    });
+    if let Some(first) = candidates.first() {
+        let volume = first.volume;
+        if candidates
+            .iter()
+            .all(|candidate| candidate.volume == volume)
+        {
+            candidates.sort_unstable_by_key(|candidate| candidate.file_id);
+        } else {
+            candidates.sort_unstable_by(|a, b| {
+                a.volume
+                    .cmp(&b.volume)
+                    .then_with(|| a.file_id.cmp(&b.file_id))
+            });
+        }
+    }
     let mut groups: HashMap<(u64, u128), Vec<u32>> = HashMap::new();
     let mut start = 0;
     while start < candidates.len() {
@@ -1454,12 +1464,26 @@ fn hardlink_groups_from_candidates(
 fn hardlink_groups_from_candidates_128(
     mut candidates: Vec<HardlinkCandidate128>,
 ) -> HashMap<(u64, u128), Vec<u32>> {
-    candidates.sort_unstable_by(|a, b| {
-        a.volume
-            .cmp(&b.volume)
-            .then_with(|| a.file_id_hi.cmp(&b.file_id_hi))
-            .then_with(|| a.file_id_lo.cmp(&b.file_id_lo))
-    });
+    if let Some(first) = candidates.first() {
+        let volume = first.volume;
+        if candidates
+            .iter()
+            .all(|candidate| candidate.volume == volume)
+        {
+            candidates.sort_unstable_by(|a, b| {
+                a.file_id_hi
+                    .cmp(&b.file_id_hi)
+                    .then_with(|| a.file_id_lo.cmp(&b.file_id_lo))
+            });
+        } else {
+            candidates.sort_unstable_by(|a, b| {
+                a.volume
+                    .cmp(&b.volume)
+                    .then_with(|| a.file_id_hi.cmp(&b.file_id_hi))
+                    .then_with(|| a.file_id_lo.cmp(&b.file_id_lo))
+            });
+        }
+    }
     let mut groups: HashMap<(u64, u128), Vec<u32>> = HashMap::new();
     let mut start = 0;
     while start < candidates.len() {
@@ -4297,6 +4321,45 @@ mod tests {
         assert!(summary.baseline);
         // 検証済み namespace の 4096 + 未検証 namespace の own_alloc 4096。
         assert_eq!(summary.shared_blocks_once, Some(8192));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hardlink_candidate_sorting_groups_single_and_multi_volume_candidates() {
+        let groups = hardlink_groups_from_candidates(vec![
+            HardlinkCandidate::new(9, (1, 30)),
+            HardlinkCandidate::new(10, (1, 10)),
+            HardlinkCandidate::new(11, (1, 10)),
+            HardlinkCandidate::new(12, (2, 20)),
+            HardlinkCandidate::new(13, (2, 20)),
+            HardlinkCandidate::new(14, (2, 5)),
+        ]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[&(1, 10)], vec![10, 11]);
+        assert_eq!(groups[&(2, 20)], vec![12, 13]);
+        assert!(!groups.contains_key(&(1, 30)));
+        assert!(!groups.contains_key(&(2, 5)));
+
+        let id_a = (u128::from(7u64) << 64) | 4;
+        let id_b = (u128::from(7u64) << 64) | 8;
+        let id_c = (u128::from(9u64) << 64) | 1;
+        let groups = hardlink_groups_from_candidates_128(vec![
+            HardlinkCandidate128::new(1, (1, id_b)),
+            HardlinkCandidate128::new(2, (1, id_a)),
+            HardlinkCandidate128::new(3, (1, id_a)),
+            HardlinkCandidate128::new(4, (2, id_c)),
+            HardlinkCandidate128::new(5, (2, id_c)),
+            HardlinkCandidate128::new(6, (2, id_b)),
+        ]);
+        assert_eq!(groups.len(), 2);
+        let mut group_a = groups[&(1, id_a)].clone();
+        group_a.sort_unstable();
+        assert_eq!(group_a, vec![2, 3]);
+        let mut group_c = groups[&(2, id_c)].clone();
+        group_c.sort_unstable();
+        assert_eq!(group_c, vec![4, 5]);
+        assert!(!groups.contains_key(&(1, id_b)));
+        assert!(!groups.contains_key(&(2, id_b)));
     }
 
     #[test]
