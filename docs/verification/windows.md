@@ -1,5 +1,59 @@
 # Windows
 
+## 2026-12-21 - Fast-path JSON / CSV name handling without lossy conversion
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 one-byte files (100 directories x 1,000)
+  - temporary mixed fixture with ASCII, comma, and Unicode path components
+- Privilege: standard user
+- dskr: parent `perf/output-traversal-slices` (`cb55c12`) baseline vs
+  integrated `perf/output-name-fastpath` (`1f11eb4`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format json --color never --output NUL`
+    and `--format csv` (31 interleaved runs on 1M; 31 on 100k one-byte)
+  - JSON / CSV comparisons on the mixed fixture and 100k one-byte fixture
+- Result:
+  - 1M JSON median `93.97 -> 87.55 ms` (`6.8%` faster); CSV
+    `100.53 -> 93.01 ms` (`7.5%` faster; average `7.1%` faster).
+  - 100k one-byte JSON median `26.97 -> 26.09 ms` (`3.3%` faster); CSV
+    `27.21 -> 26.49 ms` (`2.6%` faster).
+  - Output equivalence: mixed Unicode / comma fixture and 100k one-byte
+    fixture produced byte-identical CSV and semantically equal JSON after
+    normalizing generated/elapsed/free-space fields; existing JSON/CSV
+    escaping tests passed.
+  - Tests passed both without and with `probe` (lib `421`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - JSON file fast path now checks `OsStr::as_encoded_bytes()` directly with
+    the printable-ASCII predicate instead of calling `to_str()` first and
+    then scanning the UTF-8 string again. The fallback path still uses the
+    existing lossy JSON escaping.
+  - CSV traversal likewise checks raw name bytes before `to_string_lossy`;
+    safe ASCII names are pushed directly into the reusable path buffer,
+    while everything else keeps the lossy/escaped path.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement is limited to JSON / CSV output traversal and is larger on
+    large trees; measurements are single-host warm cache including process
+    startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Cache child slices during JSON / CSV traversal
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
