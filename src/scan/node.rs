@@ -137,9 +137,20 @@ impl NameArena {
         }
     }
 
+    /// 現在の末尾チャンクと書き込み位置を返す。バッチ登録中に
+    /// チャンク境界判定を使い回すためのヒント。
+    fn last_cursor(&self) -> Option<(u16, u32)> {
+        let index = self.chunks.len().checked_sub(1)?;
+        Some((index as u16, self.chunks[index].len() as u32))
+    }
+
     /// 名前を格納して参照を返す。アリーナの上限を超えた場合は `None`。
     fn push(&mut self, name: &OsStr) -> Option<NameRef> {
-        let bytes = name.as_encoded_bytes();
+        self.push_bytes(name.as_encoded_bytes())
+    }
+
+    /// エンコード済みの名前バイト列を格納して参照を返す。
+    fn push_bytes(&mut self, bytes: &[u8]) -> Option<NameRef> {
         if bytes.len() > u32::MAX as usize {
             return None;
         }
@@ -215,6 +226,9 @@ pub struct ChildBatch<'a> {
     has_truncated: &'a mut bool,
     parent: u32,
     max_nodes: u64,
+    /// 名前アリーナ末尾のチャンクと書き込み位置。バッチ内では他の書き込みが
+    /// ないため、チャンク境界の確認を 1 回の長さ比較に省略できる。
+    name_cursor: Option<(u16, u32)>,
 }
 
 impl ChildBatch<'_> {
@@ -226,16 +240,46 @@ impl ChildBatch<'_> {
 
     /// 子ノードを追加してインデックスを返す。
     /// 容量上限超過時は親に `truncated` を立てて `None` を返す。
-    pub fn push(&mut self, name: &OsStr, mut node: Node) -> Option<u32> {
+    pub fn push(&mut self, name: &OsStr, node: Node) -> Option<u32> {
+        self.push_bytes(name.as_encoded_bytes(), node)
+    }
+
+    /// エンコード済みの名前バイト列を使って子ノードを追加する。
+    /// バッチ登録で `OsStr` への往復を避けるためのクレート内部経路。
+    /// `bytes` は `OsStr::as_encoded_bytes()` の結果であること。
+    pub(crate) fn push_bytes(&mut self, bytes: &[u8], mut node: Node) -> Option<u32> {
         if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
             self.nodes[self.parent as usize].truncated = true;
             *self.has_truncated = true;
             return None;
         }
-        let Some(name_ref) = self.names.push(name) else {
-            self.nodes[self.parent as usize].truncated = true;
-            *self.has_truncated = true;
-            return None;
+        let name_ref = match self.name_cursor {
+            Some((chunk_index, offset))
+                if bytes.len() <= NAME_CHUNK_BYTES
+                    && (offset as usize) + bytes.len() <= NAME_CHUNK_BYTES =>
+            {
+                let chunk = &mut self.names.chunks[chunk_index as usize];
+                debug_assert_eq!(chunk.len(), offset as usize);
+                chunk.extend_from_slice(bytes);
+                let len = bytes.len() as u32;
+                self.name_cursor = Some((chunk_index, offset + len));
+                NameRef {
+                    offset,
+                    len,
+                    chunk: chunk_index,
+                }
+            }
+            _ => match self.names.push_bytes(bytes) {
+                Some(name_ref) => {
+                    self.name_cursor = self.names.last_cursor();
+                    name_ref
+                }
+                None => {
+                    self.nodes[self.parent as usize].truncated = true;
+                    *self.has_truncated = true;
+                    return None;
+                }
+            },
         };
         let idx = self.nodes.len() as u32;
         node.name = name_ref;
@@ -491,6 +535,7 @@ impl Tree {
             existed,
             kids,
         };
+        let name_cursor = names.last_cursor();
         let result = {
             let mut batch = ChildBatch {
                 nodes,
@@ -501,6 +546,7 @@ impl Tree {
                 has_truncated,
                 parent,
                 max_nodes,
+                name_cursor,
             };
             f(&mut batch)
         };
@@ -747,6 +793,28 @@ mod tests {
             assert_eq!(t.name(idx).to_string_lossy(), name);
         }
         assert_eq!(t.name(0), OsStr::new("root"));
+    }
+
+    #[test]
+    fn children_batch_push_bytes_preserves_names_across_chunks() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let long = "x".repeat(NAME_CHUNK_BYTES + 1);
+        let complete = t.with_children_batch(0, 100, |batch| {
+            batch
+                .push_bytes(b"alpha", Node::file(0, 1, 1, 1, 0))
+                .unwrap();
+            batch
+                .push(OsStr::new(&long), Node::file(0, 1, 2, 2, 0))
+                .unwrap();
+            batch
+                .push_bytes(b"omega", Node::file(0, 1, 3, 3, 0))
+                .unwrap();
+            true
+        });
+        assert!(complete);
+        assert_eq!(t.name(1), OsStr::new("alpha"));
+        assert_eq!(t.name(2), OsStr::new(&long));
+        assert_eq!(t.name(3), OsStr::new("omega"));
     }
 
     #[test]

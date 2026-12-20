@@ -728,12 +728,10 @@ impl BatchNames {
         }
     }
 
-    fn get(&self, span: NameSpan) -> &OsStr {
+    fn bytes(&self, span: NameSpan) -> &[u8] {
         let start = span.start as usize;
         let end = start.saturating_add(span.len as usize);
-        let bytes = self.bytes.get(start..end).unwrap_or(&[]);
-        // SAFETY: `push` は `OsStr::as_encoded_bytes()` の結果だけを格納する。
-        unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+        self.bytes.get(start..end).unwrap_or(&[])
     }
 
     fn len(&self) -> usize {
@@ -2051,8 +2049,8 @@ impl Shared {
                 children_batch.reserve(batch.len());
                 for (span, n, hardlink, identity, shared) in batch.drain(..) {
                     let own_alloc = n.own_alloc;
-                    let name = names.get(span);
-                    match children_batch.push(name, n) {
+                    let name = names.bytes(span);
+                    match children_batch.push_bytes(name, n) {
                         Some(idx) => {
                             if collect_identity {
                                 if let Some(identity) = identity {
