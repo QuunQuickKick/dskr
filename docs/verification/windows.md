@@ -1,5 +1,58 @@
 # Windows
 
+## 2026-12-20 - Append batch names to the arena in one block
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm):
+  - 1,000,000 empty files (1,000 directories x 1,000)
+  - 100,000 empty files (100 directories x 1,000)
+  - 1,000 empty directories directly under the scan root
+- Privilege: standard user
+- dskr: branch `perf/tree-live-parent-totals` (`ab44906`) baseline vs stacked
+  branch `perf/tree-bulk-names2` (`bcb879c`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo clippy --all-targets --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --target x86_64-unknown-linux-gnu`
+  - `dskr <fixture> --no-tui --format tree --depth 0` (31 interleaved runs
+    for the 1,000,000-file fixture, 15 for the others; baseline/new binaries
+    built from the same host)
+  - Output comparisons for all three fixtures
+- Result:
+  - 1,000,000-file fixture median: baseline `65 ms` (average `65.1 ms`,
+    `64-68 ms`) vs `63 ms` (average `63.32 ms`, `62-66 ms`), about 3.1%
+    faster by median and 2.7% by average.
+  - 100,000-file fixture median: `19 ms` (average `18.67 ms`) vs `18 ms`
+    (average `18.2 ms`).
+  - 1,000-directory fixture median: `23 ms` vs `24 ms` (roughly unchanged /
+    run noise).
+  - All three `tree --depth 0` outputs matched byte-for-byte (SHA-256
+    identical).
+  - Rust tests passed: lib `415`, bin `6`, and all integration tests
+    (including `scan` `18`); clippy with and without probe, fmt, and Linux
+    target check passed.
+- Details:
+  - `BatchNames` collects each directory batch's encoded names contiguously.
+    `ChildBatch::begin_name_batch` now appends that whole buffer to the
+    `NameArena` in one `extend_from_slice` when it fits an arena chunk, and
+    each child's `NameRef` is computed from its span offset.
+  - Batches larger than one arena chunk, full chunk limits, and mixed callers
+    fall back to the existing per-name path. `begin_name_batch` resets its
+    state on failure so later pushes use the fallback safely.
+  - Added a unit test covering bulk offsets and fallback to per-name pushes.
+- Not run:
+  - Cold-cache, non-empty, shared-blocks runtime, ReFS/exFAT/FAT32/network,
+    or Linux/macOS runtime benchmarks (only Linux target compilation was
+    checked).
+- Limitations:
+  - If a bulk batch is truncated partway by `max_nodes`, the unused tail of
+    the appended name block remains in the arena until the scan ends. The
+    measured reduction is about 2 ms on a 1,000,000-file scan. Raw binaries
+    and measurements are under `%TEMP%\dskr-perf` and are not committed.
+
 ## 2026-12-20 - Maintain parent totals during child insertion
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
