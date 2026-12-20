@@ -633,8 +633,20 @@ fn push_display_path(out: &mut String, root: &str, parts: &[&OsStr]) {
 
 /// ルート表記 + 相対要素から表示用パスを作る。
 pub(crate) fn display_path(root: &str, parts: &[&OsStr]) -> String {
-    let mut out = String::new();
-    push_display_path(&mut out, root, parts);
+    if parts.is_empty() {
+        return root.to_string();
+    }
+    let root = root.trim_end_matches(['/', '\\']);
+    let mut capacity = root.len();
+    for part in parts {
+        capacity += 1 + part.len();
+    }
+    let mut out = String::with_capacity(capacity);
+    out.push_str(root);
+    for part in parts {
+        out.push(MAIN_SEPARATOR);
+        out.push_str(&part.to_string_lossy());
+    }
     out
 }
 
