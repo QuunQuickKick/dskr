@@ -802,6 +802,34 @@ struct HardlinkGroup {
     nodes: Vec<u32>,
 }
 
+/// Windows のハードリンク候補 1 件。
+///
+/// ボリュームシリアルは Win32 の `dwVolumeSerialNumber` (u32) 由来なので
+/// 16 byte に収めてソート時のメモリ移動を抑える。
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HardlinkCandidate {
+    file_id: u64,
+    volume: u32,
+    node: u32,
+}
+
+#[cfg(windows)]
+impl HardlinkCandidate {
+    fn new(node: u32, (volume, file_id): (u64, u64)) -> Self {
+        debug_assert_eq!(u64::from(volume as u32), volume);
+        Self {
+            file_id,
+            volume: volume as u32,
+            node,
+        }
+    }
+
+    fn key(self) -> (u64, u64) {
+        (u64::from(self.volume), self.file_id)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct NodeIdentity {
     id: FileId,
@@ -841,7 +869,7 @@ struct Shared {
     hardlinks: Mutex<HashMap<(u64, u64), HardlinkGroup>>,
     /// Windows は列挙時の FileId を使い、走査後に重複をまとめる。
     #[cfg(windows)]
-    hardlink_candidates: Mutex<Vec<((u64, u64), u32)>>,
+    hardlink_candidates: Mutex<Vec<HardlinkCandidate>>,
     visited: Mutex<HashSet<(u64, u64)>>,
     progress: Arc<Progress>,
     control: Arc<Control>,
@@ -1174,15 +1202,20 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
 /// 0 B ファイルは候補に含めないため、空ファイルだけの木ではソートも行わない。
 #[cfg(windows)]
 fn hardlink_groups_from_candidates(
-    mut candidates: Vec<((u64, u64), u32)>,
+    mut candidates: Vec<HardlinkCandidate>,
 ) -> HashMap<(u64, u64), Vec<u32>> {
-    candidates.sort_unstable_by_key(|&(key, _)| key);
+    candidates.sort_unstable_by(|a, b| {
+        a.volume
+            .cmp(&b.volume)
+            .then_with(|| a.file_id.cmp(&b.file_id))
+    });
     let mut groups: HashMap<(u64, u64), Vec<u32>> = HashMap::new();
     let mut start = 0;
     while start < candidates.len() {
-        let key = candidates[start].0;
+        let first = candidates[start];
+        let key = first.key();
         let mut end = start + 1;
-        while end < candidates.len() && candidates[end].0 == key {
+        while end < candidates.len() && candidates[end].key() == key {
             end += 1;
         }
         if end - start > 1 {
@@ -1190,7 +1223,7 @@ fn hardlink_groups_from_candidates(
                 key,
                 candidates[start..end]
                     .iter()
-                    .map(|&(_, node)| node)
+                    .map(|candidate| candidate.node)
                     .collect(),
             );
         }
@@ -2080,6 +2113,9 @@ impl Shared {
             names.clear();
             return true;
         }
+        #[cfg(windows)]
+        let mut links: Vec<HardlinkCandidate> = Vec::new();
+        #[cfg(not(windows))]
         let mut links: Vec<(u32, (u64, u64))> = Vec::new();
         let mut complete = true;
         #[cfg(feature = "probe")]
@@ -2104,6 +2140,9 @@ impl Shared {
                                 }
                             }
                             if let Some(key) = hardlink {
+                                #[cfg(windows)]
+                                links.push(HardlinkCandidate::new(idx, key));
+                                #[cfg(not(windows))]
                                 links.push((idx, key));
                             }
                             if let Some(shared) = shared {
@@ -2144,7 +2183,7 @@ impl Shared {
             #[cfg(windows)]
             {
                 let mut candidates = lock(&self.hardlink_candidates);
-                candidates.extend(links.into_iter().map(|(idx, key)| (key, idx)));
+                candidates.extend(links);
             }
         }
         names.clear();
@@ -3799,5 +3838,13 @@ mod tests {
         // 通常走査のバッチ要素を大きくしないよう Box で間接化する。
         let size = std::mem::size_of::<PendingNode>();
         assert!(size <= 176, "PendingNode が大きすぎます: {size}");
+        #[cfg(windows)]
+        {
+            let candidate = std::mem::size_of::<HardlinkCandidate>();
+            assert!(
+                candidate <= 16,
+                "HardlinkCandidate が大きすぎます: {candidate}"
+            );
+        }
     }
 }
