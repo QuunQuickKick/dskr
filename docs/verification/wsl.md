@@ -1,5 +1,40 @@
 # WSL
 
+## 2026-12-21 - Integrate probe phase metrics check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: parent `perf/linux-scan-expanded` (`d8c9528`) vs integrated
+  `perf/probe-phase-metrics-expanded` (`0bde0bc`)
+- Fixture: `<fixture-100k>` (100,000 files, ~1 KiB, 100 files/dir)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo test --release --locked --offline --features probe`
+  - `cargo build --release --locked --offline --features probe`
+  - `DSKR_PROBE=1 dskr <fixture-100k> --no-tui --format report`
+- Result:
+  - PASS: both normal and `--features probe` release test suites passed on
+    the glibc target.
+  - Probe summary on Linux: `wall=79ms nodes=100101`,
+    `dir_open={count=101, us=1042, max_us=53}`,
+    `readdir={calls=100201, us=164759}`, `meta_us=659467`,
+    `finalize_us=0`, `aggregate_us=4` (`meta=100100`).
+  - The new fields are additive and the normal scan output still completed.
+- Details:
+  - Adapted the probe timers to the current Linux path: directory open
+    wrapping, `next()` call timing for borrowed `getdents64` entries,
+    `metadata_path` / `fstatat` metadata timing, and post-scan finalization.
+- Not run:
+  - Linux musl probe runtime build/run, native Linux or macOS runtime,
+    cold-cache measurements, CI.
+- Limitations:
+  - Single WSL2 host with warm cache; timings are summed across workers and
+    can exceed wall time. Logs are outside the repository and not committed.
+- Logs: not committed (`<tmp>` probe/test outputs)
+
 ## 2026-12-20 - Linux scan stack integration (dirfd metadata / lazy paths / worker-local hardlinks)
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

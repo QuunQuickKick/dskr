@@ -1,5 +1,73 @@
 # Windows
 
+## 2026-12-21 - Integrate probe directory / metadata / finalize timings
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS and local ReFS volumes
+- Filesystem / cache (warm):
+  - NTFS fixture: 100,000 empty files (`<fixture-100k>`)
+  - ReFS fixture: temporary 100 directories x 100 empty files under
+    `<refs-fixture>` (4096-byte cluster)
+- Privilege: standard user
+- dskr: parent `perf/linux-scan-expanded` (`d8c9528`) baseline vs integrated
+  `perf/probe-phase-metrics-expanded` (`0bde0bc`), built with
+  `--features probe`
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `cargo build --release --locked --features probe`
+  - `DSKR_PROBE=1 dskr <fixture> --no-tui --format report`
+  - `DSKR_PROBE=1 dskr <refs-fixture> --shared-blocks --no-tui --format report`
+- Result:
+  - PASS: host tests passed both without and with `probe` (lib `420`,
+    bin `6`, `cli_output` `31`, `config_cli` `9`, `network_probe` `2`,
+    `windows_fs` `30`, `scan` `18`, and all other integration tests).
+  - Both clippy configurations, `fmt --check`, and Linux / macOS target
+    checks passed with both feature sets.
+  - New additive probe fields were reported: `dir_open={count, us, max_us}`,
+    `readdir={calls, us}`, `meta_us`, and `finalize_us`; existing probe
+    fields remained present.
+  - NTFS 100k normal scan summary: `wall=8ms nodes=100101`,
+    `dir_open={count=101, us=22518, max_us=497}`,
+    `readdir={calls=100201, us=18329}`, `meta_us=0`, `finalize_us=14`,
+    `aggregate_us=1`. Native fast-path file candidates skip per-file
+    metadata, so `meta_us` is 0 on this path.
+  - ReFS 10k normal scan summary: `wall=2ms nodes=10101`,
+    `dir_open={count=101, us=9272, max_us=344}`,
+    `readdir={calls=10201, us=1704}`, `meta_us=0`, `finalize_us=6`,
+    `aggregate_us=0`.
+  - ReFS 10k `--shared-blocks` summary: `wall=42ms nodes=10101`,
+    `dir_open={count=101, us=9608, max_us=364}`,
+    `readdir={calls=10201, us=2390}`, `meta_us=438792`,
+    `finalize_us=70`, `aggregate_us=0` (`meta=10000`).
+  - Successful directory opens only are counted; per-worker counters are
+    accumulated in thread-local cells and flushed at worker exit.
+- Details:
+  - Integrated the probe phase timings on top of the current scan stack:
+    wrapped `DirReader` open, each `readdir` call, entry metadata and
+    `file_size_info` paths, and post-scan hardlink / shared-block
+    finalization; added `probe::flush_worker()` at worker exit.
+  - Preserved current behavior in conflict resolution: lazy child paths on
+    Unix, `metadata_path` handling, `PendingProgress` + worker-local
+    hardlink buffers in `add_file`, and Windows `file_size_info_with_open`.
+- Not run:
+  - Cold-cache or probe-overhead comparison against a non-probe build;
+    network / SMB, exFAT, FAT32 probe runs; native macOS runtime tests.
+- Limitations:
+  - Probe builds intentionally add timer and atomic/thread-local overhead;
+    timings are only enabled in `--features probe` with `DSKR_PROBE=1`.
+  - `us` values are summed across worker threads and can exceed wall time.
+    Measurements are from one host with warm cache and are
+    environment-dependent.
+- Logs: not committed (`%TEMP%` benchmark/test outputs)
+
 ## 2026-12-20 - Linux scan stack integration host regression checks
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
