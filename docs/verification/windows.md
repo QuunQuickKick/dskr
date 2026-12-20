@@ -1,5 +1,57 @@
 # Windows
 
+## 2026-12-21 - Cache formatted percentage values across rows
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/markdown-escape-fastpath` (`19e0e2b`) baseline vs
+  integrated `perf/output-percent-cache` (`490f713`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --color never
+    --top 0 --output NUL` and Markdown / HTML `--depth 0 --top 0`
+    (7 interleaved runs each)
+  - output comparisons for flat / report / Markdown / HTML
+- Result:
+  - `flat --top 0`: median `47.22 -> 43.86 ms` (`7.1%` faster).
+  - `report --top 0`: `48.19 -> 44.08 ms` (`8.5%` faster).
+  - Markdown `--depth 0 --top 0`: `58.47 -> 56.61 ms` (`3.2%` faster).
+  - HTML `--depth 0 --top 0`: `55.08 -> 51.36 ms` (`6.8%` faster).
+  - Output equivalence: flat byte-identical; report / Markdown / HTML
+    differed only in generated-timestamp / scan-metadata lines.
+  - Tests passed both without and with `probe` (lib `426`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `PercentFormatCache`, a one-entry cache keyed by the percentage's
+    `f64` bits and precision, reusing the last formatted decimal string
+    across consecutive rows. Report / flat / Markdown / HTML row loops use
+    it for 1-decimal and HTML's 4-decimal values, with manual padding for
+    width alignment.
+  - Added a unit test matching cached formatting against `format!` for
+    several values at width/precision combinations.
+- Not run:
+  - Cold-cache measurements, varying-percentage real-world mixes, SMB /
+    exFAT / FAT32, or macOS runtime benchmarks.
+- Limitations:
+  - Gains are largest when adjacent rows share a percentage (common on
+    uniform fixtures); varying percentages fall back to normal formatting
+    with a small cache check. Single-host warm-cache measurements include
+    process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Byte-scan Markdown code escaping
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

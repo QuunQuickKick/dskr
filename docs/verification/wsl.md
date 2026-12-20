@@ -1,5 +1,38 @@
 # WSL
 
+## 2026-12-21 - Cache formatted percentage values across rows check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/markdown-escape-fastpath` (`fc27bc5`) vs
+  `perf/output-percent-cache` (`490f713`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --top 0
+    --output /dev/null` and Markdown / HTML `--depth 0 --top 0`
+    (7 interleaved runs each)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `68.3 -> 63.2 ms` (`7.5%` faster); report
+    `68.1 -> 63.8 ms` (`6.4%` faster); Markdown `68.8 -> 65.1 ms` (`5.5%`);
+    HTML `74.1 -> 67.6 ms` (`8.8%`).
+- Details:
+  - Verified the percentage formatting cache on Linux across report / flat /
+    Markdown / HTML row loops.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Byte-scan Markdown code escaping check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
