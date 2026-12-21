@@ -1,5 +1,45 @@
 # WSL
 
+## 2026-12-21 - Apply HTML escaping while rendering embedded trees check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-render-scratch` (`23cda45`) vs
+  `perf/tree-html-direct` (`e4c962f`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format <html|markdown> --color never
+    --depth 2 --top 0 --output /dev/null` (11 interleaved runs for 100k,
+    7 for 1M)
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-100k>` HTML depth 2: `207.7 -> 185.3 ms` (`10.8%` faster;
+    average `7.3%` faster); Markdown `163.9 -> 153.2 ms` (`6.5%` faster;
+    average `5.4%` faster).
+  - `<fixture-1m>` HTML depth 2: `812.2 -> 775.2 ms` (`4.6%` faster;
+    average `4.4%` faster).
+  - `<fixture-1m>` Markdown depth 2: high run-to-run variance under host
+    load (median negative, average `4.4%` faster); not used as the primary
+    WSL result.
+- Details:
+  - Verified render-time HTML escaping for embedded Markdown / HTML trees
+    on Linux; 100k gains were consistent with skipping the second full-tree
+    escape scan.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; WSL 1M runs had severe load variance.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Preallocate tree output from visible node count check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

@@ -1,5 +1,69 @@
 # Windows
 
+## 2026-12-21 - Apply HTML escaping while rendering embedded trees
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000) and `<fixture-1m>` (1,000,000 files, 1,000
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/tree-render-scratch` (`046e251`) baseline vs integrated
+  `perf/tree-html-direct` (`e4c962f`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format <html|markdown> --color never
+    --depth 2 --top 0 --output NUL` (11-15 interleaved runs)
+  - HTML / Markdown / tree output comparisons at 100k
+- Result:
+  - `<fixture-1m>` HTML `--depth 2 --top 0`: `353.56 -> 317.06 ms`
+    (`10.3%` faster; average `10.6%` faster).
+  - `<fixture-1m>` Markdown `--depth 2 --top 0`: `346.51 -> 304.55 ms`
+    (`12.1%` faster; average `11.8%` faster).
+  - `<fixture-100k>` HTML `--depth 2 --top 0`: `49.51 -> 45.83 ms`
+    (`7.4%` faster; average `6.7%` faster).
+  - `<fixture-100k>` Markdown `--depth 2 --top 0`: `48.56 -> 44.67 ms`
+    (`8.0%` faster; average `7.4%` faster).
+  - Plain tree guard (`1M --depth 2`): `109.79 -> 110.04 ms` (`-0.2%`
+    median, `-0.9%` average; neutral within warm-cache noise).
+  - Output equivalence: 100k tree byte-identical; HTML differed only in 2
+    metadata lines and Markdown only in 4 metadata lines; escaped rows and
+    embedded tree content matched.
+  - Tests passed both without and with `probe` (lib `432`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Markdown / HTML `<pre>` blocks now use `render_tree_html_escaped`
+    instead of generating a plain tree string and scanning the whole string
+    again with `write_html_escape_pre`.
+  - `render_tree_inner` takes an `escape_html` flag: it escapes the
+    sanitized root label with `push_html_escape` and node names through
+    `push_sanitized_os_str_html`. Printable ASCII names without
+    `& < > " '` take a direct byte path; other names are sanitized first and
+    then escaped. Fixed tree punctuation, glyphs, sizes, and percentages
+    need no escaping.
+  - Retained `write_html_escape_pre` / `html_escape_pre` as test-only
+    reference helpers and added `escaped_tree_render_matches_html_pre_escape`
+    covering `<script>|x` and `a&b"c'd` names.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement applies only when Markdown / HTML embed a tree
+    (`--depth > 0`); list-only output is unchanged. Plain tree rendering
+    remains within warm-cache measurement noise. Single-host measurements
+    include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Preallocate tree output from visible node count
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
