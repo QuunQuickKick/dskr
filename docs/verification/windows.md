@@ -1,5 +1,56 @@
 # Windows
 
+## 2026-12-21 - Cache escaped root prefixes for Markdown and HTML rows
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/html-row-integers` (`2239cba`) baseline vs integrated
+  `perf/output-root-path-cache` (`98c71f3`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <markdown|html> --color never
+    --depth <0|2> --top 0 --output NUL` (7 interleaved runs)
+  - Markdown / HTML output comparisons at depth 0 and 2
+- Result:
+  - Markdown `--depth 0 --top 0`: median `52.51 -> 41.90 ms` (`20.2%`
+    faster).
+  - Markdown `--depth 2 --top 0`: `63.49 -> 51.86 ms` (`18.3%` faster).
+  - HTML `--depth 0 --top 0`: `45.38 -> 41.23 ms` (`9.1%` faster).
+  - HTML `--depth 2 --top 0`: `55.77 -> 51.58 ms` (`7.5%` faster).
+  - Output equivalence: only generated-timestamp / scan-metadata lines
+    differed; all rows and embedded tree content matched.
+  - Tests passed both without and with `probe` (lib `429`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Split Markdown code escaping into `push_md_code_content` (no wrapping
+    `<code>` tags); Markdown and HTML list rows now compute the escaped
+    root path once and, when a row path starts with it, emit the cached
+    prefix plus the escaped suffix only.
+  - Fallback to escaping the full path is preserved for paths that do not
+    match the root prefix; row `<code>` tags, HTML attributes, and newlines
+    are unchanged.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement applies to Markdown / HTML top-list paths; tree rendering
+    and report / flat paths are unchanged in this step. Measurements are
+    single-host warm cache including process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Append HTML numeric attributes without format machinery
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
