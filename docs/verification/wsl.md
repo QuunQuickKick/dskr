@@ -1,5 +1,43 @@
 # WSL
 
+## 2026-12-21 - Preallocate tree output from visible node count check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/escape-byte-table` (`066354e`) vs
+  `perf/tree-render-scratch` (`23cda45`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format tree --color never
+    --depth <0|2> --top 0 --output /dev/null` (9 interleaved runs for 1M,
+    13 for 100k)
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-1m>` depth 2: `303.9 -> 304.9 ms` (`-0.3%`, neutral; average
+    `0.1%` faster).
+  - `<fixture-100k>` depth 2: `34.0 -> 33.7 ms` (`0.6%` faster; average
+    `0.4%` faster).
+  - `<fixture-1m>` depth 0: `134.1 -> 133.1 ms` (`0.7%` faster; neutral
+    guard).
+- Details:
+  - Verified output preallocation compiles and passes tests on Linux. No
+    meaningful runtime gain was observed on WSL, consistent with Linux
+    large-buffer reallocation avoiding the copy cost seen on Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; preallocation benefit is allocator- and
+    platform-dependent and was neutral here. Logs and temporary binaries
+    are outside the repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Use lookup table for Markdown code escaping check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

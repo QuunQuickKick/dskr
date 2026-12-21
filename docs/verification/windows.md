@@ -1,5 +1,60 @@
 # Windows
 
+## 2026-12-21 - Preallocate tree output from visible node count
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000), `<fixture-1m>` (1,000,000 files, 1,000 directories
+  x 1,000), and `<fixture-dirs1000>` (1,000 empty directories)
+- Privilege: standard user
+- dskr: parent `perf/escape-byte-table` (`699c004`) baseline vs integrated
+  `perf/tree-render-scratch` (`23cda45`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format tree --color never --depth <N>
+    --top 0 --output NUL` (interleaved 3-way cycles with the parent binary,
+    13 runs for 1M, 17 for 100k, 21 for directories)
+  - Tree output comparisons for depth 1 / 2 / 3, `--top 0`, `--top 20`,
+    and `--ascii`
+- Result:
+  - `<fixture-1m>` `--depth 2 --top 0`: median `124.30 -> 110.25 ms`
+    (`11.3%` faster; average `124.63 -> 110.59 ms`, `11.3%` faster).
+  - `<fixture-100k>` `--depth 2 --top 0`: median `26.17 -> 24.29 ms`
+    (`7.2%` faster; average `26.31 -> 24.39 ms`, `7.3%` faster).
+  - `<fixture-dirs1000>` depth 1 / 3: neutral within run noise.
+  - Output equivalence: all compared tree outputs were byte-identical,
+    including the 45,054,090-byte 1M output, ASCII and top-truncated
+    variants.
+  - Tests passed both without and with `probe` (lib `431`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - When `--depth > 0` and `--top 0`, `render_tree` now walks only directory
+    nodes up to the requested depth to count visible child rows, then
+    preallocates the output `String` at `lines * 64` bytes (capped at
+    64 MiB).
+  - This avoids repeated `String` reallocations and copies on Windows for
+    large tree output; per-level reservation remains for top-limited or
+    unusually long trees.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Preallocation is skipped when `--top` limits output, so those runs rely
+    on the previous incremental reservation. Single-host warm-cache
+    measurements include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Use lookup table for Markdown code escaping
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
