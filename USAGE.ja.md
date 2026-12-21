@@ -4,7 +4,7 @@
 
 > English: [USAGE.md](USAGE.md)
 
-- 対象バージョン: 0.7.10
+- 対象バージョン: 0.7.11
 - 対象 OS: Windows / macOS / Linux
 - `dskr --help` は、実行する OS に合わせた説明と例を表示します
 
@@ -92,7 +92,7 @@ dskr /var --allow-delete          # TUI で削除も可能にする
 
 主要なオプションには短縮形があります。例: `dskr /var -n -f tree -d 2`、`dskr /data -l low -p network`。
 
-`--shared-blocks` は実験的なオプションです。APFS クローン / Btrfs・XFS reflink などの共有ブロックを、走査対象内で1回だけ計上します。`shared_blocks_exact=true` は、すべての namespace を正確に集計できた場合にだけ公開します: 共有機能がないと分類したファイルシステム（Windows ローカル exFAT / FAT32 を含む）、検証済みの Linux Btrfs single-device profile（data profile single、mixed block group なし、非 zoned、sectorsize 4096、通常 written extent）、または Windows ローカル ReFS です。Windows ローカル ReFS では `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` が返す extent の位置を物理クラスタ範囲へ変換し、スパースの穴 (`LCN = -1`) は無視して、物理範囲の和集合がファイルの割当サイズと一致することを確認します。extent を持たない resident ファイルに割当サイズがある場合、extent の不一致、照会中の変更は baseline に戻します (`unsupported_extent` / `changed_during_scan`)。Windows ローカル NTFS とネットワークパスは `own_alloc` 合計の baseline を使い、`shared_blocks_exact=false` になります (`unverified_address_space`。Windows のネットワークパスでは FSCTL を呼び出しません)。それ以外の Btrfs profile や optional / unknown のファイルシステムも baseline を使います（必要に応じて `shared_blocks_baseline=true`）。ファイルシステム種別や割当サイズ自体を取得できない場合は「判定不能」になります。`allocated` は従来の値のまま変更せず、JSON / CSV に `shared_blocks_once` とノード単位の `shared_once` を追加します。スキャン外の clone / snapshot は対象に含めません。
+`--shared-blocks` は実験的なオプションです。APFS クローン / Btrfs・XFS reflink などの共有ブロックを、走査対象内で1回だけ計上します。`shared_blocks_exact=true` は、すべての namespace を正確に集計できた場合にだけ公開します: 共有機能がないと分類したファイルシステム（Windows ローカル exFAT / FAT32 を含む）、検証済みの Linux Btrfs single-device profile（data profile single、mixed block group なし、非 zoned、sectorsize 4096、通常 written extent）、または Windows ローカル ReFS です。Windows ローカル ReFS では `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` が返す extent の位置を物理クラスタ範囲へ変換し、スパースの穴 (`LCN = -1`) は無視して、物理範囲の和集合がファイルの割当サイズと一致することを確認します。照会前に、ディレクトリ列挙で記録した走査時の 128-bit FileId (`WindowsFileId128`) とハンドルの FileId (`FILE_ID_INFO`) を照合し、ハンドルのメタデータも走査時と一致することを確認します。FileId 不一致は `changed_during_scan`、取得不能・128-bit でない場合やメタデータ不一致は `query_failed` にします。extent を持たない resident ファイルに割当サイズがある場合、extent の不一致、照会中の変更は baseline に戻します (`unsupported_extent` / `query_failed` / `changed_during_scan`)。Windows ローカル NTFS とネットワークパスは `own_alloc` 合計の baseline を使い、`shared_blocks_exact=false` になります (`unverified_address_space`。Windows のネットワークパスでは FSCTL を呼び出しません)。それ以外の Btrfs profile や optional / unknown のファイルシステムも baseline を使います（必要に応じて `shared_blocks_baseline=true`）。ファイルシステム種別や割当サイズ自体を取得できない場合は「判定不能」になります。`allocated` は従来の値のまま変更せず、JSON / CSV に `shared_blocks_once` とノード単位の `shared_once` を追加します。スキャン外の clone / snapshot は対象に含めません。
 
 ### 2.3 TUI・その他
 
@@ -687,17 +687,17 @@ dskr \\server\share --allow-delete --allow-network-delete
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./dskr_0.7.10-1_amd64.deb
+sudo apt install ./dskr_0.7.11-1_amd64.deb
 
 # RHEL / Fedora / openSUSE
-sudo dnf install ./dskr-0.7.10-1.x86_64.rpm
+sudo dnf install ./dskr-0.7.11-1.x86_64.rpm
 ```
 
 tar.gz を使う場合:
 
 ```sh
-tar -xzf dskr-0.7.10-linux-x86_64.tar.gz
-cd dskr-0.7.10-linux-x86_64
+tar -xzf dskr-0.7.11-linux-x86_64.tar.gz
+cd dskr-0.7.11-linux-x86_64
 ./dskr --version
 ```
 
@@ -714,8 +714,8 @@ cd dskr-0.7.10-linux-x86_64
 macOS は Apple Silicon と Intel の両方を含む universal2 の tar.gz です。
 
 ```sh
-tar -xzf dskr-0.7.10-macos-universal2.tar.gz
-cd dskr-0.7.10-macos-universal2
+tar -xzf dskr-0.7.11-macos-universal2.tar.gz
+cd dskr-0.7.11-macos-universal2
 xattr -d com.apple.quarantine ./dskr   # ブラウザで取得した場合
 ./dskr --version
 ```

@@ -1,5 +1,75 @@
 # Windows
 
+## 2026-12-21 - Release prep v0.7.11
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; Rust 1.100.0
+- Filesystem: local ReFS (4096 bytes/cluster) and local NTFS
+- Privilege: standard user
+- dskr: version `0.7.11` (`Cargo.toml` / `Cargo.lock` updated)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (and with `--features probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (and with `--features probe`)
+  - `$env:DSKR_TEST_ROOT = "<temp-refs-root>"; $env:DSKR_TEST_FS = "ReFS"; cargo test --release --locked --test windows_fs`
+  - `$env:DSKR_TEST_ROOT = "<temp-refs-root>"; $env:DSKR_TEST_FS = "ReFS"; $env:DSKR_NO_MERGED_HANDLE = "1"; cargo test --release --locked --test windows_fs refs_block_clone_is_counted_once_on_test_volume`
+  - `$env:DSKR_TEST_ROOT = "<temp-ntfs-root>"; $env:DSKR_TEST_FS = "NTFS"; cargo test --release --locked --test windows_fs shared_blocks_`
+  - `cargo test --release --locked --test privacy --test docs_links --test docs --test i18n_audit`
+  - `bash scripts/gen-licenses.sh` and `git diff --exit-code THIRD-PARTY-LICENSES.md`
+  - `cargo tree --locked --edges normal` (checked for network client crates)
+  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Zip`
+  - `dist\dskr.exe --version`, zip SHA-256 / `SHA256SUMS.txt` check, and
+    `dumpbin /imports dist\dskr.exe`
+- Result:
+  - PASS: release tests both without and with `probe` (lib `443`, bin `6`,
+    `cli_output` `31`, `config_cli` `9`, `docs` `1`, `docs_links` `4`,
+    `i18n_audit` `4`, `network_probe` `2`, `privacy` `4`,
+    `recursive_delete` `3`, `scan` `18`, `shared_blocks` `2`,
+    `windows_readonly` `1`, and other integration targets).
+  - PASS: clippy both feature sets and fmt.
+  - PASS: Linux and macOS target checks, both without and with `probe`.
+  - PASS: ReFS real-volume `windows_fs` 33 passed, including FileId mismatch
+    (`changed_during_scan`), missing scan-time FileId (`query_failed`), and
+    baseline fallback tests; `DSKR_NO_MERGED_HANDLE=1` block-clone test passed.
+  - PASS: NTFS `windows_fs shared_blocks_` 6 tests passed (ReFS-only cases
+    skipped on NTFS).
+  - PASS: privacy / docs / docs_links / i18n tests; license list regenerated
+    with 99 entries and no diff; no network-capable crate in the dependency
+    tree.
+  - PASS: Windows zip built at
+    `dist\dskr-0.7.11-windows-x86_64.zip` (SHA-256
+    `90db9085f7cc02636fc6abd94d54b68403a69d47c4e3873d9f21de236d11ce91`);
+    archive-hash file and `SHA256SUMS.txt` matched (`dskr.exe` SHA-256
+    `cc48052bbb90cbc2132ae620111cd6f594fffd947c9a3e9dafeb1798cef9884f`).
+    Extracted zip had one versioned folder and 12 files (binary, six bundled
+    docs, licenses, third-party notices, checksums); extracted `dskr --version`
+    reported `dskr 0.7.11`.
+  - PASS: Windows binary imports contain no network-related APIs.
+- Details:
+  - Updated `Cargo.toml`, `Cargo.lock`, `ACCURACY`, `USAGE`, `DEVELOPMENT`,
+    and `docs/recursive-delete.md` version references; added the `0.7.11`
+    CHANGELOG section and prepared release notes outside the repository.
+  - The v0.7.11 change is limited to the ReFS shared-block FileId revalidation
+    from `e37c849`; recursive deletion, normal deletion safety, scanner design,
+    performance paths, CLI, and JSON / CSV schema were unchanged.
+- Not run:
+  - Actual Linux / macOS test execution and Linux / macOS package generation;
+    full GitHub Actions CI matrix; SMB network-path ReFS baseline; ReFS
+    `--follow-links` shared-block measurement; ReFS cluster sizes other than
+    4096 bytes; deterministic concurrent replacement injection during a full
+    scan; attached exFAT / FAT32 regression in this run.
+- Limitations:
+  - Replacement and missing-ID checks exercise the collection entry point
+    directly with real ReFS files; concurrent replacement during a full scan
+    is not deterministically injected.
+- Logs: not committed (`%TEMP%` outputs and temporary test roots removed)
+
 ## 2026-12-21 - ReFS shared-block scan FileId revalidation
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

@@ -6,6 +6,44 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [0.7.11](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.11) (2026-12-21)
+
+### 修正
+
+- Windows ローカル ReFS の `--shared-blocks` で、スキャン時にネイティブ
+  ディレクトリ列挙で取得した 128-bit FileId (`WindowsFileId128`) を共有
+  ブロック計測まで引き継ぎ、測定用ハンドルの `FILE_ID_INFO` から取得した
+  FileId と照合するようにしました。FileId が一致しない場合は
+  `changed_during_scan`、走査時・ハンドル側のどちらかで取得できない場合や
+  128-bit FileId でない場合は `query_failed` とし、誤った共有ブロック情報を
+  採用せず既存の baseline へフォールバックします。メタデータと照会後の
+  再確認、他のファイルシステムの分類は従来どおりです。
+
+### 変更
+
+- CLI、JSON / CSV スキーマは変更ありません (`schema_version` は 5 のまま、
+  CSV 列も不変です)。
+
+### 検証
+
+- Windows 11 build 26300 / x86_64 のローカル ReFS (4096 bytes/cluster) と
+  ローカル NTFS で、release テスト（通常 / `probe` 付き）、clippy、fmt、
+  Linux / macOS ターゲット check（通常 / `probe` 付き）を実施しました。
+  単体・統合テストは lib `443`、bin `6`、`cli_output` `31`、
+  `config_cli` `9`、`scan` `18`、`shared_blocks` `2`、`windows_fs` `33`
+  （ReFS）、`windows_readonly` `1` ほかが成功しています。
+- 実 ReFS で FileId 不一致時の `changed_during_scan`、走査時 FileId 欠落時の
+  `query_failed` と baseline フォールバック、block clone の 1 回計上、
+  `DSKR_NO_MERGED_HANDLE=1` の再オープン経路、NTFS の共有ブロック回帰を
+  確認しました。privacy / docs / docs_links / i18n テスト、ライセンス一覧の
+  生成チェック、Windows zip 成果物のバージョン・同梱ファイル・SHA-256・
+  ネットワーク系インポート不在も確認しました。詳細は
+  `docs/verification/windows.md` を参照してください。
+- 未検証: 他 OS 上での実行テストと Linux / macOS パッケージ生成（ローカル
+  未実施）、SMB ネットワークパスの ReFS baseline、ReFS の `--follow-links`
+  先ファイル計測、4096 bytes/cluster 以外の ReFS、全スキャン中の同時置き換え
+  注入。
+
 ## [0.7.10](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.10) (2026-12-21)
 
 ### 追加

@@ -6,7 +6,7 @@ overview and quick start, [DEVELOPMENT.md](https://github.com/QuunQuickKick/dskr
 for build and release, and [ACCURACY.md](ACCURACY.md) for how sizes are counted
 and how dskr differs from `du`.
 
-- Target version: 0.7.10
+- Target version: 0.7.11
 - Supported OS: Windows / macOS / Linux
 - `dskr --help` shows OS-specific descriptions and examples
 
@@ -107,9 +107,13 @@ profile single, no mixed block groups, non-zoned, 4096-byte sectorsize, regular
 written extents), or Windows local ReFS. On Windows local ReFS, dskr maps the
 extent locations returned by `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` to
 physical cluster ranges; sparse holes (`LCN = -1`) are ignored and the physical
-range union must match the file's allocated size. Resident files with no
-extents that still report an allocated size, extent mismatches, and changes
-while querying fall back to baseline (`unsupported_extent` /
+range union must match the file's allocated size. Before querying, the 128-bit
+scan-time FileId (`WindowsFileId128`) is compared with the open handle's FileId
+(`FILE_ID_INFO`), and the handle snapshot must match the scanned metadata. A
+FileId mismatch returns `changed_during_scan`; missing / non-128-bit IDs or
+metadata mismatches return `query_failed`. Resident files with no extents that
+still report an allocated size, extent mismatches, and changes while querying
+fall back to baseline (`unsupported_extent` / `query_failed` /
 `changed_during_scan`). Windows local NTFS and network paths use the sum of
 `own_alloc` as a baseline and report `shared_blocks_exact=false`
 (`unverified_address_space`; Windows network paths never issue the FSCTL).
@@ -1006,17 +1010,17 @@ Linux packages are static musl binaries and do not depend on the glibc version.
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./dskr_0.7.10-1_amd64.deb
+sudo apt install ./dskr_0.7.11-1_amd64.deb
 
 # RHEL / Fedora / openSUSE
-sudo dnf install ./dskr-0.7.10-1.x86_64.rpm
+sudo dnf install ./dskr-0.7.11-1.x86_64.rpm
 ```
 
 Using the tar.gz:
 
 ```sh
-tar -xzf dskr-0.7.10-linux-x86_64.tar.gz
-cd dskr-0.7.10-linux-x86_64
+tar -xzf dskr-0.7.11-linux-x86_64.tar.gz
+cd dskr-0.7.11-linux-x86_64
 ./dskr --version
 ```
 
@@ -1035,8 +1039,8 @@ macOS packages are universal2 tar.gz files containing both Apple Silicon and
 Intel binaries.
 
 ```sh
-tar -xzf dskr-0.7.10-macos-universal2.tar.gz
-cd dskr-0.7.10-macos-universal2
+tar -xzf dskr-0.7.11-macos-universal2.tar.gz
+cd dskr-0.7.11-macos-universal2
 xattr -d com.apple.quarantine ./dskr   # if downloaded with a browser
 ./dskr --version
 ```
