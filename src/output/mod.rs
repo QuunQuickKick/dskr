@@ -873,36 +873,44 @@ pub(crate) fn push_md_code(out: &mut String, s: &str) {
     out.push_str("</code>");
 }
 
+const MD_CODE_REPLACEMENT: [&str; 256] = {
+    let mut table = [""; 256];
+    let mut b = 0usize;
+    while b <= 0x1f {
+        table[b] = " ";
+        b += 1;
+    }
+    table[0x7f] = " ";
+    table[b'&' as usize] = "&amp;";
+    table[b'<' as usize] = "&lt;";
+    table[b'>' as usize] = "&gt;";
+    table[b'"' as usize] = "&quot;";
+    table[b'\'' as usize] = "&#39;";
+    table[b'\\' as usize] = "&#92;";
+    table[b'`' as usize] = "&#96;";
+    table[b'*' as usize] = "&#42;";
+    table[b'_' as usize] = "&#95;";
+    table[b'[' as usize] = "&#91;";
+    table[b']' as usize] = "&#93;";
+    table[b'|' as usize] = "&#124;";
+    table[b'#' as usize] = "&#35;";
+    table[b'!' as usize] = "&#33;";
+    table[b'{' as usize] = "&#123;";
+    table[b'}' as usize] = "&#125;";
+    table[b'(' as usize] = "&#40;";
+    table[b')' as usize] = "&#41;";
+    table[b'~' as usize] = "&#126;";
+    table
+};
+
 /// `md_code` の `<code>` タグを除いたエスケープ内容を追記する。
 pub(crate) fn push_md_code_content(out: &mut String, s: &str) {
     let bytes = s.as_bytes();
     let mut run_start = 0;
     let mut i = 0;
     while i < bytes.len() {
-        let replacement = match bytes[i] {
-            b'&' => Some("&amp;"),
-            b'<' => Some("&lt;"),
-            b'>' => Some("&gt;"),
-            b'"' => Some("&quot;"),
-            b'\'' => Some("&#39;"),
-            b'\\' => Some("&#92;"),
-            b'`' => Some("&#96;"),
-            b'*' => Some("&#42;"),
-            b'_' => Some("&#95;"),
-            b'[' => Some("&#91;"),
-            b']' => Some("&#93;"),
-            b'|' => Some("&#124;"),
-            b'#' => Some("&#35;"),
-            b'!' => Some("&#33;"),
-            b'{' => Some("&#123;"),
-            b'}' => Some("&#125;"),
-            b'(' => Some("&#40;"),
-            b')' => Some("&#41;"),
-            b'~' => Some("&#126;"),
-            0x00..=0x1f | 0x7f => Some(" "),
-            _ => None,
-        };
-        if let Some(replacement) = replacement {
+        let replacement = MD_CODE_REPLACEMENT[bytes[i] as usize];
+        if !replacement.is_empty() {
             out.push_str(&s[run_start..i]);
             out.push_str(replacement);
             i += 1;
@@ -1479,6 +1487,13 @@ mod tests {
         assert_eq!(md_text("<x> & y"), "&lt;x&gt; &amp; y");
         assert_eq!(md_code("a|b"), "<code>a&#124;b</code>");
         assert!(md_code("<script>").starts_with("<code>&lt;script&gt;"));
+        assert_eq!(
+            md_code("&<>\"'\\`*_[]|#!{}()~"),
+            "<code>&amp;&lt;&gt;&quot;&#39;&#92;&#96;&#42;&#95;&#91;&#93;\
+             &#124;&#35;&#33;&#123;&#125;&#40;&#41;&#126;</code>"
+        );
+        assert_eq!(md_code("\t\n\r\u{1}\u{7f}"), "<code>     </code>");
+        assert_eq!(md_code("\u{85}"), "<code> </code>");
     }
 
     #[test]
