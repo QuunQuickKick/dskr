@@ -1,5 +1,1213 @@
 # WSL
 
+## 2026-12-21 - Release prep v0.7.10 Linux packages
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0; `musl-tools`, `rpm`,
+  `cpio`, `dpkg-deb` installed
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: version `0.7.10` (`Cargo.toml` / `Cargo.lock` updated)
+- Commands:
+  - `cargo test --release --locked --offline` (glibc host)
+  - `cargo test --release --locked --offline --target x86_64-unknown-linux-musl`
+  - `bash scripts/gen-licenses.sh`
+  - `CARGO_NET_OFFLINE=true bash scripts/build-linux.sh --all`
+  - `bash scripts/verify-linux-packages.sh dist`
+- Result:
+  - PASS: glibc and static musl release tests passed after the version bump.
+  - PASS: `gen-licenses.sh` output matched the committed
+    `THIRD-PARTY-LICENSES.md` (hash unchanged).
+  - PASS: `scripts/build-linux.sh --all` produced
+    `dskr-0.7.10-linux-x86_64.tar.gz`, `dskr_0.7.10-1_amd64.deb`, and
+    `dskr-0.7.10-1.x86_64.rpm`; `verify-linux-packages.sh dist` passed.
+- Details:
+  - Verified package names, version output, bundled docs, static musl linking,
+    and all three package formats for the release version.
+  - `rpmbuild` emitted the same non-fatal WSL RPM database permission warning;
+    the package was still generated and verified.
+- Not run:
+  - Native Linux / macOS runtime checks, macOS packages, GitHub Actions CI,
+    or tag / release publishing.
+- Limitations:
+  - Packages are generated under the WSL checkout and are not committed;
+    release signing/notarization/publication was not performed.
+- Logs: not committed (`<tmp>` build/test/package outputs)
+
+## 2026-12-21 - x86_64-unknown-linux-musl static target validation
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0; target
+  `x86_64-unknown-linux-musl` installed; `musl-tools`, `rpm`, `cpio`,
+  `dpkg-deb` installed
+- Filesystem: ext4, 4096-byte block, warm cache (Linux musl build output)
+- Privilege: standard user
+- dskr: branch `feature/local-locale-generated-time` (`9a0bcf4`)
+- Fixture: `<temp-small-fixture>` (1 file) for smoke / timestamp check
+- Commands:
+  - `cargo check --locked --offline --all-targets --target x86_64-unknown-linux-musl`
+  - `cargo check --locked --offline --all-targets --features probe
+    --target x86_64-unknown-linux-musl`
+  - `cargo test --release --locked --offline --target x86_64-unknown-linux-musl`
+  - `CARGO_NET_OFFLINE=true bash scripts/build-linux.sh --all`
+  - `bash scripts/verify-linux-packages.sh dist`
+  - `nm <musl-binary>` network symbol check
+  - `dskr <temp-small-fixture> --no-tui --format markdown --lang en
+    --color never --depth 0 --top 1`
+- Result:
+  - PASS: `cargo check` succeeded both without and with `probe`, all targets.
+  - PASS: release tests passed under static musl (lib `420`, `cli_output` `33`,
+    and all other applicable integration tests; Windows-only tests excluded).
+  - PASS: `scripts/build-linux.sh --all` produced static musl `tar.gz`, `.deb`,
+    and `.rpm`; `verify-linux-packages.sh dist` passed for all three.
+  - PASS: generated binary was statically linked (`ldd`), and `nm` found no
+    `connect` / `socket` / `getaddrinfo` / `bind` / `listen` / `accept`
+    symbols.
+  - Markdown smoke output used local time (UTC+09:00) with musl's available C
+    locale fallback: `Generated: 12/21/26 13:43:14`.
+- Details:
+  - Verified the new thread-local locale path (`newlocale` / `uselocale` /
+    `freelocale`) and all output/scan code compile and run under static musl.
+  - WSL `rpmbuild` emitted a non-fatal RPM database permission warning; the
+    `.rpm` was still generated and passed package verification.
+  - No repository source changes were required for musl; this confirms the
+    current branch and Linux packaging path.
+- Not run:
+  - Native Linux or macOS runtime suites, Windows real-volume tests, or CI.
+- Limitations:
+  - musl's minimal locale data does not provide `en_US.UTF-8`; available C
+    locale formatting is used while timezone conversion remains local. Logs
+    and packages are under WSL home/workspace outside the repository and are
+    not committed.
+- Logs: not committed (`<tmp>` check/build/package outputs)
+
+## 2026-12-21 - Pre-release review fixes check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: branch `feature/local-locale-generated-time`
+- Fixture: `<temp-small-fixture>` and a two-directory hardlink fixture
+  (64 KiB hardlinked file)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <hardlink-fixture> --no-tui --format json --shared-blocks
+    --threads 4`
+  - `dskr <temp-small-fixture> --no-tui --format markdown --lang en
+    --color never --depth 0 --top 1`
+- Result:
+  - PASS: glibc release tests passed.
+  - Hardlink fixture with `--shared-blocks --threads 4` reported root
+    allocated `65536`, `shared_blocks_once` `65536`, `exact=true`,
+    `baseline=false`; child allocations summed to `65536` (not doubled).
+  - Localized Markdown timestamp still rendered in en_US local format
+    (`12/21/2026 01:23:51 PM`).
+  - Linux unit test confirmed directory open rejects regular files and FIFOs
+    without blocking.
+- Details:
+  - Verified cross-worker hardlink shared-record collapse and per-thread
+    locale formatting after the review fixes on Linux.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, Windows mounted-volume
+    scenarios, or CI.
+- Limitations:
+  - WSL tests cover ext4 only; ReFS / mounted-volume fixes are covered by code
+    review and compile checks on this host.
+- Logs: not committed (`<tmp>` check outputs)
+
+## 2026-12-21 - Localize human-readable generated timestamps check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Locale: `LANG=en_US.UTF-8`; local timezone UTC+09:00
+- Fixture: `<temp-small-fixture>` (1 file)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <temp-small-fixture> --no-tui --format <report|markdown|html|json>
+    --lang en --color never --top 1` (with `--depth 0` for Markdown / HTML)
+- Result:
+  - PASS: glibc release tests passed.
+  - Text report, Markdown, and HTML showed local OS-locale timestamps such as
+    `12/21/2026 12:43:06 PM` (en_US.UTF-8, UTC+09:00).
+  - JSON `generated_at` remained UTC ISO-8601, for example
+    `2026-12-21T03:43:06.390Z`.
+- Details:
+  - Verified per-thread locale formatting (`newlocale` / `uselocale` /
+    `strftime` / `freelocale`) and local timezone conversion on Linux.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, non-en_US Unix locales,
+    cold-cache benchmarks, CI.
+- Limitations:
+  - Unix formatting depends on installed locales; unavailable locale settings
+    fall back to the process C locale or fixed local format.
+- Logs: not committed (`<tmp>` check outputs)
+
+## 2026-12-21 - Apply HTML escaping while rendering embedded trees check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-render-scratch` (`23cda45`) vs
+  `perf/tree-html-direct` (`e4c962f`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format <html|markdown> --color never
+    --depth 2 --top 0 --output /dev/null` (11 interleaved runs for 100k,
+    7 for 1M)
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-100k>` HTML depth 2: `207.7 -> 185.3 ms` (`10.8%` faster;
+    average `7.3%` faster); Markdown `163.9 -> 153.2 ms` (`6.5%` faster;
+    average `5.4%` faster).
+  - `<fixture-1m>` HTML depth 2: `812.2 -> 775.2 ms` (`4.6%` faster;
+    average `4.4%` faster).
+  - `<fixture-1m>` Markdown depth 2: high run-to-run variance under host
+    load (median negative, average `4.4%` faster); not used as the primary
+    WSL result.
+- Details:
+  - Verified render-time HTML escaping for embedded Markdown / HTML trees
+    on Linux; 100k gains were consistent with skipping the second full-tree
+    escape scan.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; WSL 1M runs had severe load variance.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Preallocate tree output from visible node count check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/escape-byte-table` (`066354e`) vs
+  `perf/tree-render-scratch` (`23cda45`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format tree --color never
+    --depth <0|2> --top 0 --output /dev/null` (9 interleaved runs for 1M,
+    13 for 100k)
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-1m>` depth 2: `303.9 -> 304.9 ms` (`-0.3%`, neutral; average
+    `0.1%` faster).
+  - `<fixture-100k>` depth 2: `34.0 -> 33.7 ms` (`0.6%` faster; average
+    `0.4%` faster).
+  - `<fixture-1m>` depth 0: `134.1 -> 133.1 ms` (`0.7%` faster; neutral
+    guard).
+- Details:
+  - Verified output preallocation compiles and passes tests on Linux. No
+    meaningful runtime gain was observed on WSL, consistent with Linux
+    large-buffer reallocation avoiding the copy cost seen on Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; preallocation benefit is allocator- and
+    platform-dependent and was neutral here. Logs and temporary binaries
+    are outside the repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Use lookup table for Markdown code escaping check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-row-chunk` (`3a33f3c`) vs
+  `perf/escape-byte-table` (`066354e`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format markdown --color never
+    --depth <0|2> --top 0 --output /dev/null` (21 interleaved runs for
+    100k, 7 for 1m depth 0)
+  - Markdown output comparisons at 100k for depth 0 and 2
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-100k>` depth 0: `49.0 -> 48.4 ms` (`1.2%` faster; average
+    `1.2%`); depth 2: `69.5 -> 68.8 ms` (`1.0%` faster; average `0.4%`).
+  - `<fixture-1m>` depth 0: `525.9 -> 520.9 ms` (`0.9%` faster; average
+    `0.8%`); an earlier 5-run pass measured `523.4 -> 514.0 ms` (`1.8%`
+    faster).
+  - Output equivalence: 100k depth 0 / 2 had equal line counts and only
+    one generated-metadata line differed in each comparison.
+- Details:
+  - Verified the Markdown code escaping lookup table on Linux across list
+    and embedded-tree output.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, stable 1M depth-2
+    timings, cold-cache benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; WSL timings were noisy and 1M depth-2
+    runs were not used due to load variance. Gains are smaller than on
+    Windows. Logs and temporary binaries are outside the repository and
+    not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Batch human-readable list rows before writing check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-render-buffer` (`36d90f4`) vs
+  `perf/output-row-chunk` (`3a33f3c`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format <flat|report|markdown|html>
+    --color never --depth 0 --top 0 --output /dev/null`
+    (7 interleaved runs for 1M, 11 for 100k)
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-1m>` flat `554.9 -> 548.9 ms` (`1.1%` faster; average `0.7%`);
+    report `535.3 -> 532.3 ms` (`0.6%`, average `0.7%`); Markdown
+    `531.2 -> 528.3 ms` (`0.5%`, average `0.9%`); HTML `545.0 -> 542.7 ms`
+    (`0.4%`, average `0.6%`).
+  - `<fixture-100k>` flat `49.0 -> 48.6 ms` (`0.9%`, average `1.5%`);
+    Markdown `48.4 -> 47.8 ms` (`1.1%`, average `0.4%`).
+- Details:
+  - Confirmed chunked row buffering for report / flat / Markdown / HTML on
+    Linux; gains are small and consistent with lower per-row write overhead.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; small gains, single-host noise. Timings
+    include process startup. Logs and temporary binaries are outside the
+    repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Reuse tree prefix buffer and reserve tree output check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/path-ascii-fast` (`4a1911b`) vs
+  `perf/tree-render-buffer` (`36d90f4`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format tree --color never --depth <N>
+    --top <N> --output /dev/null` (interleaved runs; 9 runs for 1M, 11 for
+    100k)
+  - Byte comparisons of tree output at depth 1 / 2 with `--top 0` and
+    `--top 20`
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-1m>` `--depth 2 --top 0`: median `311.5 -> 302.2 ms` (`3.0%`
+    faster; average `3.2%` faster).
+  - `<fixture-100k>` `--depth 2 --top 0`: `35.1 -> 34.4 ms` (`1.8%` faster;
+    average `1.3%` faster).
+  - `<fixture-1m>` `--depth 2 --top 7`: `133.3 -> 133.4 ms` (neutral).
+  - `<fixture-100k>` `--depth 0 --top 0`: `17.4 -> 17.4 ms` (neutral).
+  - Output equivalence: byte-identical for 100k depth 2 top 0
+    (`3,791,755` bytes), depth 1 top 0 (`4,755` bytes), and depth 2 top 20
+    (`16,663` bytes).
+- Details:
+  - Verified mutable tree prefix reuse, output reserve, and direct file
+    count formatting on Linux.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; gains require large rendered tree output.
+    Timings include process startup. Logs and temporary binaries are outside
+    the repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Fast-path ASCII OsStr lossy conversion in paths check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/text-root-path-cache` (`1e10ffa`) vs
+  `perf/path-ascii-fast` (`4a1911b`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --top 0
+    --output /dev/null` and Markdown / HTML `--depth 0 --top 0`
+    (15 interleaved runs each)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `48.2 -> 47.7 ms` (`1.0%` faster); report
+    `48.2 -> 48.0 ms` (`0.3%`); Markdown `47.8 -> 47.5 ms` (`0.8%`); HTML
+    `49.1 -> 49.2 ms` (`-0.1%`, neutral).
+- Details:
+  - Confirmed ASCII path components take the direct byte path on Linux as
+    well as Windows; gains are small.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 15 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Reuse sanitized root prefix for report and flat paths check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-root-path-cache` (`98c71f3`) vs
+  `perf/text-root-path-cache` (`1e10ffa`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --color never
+    --top 0 --output /dev/null` (15 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `51.0 -> 49.3 ms` (`3.2%` faster); report
+    `50.9 -> 48.7 ms` (`4.4%` faster).
+- Details:
+  - Verified cached sanitized root prefix reuse on Linux for report / flat.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 15 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Cache escaped root prefixes for Markdown and HTML rows check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/html-row-integers` (`071f4be`) vs
+  `perf/output-root-path-cache` (`98c71f3`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <markdown|html> --color never
+    --depth <0|2> --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - Markdown depth 0: `51.4 -> 48.0 ms` (`6.7%` faster); depth 2:
+    `72.8 -> 68.4 ms` (`6.1%`).
+  - HTML depth 0: `53.2 -> 49.5 ms` (`7.0%` faster); depth 2:
+    `74.3 -> 71.3 ms` (`4.1%`).
+- Details:
+  - Verified escaped-root prefix reuse on Linux across list-only and
+    embedded-tree Markdown / HTML output.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Append HTML numeric attributes without format machinery check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-osstr-sanitize` (`f91df96`) vs
+  `perf/html-row-integers` (`071f4be`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format html --color never
+    --depth <0|2> --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - HTML depth 0: `53.2 -> 51.9 ms` (`2.5%` faster); depth 2:
+    `75.1 -> 74.3 ms` (`1.0%` faster).
+- Details:
+  - Verified direct integer digit output for HTML data attributes on Linux.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; gains are smaller than on
+    Windows. Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Avoid lossy conversion for ASCII tree names check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-size-cache` (`b44d99e`) vs
+  `perf/tree-osstr-sanitize` (`f91df96`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - tree depth 2: `36.5 -> 35.7 ms` (`2.2%` faster); Markdown
+    `74.9 -> 75.1 ms` (`-0.2%`, neutral); HTML `76.4 -> 74.9 ms` (`2.0%`).
+- Details:
+  - Confirmed ASCII tree names avoid the lossy conversion path on Linux;
+    gains are small and format-dependent.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Reuse cached size and percent formatting in tree rows check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-size-cache` (`1d5ff50`) vs
+  `perf/tree-size-cache` (`b44d99e`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - tree depth 2: `53.6 -> 36.2 ms` (`32.4%` faster); Markdown
+    `92.1 -> 74.9 ms` (`18.7%` faster); HTML `93.9 -> 76.2 ms` (`18.8%`).
+- Details:
+  - Verified per-directory size and percent formatting caches in tree rows
+    on Linux; gains were larger than on Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Cache formatted size values across rows check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline source from `perf/output-top-prealloc` (`27d1832`) vs
+  `perf/output-size-cache` (`1d5ff50`), both built locally
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --top 0
+    --output /dev/null` and Markdown / HTML `--depth 0 --top 0`
+    (15 interleaved runs each)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `64.7 -> 51.3 ms` (`20.6%` faster); report
+    `63.0 -> 50.9 ms` (`19.3%` faster); Markdown `65.1 -> 51.8 ms` (`20.4%`);
+    HTML `67.3 -> 53.8 ms` (`20.0%`).
+- Details:
+  - Verified the size-format cache on Linux against a fresh baseline build
+    from the parent commit; all four output formats showed about 20% gains.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 15 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Preallocate report and Markdown/HTML top lists check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-flat-prealloc` (`26cba49`) vs
+  `perf/output-top-prealloc` (`d70861e`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <report|markdown|html>
+    --color never --top 0 --output /dev/null` (15 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - report median `63.1 -> 63.2 ms` (`-0.1%`, neutral); Markdown
+    `65.2 -> 65.1 ms` (`+0.2%`); HTML `68.8 -> 67.7 ms` (`+1.6%`).
+- Details:
+  - Confirmed no regression on Linux; the clear median gains were observed
+    in the Windows run.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 15 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Preallocate flat entry vector and skip shrink copy check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-percent-cache` (`490f713`) vs
+  `perf/output-flat-prealloc` (`26cba49`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format flat --color never --top 0
+    --output /dev/null` (31 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `63.9 -> 64.0 ms` (`-0.3%`, neutral); average improved
+    about `2.4%`.
+- Details:
+  - Confirmed no regression on Linux; the clear median gain was specific to
+    the Windows run.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 31 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Cache formatted percentage values across rows check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/markdown-escape-fastpath` (`fc27bc5`) vs
+  `perf/output-percent-cache` (`490f713`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --top 0
+    --output /dev/null` and Markdown / HTML `--depth 0 --top 0`
+    (7 interleaved runs each)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `68.3 -> 63.2 ms` (`7.5%` faster); report
+    `68.1 -> 63.8 ms` (`6.4%` faster); Markdown `68.8 -> 65.1 ms` (`5.5%`);
+    HTML `74.1 -> 67.6 ms` (`8.8%`).
+- Details:
+  - Verified the percentage formatting cache on Linux across report / flat /
+    Markdown / HTML row loops.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Byte-scan Markdown code escaping check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/html-escape-fastpath` (`175cfcc`) vs
+  `perf/markdown-escape-fastpath` (`fc27bc5`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format markdown --color never
+    --depth <0|2> --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - Markdown depth 0: `70.7 -> 68.2 ms` (`3.6%` faster); depth 2:
+    `110.7 -> 108.1 ms` (`2.4%` faster).
+- Details:
+  - Verified byte-scan Markdown escaping on Linux across list-only and
+    embedded-tree output.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Fast-path HTML escaping for plain text check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/sanitize-ascii-fastpath` (`ff4a46d`) vs
+  `perf/html-escape-fastpath` (`175cfcc`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format html --color never
+    --depth <0|2> --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - HTML depth 0: `79.7 -> 74.0 ms` (`7.2%` faster); depth 2:
+    `118.3 -> 112.8 ms` (`4.6%` faster).
+- Details:
+  - Verified the plain-text HTML escape fast path on Linux for both list
+    and embedded-tree output.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Fast-path printable ASCII sanitization check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-path-traversal-buffer` (`cbfb2cb`)
+  vs `perf/sanitize-ascii-fastpath` (`ff4a46d`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --top 0
+    --output /dev/null` and tree / Markdown depth 2 top 0
+    (7 interleaved runs each)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `73.7 -> 69.3 ms` (`6.0%` faster); report
+    `73.4 -> 67.1 ms` (`8.6%` faster); tree `53.0 -> 52.8 ms` (`0.5%`);
+    Markdown `110.5 -> 110.4 ms` (`0.1%`).
+- Details:
+  - Verified the printable-ASCII fast path mainly helps flat / report
+    paths on Linux; tree / Markdown were effectively unchanged there.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Build list paths incrementally during traversal check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/html-tree-escape` (`4f922c4`) vs
+  `perf/output-path-traversal-buffer` (`cbfb2cb`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <report|flat> --top 0
+    --output /dev/null` and Markdown / HTML `--depth 0 --top 0`
+    (7 interleaved runs each)
+- Result:
+  - PASS: glibc release tests passed.
+  - report median `74.0 -> 73.1 ms` (`1.2%` faster); flat
+    `75.1 -> 73.7 ms` (`1.9%` faster); Markdown `71.2 -> 70.4 ms` (`1.2%`);
+    HTML `81.0 -> 79.6 ms` (`1.7%`).
+- Details:
+  - Verified incremental path-buffer traversal on Linux; gains are modest
+    but consistent across report / flat / Markdown / HTML.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Fast-path escaping for embedded HTML tree blocks check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-markdown-html-rows` (`0a04750`) vs
+  `perf/html-tree-escape` (`4f922c4`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <markdown|html> --color never
+    --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - Markdown median `117.4 -> 112.0 ms` (`4.6%` faster); HTML
+    `125.8 -> 119.5 ms` (`5.1%` faster).
+- Details:
+  - Verified the direct-write `<pre>` fast path on Linux; output fallback
+    behavior matches the previous escaping helper.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Build Markdown and HTML rows without temporary strings check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-row-buffer` (`c6b7670`) vs
+  `perf/output-markdown-html-rows` (`0a04750`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <markdown|html> --color never
+    --depth <0|2> --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - Markdown depth 0 `76.4 -> 72.4 ms` (`5.2%` faster); HTML depth 0
+    `87.7 -> 80.6 ms` (`8.0%` faster).
+  - Markdown depth 2 `121.6 -> 117.4 ms` (`3.4%` faster); HTML depth 2
+    `131.7 -> 125.2 ms` (`4.9%` faster).
+- Details:
+  - Verified reusable row-buffer formatting and inline escaping on Linux
+    across depth 0 and embedded-tree depth 2 outputs.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Build report and flat rows in a reusable buffer check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-path-prealloc` (`72801ed`) vs
+  `perf/output-row-buffer` (`c6b7670`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <report|flat> --color never
+    --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - report median `81.4 -> 74.0 ms` (`9.1%` faster); flat
+    `82.8 -> 75.1 ms` (`9.2%` faster).
+- Details:
+  - Verified reusable row-buffer formatting for report / flat on Linux as
+    well as Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Preallocate display paths for list outputs check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-size-format` (`ea880d8`) vs
+  `perf/output-path-prealloc` (`72801ed`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <report|flat> --top 0 ...`
+    and Markdown / HTML `--depth 0 --top 0 --output /dev/null`
+    (7 interleaved runs each)
+- Result:
+  - PASS: glibc release tests passed.
+  - report median `88.7 -> 81.2 ms` (`8.5%` faster); flat
+    `88.0 -> 82.5 ms` (`6.3%` faster); Markdown `83.3 -> 76.7 ms`
+    (`8.0%` faster); HTML `91.4 -> 85.3 ms` (`6.6%` faster).
+- Details:
+  - Verified the preallocated display-path builder on Linux as well as
+    Windows across report / flat / Markdown / HTML.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Avoid size-format allocations in tree rows check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-render-name` (`c99f0aa`) vs
+  `perf/tree-size-format` (`ea880d8`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - tree median `73.9 -> 67.9 ms` (`8.1%` faster); Markdown
+    `147.9 -> 135.9 ms` (`8.1%` faster); HTML `146.7 -> 142.0 ms`
+    (`3.2%` faster).
+- Details:
+  - Verified allocation-free size formatting in tree rows and embedded
+    Markdown / HTML output on Linux as well as Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; absolute baseline timings differ
+    between runs and fixtures. Logs and temporary binaries are outside the
+    repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Write sanitized tree display names directly check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-render-fastpath` (`5a40063`) vs
+  `perf/tree-render-name` (`c99f0aa`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - tree median `61.2 -> 57.8 ms` (`5.5%` faster); Markdown
+    `135.4 -> 131.6 ms` (`2.8%` faster); HTML `144.6 -> 145.4 ms` (`-0.5%`,
+    neutral).
+- Details:
+  - Verified removal of per-row display-name allocation on Linux; HTML
+    result was within run noise on this host.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; Windows measured positive gains
+    across all three formats, while WSL HTML was neutral. Logs and temporary
+    binaries are outside the repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Streamline tree rendering allocations check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-node-name-lookup` (`ce2e95d`) vs
+  `perf/tree-render-fastpath` (`5a40063`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output /dev/null` (7 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - tree median `77.5 -> 60.9 ms` (`21.4%` faster); Markdown
+    `149.2 -> 134.2 ms` (`10.1%` faster); HTML `160.1 -> 145.7 ms`
+    (`9.0%` faster).
+- Details:
+  - Verified the allocation reduction in tree rendering and embedded
+    Markdown / HTML tree output on Linux as well as Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 7 runs; gains differ from Windows because
+    of fixture / runtime differences, but all measured formats improved.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Avoid duplicate node lookup during CSV traversal check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-name-fastpath` (`1f11eb4`) vs
+  `perf/output-node-name-lookup` (`ce2e95d`)
+- Fixture: `<fixture-1m>` (1,000,000 files, 1,000 files/dir)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-1m> --no-tui --format csv --output /dev/null`
+    (9 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - 1M CSV median `172.7 -> 172.6 ms` (`0.1%`, neutral).
+- Details:
+  - Confirmed the `Tree::node_and_name` / CSV node-reference change does not
+    regress Linux output.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 9 runs; gain was not observed on this
+    Linux run, while Windows measured a positive CSV gain. Logs and temporary
+    binaries are outside the repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Fast-path JSON / CSV name handling check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-traversal-slices` (`162b3cb`) vs
+  `perf/output-name-fastpath` (`1f11eb4`)
+- Fixture: `<fixture-1m>` (1,000,000 files, 1,000 files/dir)
+- Commands:
+  - `cargo build --release --locked --offline`
+  - `cargo test --release --locked --offline`
+  - `dskr <fixture-1m> --no-tui --format json --output /dev/null` and
+    `--format csv` (9 interleaved runs each)
+- Result:
+  - PASS: glibc release tests passed.
+  - 1M JSON median `177.8 -> 174.4 ms` (`1.9%` faster); CSV
+    `177.1 -> 172.0 ms` (`2.9%` faster).
+- Details:
+  - Verified the raw-name-byte fast path on Linux; non-plain/Unicode names
+    still use the existing lossy/escaping fallback.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 9 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Cache child slices during JSON / CSV traversal check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline `<baseline-binary>` compiled from the Linux
+  scan stack (equivalent Linux code before `perf/output-traversal-slices`)
+  vs `perf/output-traversal-slices` (`162b3cb`)
+- Fixtures:
+  - `<fixture-1m>`: 1,000,000 files (1,000 files/dir)
+  - `<fixture-100k>`: 100,000 files (100 files/dir)
+- Commands:
+  - `cargo test --release --locked --offline` on the updated source
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-1m> --no-tui --format json --output /dev/null` and
+    `--format csv` (7 interleaved runs each)
+  - JSON / CSV comparisons on `<fixture-100k>`, normalizing `generated_at`,
+    `elapsed_ms`, and `available_bytes` for JSON
+- Result:
+  - PASS: glibc release tests passed.
+  - 1M JSON median `190.7 -> 177.7 ms` (`6.8%` faster); CSV
+    `189.3 -> 177.1 ms` (`6.4%` faster).
+  - 100k CSV byte-identical; JSON semantically equal after normalization.
+- Details:
+  - Verified the preorder stack change (holding parent child slices instead
+    of re-looking up the parent through the tree children map) on Linux as
+    well as Windows.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host and warm cache; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
+## 2026-12-21 - Integrate probe phase metrics check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: parent `perf/linux-scan-expanded` (`d8c9528`) vs integrated
+  `perf/probe-phase-metrics-expanded` (`0bde0bc`)
+- Fixture: `<fixture-100k>` (100,000 files, ~1 KiB, 100 files/dir)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo test --release --locked --offline --features probe`
+  - `cargo build --release --locked --offline --features probe`
+  - `DSKR_PROBE=1 dskr <fixture-100k> --no-tui --format report`
+- Result:
+  - PASS: both normal and `--features probe` release test suites passed on
+    the glibc target.
+  - Probe summary on Linux: `wall=79ms nodes=100101`,
+    `dir_open={count=101, us=1042, max_us=53}`,
+    `readdir={calls=100201, us=164759}`, `meta_us=659467`,
+    `finalize_us=0`, `aggregate_us=4` (`meta=100100`).
+  - The new fields are additive and the normal scan output still completed.
+- Details:
+  - Adapted the probe timers to the current Linux path: directory open
+    wrapping, `next()` call timing for borrowed `getdents64` entries,
+    `metadata_path` / `fstatat` metadata timing, and post-scan finalization.
+- Not run:
+  - Linux musl probe runtime build/run, native Linux or macOS runtime,
+    cold-cache measurements, CI.
+- Limitations:
+  - Single WSL2 host with warm cache; timings are summed across workers and
+    can exceed wall time. Logs are outside the repository and not committed.
+- Logs: not committed (`<tmp>` probe/test outputs)
+
+## 2026-12-20 - Linux scan stack integration (dirfd metadata / lazy paths / worker-local hardlinks)
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: parent `perf/windows-shared-blocks-expanded` (`8305895`) baseline vs
+  integrated `perf/linux-scan-expanded` (`c634fc8`; benchmark binaries built
+  from `5455764`, differing only in comments)
+- Fixtures:
+  - `<fixture-100k>`: 100,000 files (~1 KiB, 100 files/dir)
+  - `<fixture-1m>`: 1,000,000 files (1,000 files/dir)
+  - `<fixture-hardlinks>`: 200,000 files with 50% hardlinks
+- Commands:
+  - `cargo test --release --locked --offline` (glibc target, all tests)
+  - `cargo build --release --locked --offline --target x86_64-unknown-linux-musl`
+  - `dskr <fixture> --no-tui --format report` (interleaved, 1 warm-up
+    excluded, 7 runs; 9 runs for `<fixture-hardlinks>`)
+  - output comparisons on `<fixture-100k>` (`tree --depth 2`, `csv`, `json`)
+    and `<fixture-hardlinks>` (`json`), normalizing `generated_at`,
+    `elapsed_ms`, and `available_bytes` for JSON
+- Result:
+  - PASS: `cargo test --release --locked --offline` glibc all executed tests
+    passed (lib `401`, bin `5`, `cli_output` `33`, `config_cli` `9`,
+    `delete_mount` `6`, `docs` `1`, `docs_links` `4`, `i18n_audit` `4`,
+    `linux_fuse` `2`, `privacy` `4`, `recursive_delete` `2`, `scan` `21`,
+    `shared_blocks` `3`; Btrfs `4` ignored). Linux-only
+    `entry_metadata_matches_std_metadata` passed.
+  - glibc report medians, baseline -> integrated:
+    1M `155.2 -> 145.0 ms` (`6.6%` faster);
+    100k `18.7 -> 17.5 ms` (`6.3%` faster);
+    hardlinks 200k `108.7 -> 83.1 ms` (`23.5%` faster).
+  - musl report medians, baseline -> integrated:
+    1M `198.2 -> 153.7 ms` (`22.4%` faster);
+    hardlinks 200k `141.8 -> 113.9 ms` (`19.7%` faster).
+  - Output equivalence: 100k `tree --depth 2` and `csv` byte-identical;
+    100k and hardlinks-200k JSON semantically equal after normalization.
+  - Linux test fixture Btrfs-only tests were skipped (no mounted Btrfs).
+- Details:
+  - Integrated `dirfd`-relative `fstatat` metadata on Linux (using a compact
+    `EntryMetadata` instead of path-based `symlink_metadata`), lazy child
+    path construction on Unix, and worker-local Unix hardlink accounting
+    merged after scanning.
+  - Reconciled with the current stack: preserved `u128` hardlink keys for
+    ReFS-compatible maps, `Box<PendingShared>`, Windows native enumeration,
+    and `PendingProgress`; passed both progress and worker hardlink buffers
+    to `add_file`.
+- Not run:
+  - Native Linux (non-WSL) runtime tests, macOS runtime tests, cold-cache
+    benchmarks, Btrfs shared-block runtime tests, CI.
+- Limitations:
+  - One WSL2 host / ext4 fixture with warm cache; timings are
+    environment-dependent. Linux paths use borrowed `getdents64` names and
+    `fstatat` relative to the directory fd; non-Linux Unix/macOS keeps the
+    existing std reader and `Metadata` path.
+- Logs: not committed (`<tmp>/dskr-linux-test.log` and benchmark scripts)
+
 ## 2026-12-13 - `--shared-blocks` Btrfs 2 GiB loop ベンチマーク
 
 - Environment: WSL2 / Linux / kernel

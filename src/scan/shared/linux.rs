@@ -5,16 +5,17 @@
 //! namespace の重複排除は [`super::compute_namespace`] が担当する。
 
 use std::ffi::CString;
-use std::fs::{File, Metadata, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use super::{
     normalize_ranges, union_len, AddressSpaceComparability, PhysicalNamespace, SharedBlockStatus,
     SharedCapability, SharedRange,
 };
+use crate::scan::meta::UnixMeta;
 
 const EXT2_SUPER_MAGIC: u64 = 0xEF53;
 const XFS_SUPER_MAGIC: u64 = 0x5846_5342;
@@ -154,7 +155,7 @@ pub struct CollectedFileRanges {
 }
 
 /// パスのファイルシステムを判定する。
-pub fn classify_fs(path: &Path, md: &Metadata) -> Option<LinuxFsInfo> {
+pub fn classify_fs<M: UnixMeta + ?Sized>(path: &Path, md: &M) -> Option<LinuxFsInfo> {
     let cpath = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statfs(cpath.as_ptr(), &mut st) } != 0 {
@@ -310,9 +311,9 @@ fn write_u64(bytes: &mut [u8], value: u64) {
 }
 
 /// 1 ファイルの FIEMAP を取得し、sectorsize 単位の範囲を返す。
-pub fn collect_file_ranges(
+pub fn collect_file_ranges<M: UnixMeta + ?Sized>(
     path: &Path,
-    md: &Metadata,
+    md: &M,
     fs: &LinuxFsInfo,
     own_alloc: u64,
     max_ranges: usize,
@@ -504,7 +505,7 @@ fn open_file(path: &Path) -> io::Result<File> {
     }
 }
 
-fn same_identity(a: &Metadata, b: &Metadata) -> bool {
+fn same_identity<A: UnixMeta + ?Sized, B: UnixMeta + ?Sized>(a: &A, b: &B) -> bool {
     a.dev() == b.dev()
         && a.ino() == b.ino()
         && a.len() == b.len()
@@ -514,7 +515,7 @@ fn same_identity(a: &Metadata, b: &Metadata) -> bool {
         && a.ctime_nsec() == b.ctime_nsec()
 }
 
-fn same_size_and_time(a: &Metadata, b: &Metadata) -> bool {
+fn same_size_and_time<A: UnixMeta + ?Sized, B: UnixMeta + ?Sized>(a: &A, b: &B) -> bool {
     a.len() == b.len()
         && a.mtime() == b.mtime()
         && a.mtime_nsec() == b.mtime_nsec()
@@ -644,19 +645,17 @@ mod tests {
 
     #[test]
     fn file_range_limit_is_enforced_during_collection() {
-        use std::os::unix::fs::MetadataExt;
-
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.bin");
         std::fs::write(&path, vec![0x5au8; 4096]).unwrap();
         let md = std::fs::metadata(&path).unwrap();
-        let own_alloc = md.blocks().saturating_mul(512);
+        let own_alloc = crate::scan::meta::UnixMeta::blocks(&md).saturating_mul(512);
         if own_alloc == 0 {
             return;
         }
         let fs = LinuxFsInfo {
             namespace: PhysicalNamespace::Linux {
-                st_dev: md.dev(),
+                st_dev: crate::scan::meta::UnixMeta::dev(&md),
                 fsid: [0; 2],
             },
             capability: SharedCapability::CanShare,

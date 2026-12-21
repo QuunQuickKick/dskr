@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::ops::{Index, IndexMut};
 
 /// ファイル識別子の取得源。
 ///
@@ -137,9 +138,45 @@ impl NameArena {
         }
     }
 
+    /// 現在の末尾チャンクと書き込み位置を返す。バッチ登録中に
+    /// チャンク境界判定を使い回すためのヒント。
+    fn last_cursor(&self) -> Option<(u16, u32)> {
+        let index = self.chunks.len().checked_sub(1)?;
+        Some((index as u16, self.chunks[index].len() as u32))
+    }
+
     /// 名前を格納して参照を返す。アリーナの上限を超えた場合は `None`。
     fn push(&mut self, name: &OsStr) -> Option<NameRef> {
-        let bytes = name.as_encoded_bytes();
+        self.push_bytes(name.as_encoded_bytes())
+    }
+
+    /// バッチ全体の名前バイト列を 1 チャンクへまとめて追加し、
+    /// 書き込み開始位置 (チャンク, オフセット) を返す。
+    fn append_batch(&mut self, bytes: &[u8]) -> Option<(u16, u32)> {
+        if bytes.len() > NAME_CHUNK_BYTES {
+            return None;
+        }
+        let need_chunk = self
+            .chunks
+            .last()
+            .is_none_or(|c| c.len() + bytes.len() > NAME_CHUNK_BYTES);
+        if need_chunk {
+            if self.chunks.len() >= MAX_NAME_CHUNKS {
+                return None;
+            }
+            self.chunks.push(Vec::with_capacity(NAME_CHUNK_BYTES));
+        }
+        let chunk = self.chunks.len() - 1;
+        let offset = self.chunks[chunk].len();
+        if offset > u32::MAX as usize {
+            return None;
+        }
+        self.chunks[chunk].extend_from_slice(bytes);
+        Some((chunk as u16, offset as u32))
+    }
+
+    /// エンコード済みの名前バイト列を格納して参照を返す。
+    fn push_bytes(&mut self, bytes: &[u8]) -> Option<NameRef> {
         if bytes.len() > u32::MAX as usize {
             return None;
         }
@@ -179,19 +216,231 @@ impl NameArena {
     }
 }
 
+/// ノードの識別情報を配列へ記録する。`UNKNOWN` は記録しない。
+fn set_id_at(
+    ids: &mut Vec<FileId>,
+    id_links: &mut Vec<bool>,
+    idx: u32,
+    id: FileId,
+    link_like: bool,
+) {
+    if !id.is_known() {
+        return;
+    }
+    let i = idx as usize;
+    if i >= ids.len() {
+        ids.resize(i + 1, FileId::UNKNOWN);
+    }
+    if i >= id_links.len() {
+        id_links.resize(i + 1, false);
+    }
+    ids[i] = id;
+    id_links[i] = link_like;
+}
+
+/// 同じ親へ子をまとめて追加するためのバッチ。
+///
+/// 親の子リストはバッチの間だけ `Tree::children` から取り出して保持する。
+/// 子を 1 件追加するたびに `HashMap` を参照し直さないよう、バッチ内の
+/// 子ノード追加と ID 記録をこの型にまとめる。
+pub struct ChildBatch<'a> {
+    nodes: &'a mut NodeStore,
+    names: &'a mut NameArena,
+    children: &'a mut Vec<u32>,
+    ids: &'a mut Vec<FileId>,
+    id_links: &'a mut Vec<bool>,
+    has_truncated: &'a mut bool,
+    dir_indices: &'a mut Vec<u32>,
+    parent: u32,
+    max_nodes: u64,
+    /// 名前アリーナ末尾のチャンクと書き込み位置。バッチ内では他の書き込みが
+    /// ないため、チャンク境界の確認を 1 回の長さ比較に省略できる。
+    name_cursor: Option<(u16, u32)>,
+    /// バッチ名前一括追加の開始位置。設定中は名前を追加済み領域の
+    /// 相対位置で参照する。
+    name_batch: Option<(u16, u32)>,
+    /// バッチ内の非ディレクトリ子の集計。Drop で親へ 1 回だけ加算する。
+    sum_alloc: u64,
+    sum_logical: u64,
+    sum_files: u32,
+    sum_dirs: u32,
+}
+
+impl Drop for ChildBatch<'_> {
+    fn drop(&mut self) {
+        if self.sum_alloc == 0 && self.sum_logical == 0 && self.sum_files == 0 && self.sum_dirs == 0
+        {
+            return;
+        }
+        let parent = &mut self.nodes[self.parent as usize];
+        parent.total_alloc = parent.total_alloc.saturating_add(self.sum_alloc);
+        parent.total_logical = parent.total_logical.saturating_add(self.sum_logical);
+        parent.file_count = parent.file_count.saturating_add(self.sum_files);
+        parent.dir_count = parent.dir_count.saturating_add(self.sum_dirs);
+    }
+}
+
+impl ChildBatch<'_> {
+    /// 名前バイト列をまとめてアリーナへ追加し、バッチ内の相対位置参照を
+    /// 使えるようにする。1 チャンクに収まらない場合は false。
+    pub(crate) fn begin_name_batch(&mut self, bytes: &[u8]) -> bool {
+        self.name_batch = None;
+        if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
+            return false;
+        }
+        match self.names.append_batch(bytes) {
+            Some((chunk_index, offset)) => {
+                self.name_batch = Some((chunk_index, offset));
+                self.name_cursor = self.names.last_cursor();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 子リスト容量をまとめて予約する。
+    pub fn reserve(&mut self, additional: usize) {
+        self.children.reserve(additional);
+    }
+
+    /// 子ノードを追加してインデックスを返す。
+    /// 容量上限超過時は親に `truncated` を立てて `None` を返す。
+    pub fn push(&mut self, name: &OsStr, node: Node) -> Option<u32> {
+        self.push_bytes(name.as_encoded_bytes(), node)
+    }
+
+    /// エンコード済みの名前バイト列を使って子ノードを追加する。
+    /// バッチ登録で `OsStr` への往復を避けるためのクレート内部経路。
+    /// `bytes` は `OsStr::as_encoded_bytes()` の結果であること。
+    pub(crate) fn push_bytes(&mut self, bytes: &[u8], mut node: Node) -> Option<u32> {
+        if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
+            self.mark_truncated();
+            return None;
+        }
+        let Some(name_ref) = self.write_name(bytes) else {
+            self.mark_truncated();
+            return None;
+        };
+        node.name = name_ref;
+        self.finish_push(node)
+    }
+
+    /// `begin_name_batch` で追加済みの名前領域を `start` から参照して
+    /// 子ノードを追加する。
+    pub(crate) fn push_batch_item(
+        &mut self,
+        start: u32,
+        bytes: &[u8],
+        mut node: Node,
+    ) -> Option<u32> {
+        if self.nodes.len() as u64 >= self.max_nodes || self.nodes.len() >= u32::MAX as usize {
+            self.mark_truncated();
+            return None;
+        }
+        let name_ref = match self.name_batch {
+            Some((chunk_index, base)) => {
+                let Some(offset) = base.checked_add(start) else {
+                    self.mark_truncated();
+                    return None;
+                };
+                NameRef {
+                    offset,
+                    len: bytes.len() as u32,
+                    chunk: chunk_index,
+                }
+            }
+            None => {
+                let Some(name_ref) = self.write_name(bytes) else {
+                    self.mark_truncated();
+                    return None;
+                };
+                name_ref
+            }
+        };
+        node.name = name_ref;
+        self.finish_push(node)
+    }
+
+    fn mark_truncated(&mut self) {
+        self.nodes[self.parent as usize].truncated = true;
+        *self.has_truncated = true;
+    }
+
+    fn write_name(&mut self, bytes: &[u8]) -> Option<NameRef> {
+        match self.name_cursor {
+            Some((chunk_index, offset))
+                if bytes.len() <= NAME_CHUNK_BYTES
+                    && (offset as usize) + bytes.len() <= NAME_CHUNK_BYTES =>
+            {
+                let chunk = &mut self.names.chunks[chunk_index as usize];
+                debug_assert_eq!(chunk.len(), offset as usize);
+                chunk.extend_from_slice(bytes);
+                let len = bytes.len() as u32;
+                self.name_cursor = Some((chunk_index, offset + len));
+                Some(NameRef {
+                    offset,
+                    len,
+                    chunk: chunk_index,
+                })
+            }
+            _ => {
+                let name_ref = self.names.push_bytes(bytes)?;
+                self.name_cursor = self.names.last_cursor();
+                Some(name_ref)
+            }
+        }
+    }
+
+    fn finish_push(&mut self, node: Node) -> Option<u32> {
+        let idx = self.nodes.len() as u32;
+        if node.kind == NodeKind::Dir {
+            self.nodes.push(node);
+            self.dir_indices.push(idx);
+            self.sum_dirs = self.sum_dirs.saturating_add(1);
+        } else {
+            self.sum_alloc = self.sum_alloc.saturating_add(node.total_alloc);
+            self.sum_logical = self.sum_logical.saturating_add(node.total_logical);
+            self.sum_files = self.sum_files.saturating_add(node.file_count);
+            self.nodes.push(node);
+        }
+        self.children.push(idx);
+        Some(idx)
+    }
+
+    /// ノードの識別情報を記録する。`UNKNOWN` は記録しない。
+    pub fn set_id(&mut self, idx: u32, id: FileId, link_like: bool) {
+        set_id_at(self.ids, self.id_links, idx, id, link_like);
+    }
+}
+
+/// `with_children_batch` の終了時に親の子リストを戻す。パニック時も戻す。
+struct ChildrenRestore<'a> {
+    children: &'a mut HashMap<u32, Vec<u32>>,
+    parent: u32,
+    existed: bool,
+    kids: Vec<u32>,
+}
+
+impl Drop for ChildrenRestore<'_> {
+    fn drop(&mut self) {
+        if self.existed || !self.kids.is_empty() {
+            let kids = std::mem::take(&mut self.kids);
+            self.children.insert(self.parent, kids);
+        }
+    }
+}
+
 /// アリーナ方式のツリーノード。インデックス (u32) で参照する。
 pub struct Node {
     name: NameRef,
     pub parent: u32,
     pub kind: NodeKind,
-    /// ファイル/その他のノード自体のサイズ。ディレクトリは 0。
-    pub own_alloc: u64,
-    pub own_logical: u64,
-    /// 集計後のサブツリー合計。
+    /// 集計後のサブツリー合計。ファイルは子を持たないため、そのまま
+    /// ノード自身の割当サイズになる。
     pub total_alloc: u64,
     pub total_logical: u64,
-    pub file_count: u64,
-    pub dir_count: u64,
+    pub file_count: u32,
+    pub dir_count: u32,
     pub err_count: u32,
     pub mtime: i64,
     pub depth: u16,
@@ -205,8 +454,6 @@ impl Node {
             name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Dir,
-            own_alloc: 0,
-            own_logical: 0,
             total_alloc: 0,
             total_logical: 0,
             file_count: 0,
@@ -223,8 +470,6 @@ impl Node {
             name: NameRef::EMPTY,
             parent,
             kind: NodeKind::File,
-            own_alloc: alloc,
-            own_logical: logical,
             total_alloc: alloc,
             total_logical: logical,
             file_count: 1,
@@ -241,8 +486,6 @@ impl Node {
             name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Other,
-            own_alloc: alloc,
-            own_logical: logical,
             total_alloc: alloc,
             total_logical: logical,
             file_count: 0,
@@ -261,8 +504,6 @@ impl Node {
             name: NameRef::EMPTY,
             parent,
             kind: NodeKind::Blocked,
-            own_alloc: 0,
-            own_logical: 0,
             total_alloc: 0,
             total_logical: 0,
             file_count: 0,
@@ -275,8 +516,75 @@ impl Node {
     }
 }
 
+/// 1 チャンクあたりのノード数。
+const NODE_CHUNK_SHIFT: usize = 15;
+const NODE_CHUNK_SIZE: usize = 1 << NODE_CHUNK_SHIFT;
+const NODE_CHUNK_MASK: usize = NODE_CHUNK_SIZE - 1;
+
+/// ノードを固定サイズのチャンクに分けて保持する。
+///
+/// 単一の `Vec` を伸長すると、追記途中の再確保で既存ノード全体のコピーが
+/// 走査ロック内に発生する。チャンクを追加する方式にして大規模なコピーを避ける。
+pub struct NodeStore {
+    chunks: Vec<Vec<Node>>,
+    len: usize,
+}
+
+impl NodeStore {
+    fn new() -> Self {
+        NodeStore {
+            chunks: Vec::new(),
+            len: 0,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn push(&mut self, node: Node) {
+        let idx = self.len;
+        if idx & NODE_CHUNK_MASK == 0 {
+            self.chunks.push(Vec::with_capacity(NODE_CHUNK_SIZE));
+        }
+        self.chunks
+            .last_mut()
+            .expect("node chunk must exist")
+            .push(node);
+        self.len = idx + 1;
+    }
+
+    fn get(&self, idx: usize) -> Option<&Node> {
+        self.chunks
+            .get(idx >> NODE_CHUNK_SHIFT)
+            .and_then(|chunk| chunk.get(idx & NODE_CHUNK_MASK))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Node> {
+        self.chunks.iter().flat_map(|chunk| chunk.iter())
+    }
+}
+
+impl Index<usize> for NodeStore {
+    type Output = Node;
+
+    fn index(&self, idx: usize) -> &Node {
+        &self.chunks[idx >> NODE_CHUNK_SHIFT][idx & NODE_CHUNK_MASK]
+    }
+}
+
+impl IndexMut<usize> for NodeStore {
+    fn index_mut(&mut self, idx: usize) -> &mut Node {
+        &mut self.chunks[idx >> NODE_CHUNK_SHIFT][idx & NODE_CHUNK_MASK]
+    }
+}
+
 pub struct Tree {
-    pub nodes: Vec<Node>,
+    pub nodes: NodeStore,
     pub root: u32,
     /// ディレクトリ番号 → 子ノード番号。
     ///
@@ -296,6 +604,10 @@ pub struct Tree {
     pub shared_once: Option<Vec<u64>>,
     /// 共有範囲を持つノード。削除後の再スキャン判定に使う。
     pub shared_nodes: Vec<u32>,
+    /// ルート以外のディレクトリノード番号 (作成順)。
+    dir_indices: Vec<u32>,
+    /// いずれかのノードで truncated が立ったか。
+    has_truncated: bool,
 }
 
 impl Tree {
@@ -304,8 +616,10 @@ impl Tree {
         let name_ref = names.push(name).unwrap_or(NameRef::EMPTY);
         let mut root_node = Node::dir(u32::MAX, 0, mtime);
         root_node.name = name_ref;
+        let mut nodes = NodeStore::new();
+        nodes.push(root_node);
         Tree {
-            nodes: vec![root_node],
+            nodes,
             root: 0,
             children: HashMap::new(),
             names,
@@ -314,6 +628,8 @@ impl Tree {
             shared_blocks: crate::scan::shared::SharedBlockSummary::disabled(),
             shared_once: None,
             shared_nodes: Vec::new(),
+            dir_indices: Vec::new(),
+            has_truncated: false,
         }
     }
 
@@ -327,20 +643,18 @@ impl Tree {
         self.names.get(self.nodes[idx as usize].name)
     }
 
+    /// ノードとそのファイル名をまとめて返す。
+    ///
+    /// 同じノードへ `node()` と `name()` を別々に呼ぶとノードストアの
+    /// インデックス計算が重複するため、出力のホットパスで使う。
+    pub fn node_and_name(&self, idx: u32) -> (&Node, &OsStr) {
+        let node = &self.nodes[idx as usize];
+        (node, self.names.get(node.name))
+    }
+
     /// ノードの識別情報を記録する。`UNKNOWN` は記録しない。
     pub fn set_id(&mut self, idx: u32, id: FileId, link_like: bool) {
-        if !id.is_known() {
-            return;
-        }
-        let i = idx as usize;
-        if i >= self.ids.len() {
-            self.ids.resize(i + 1, FileId::UNKNOWN);
-        }
-        if i >= self.id_links.len() {
-            self.id_links.resize(i + 1, false);
-        }
-        self.ids[i] = id;
-        self.id_links[i] = link_like;
+        set_id_at(&mut self.ids, &mut self.id_links, idx, id, link_like);
     }
 
     /// ノードの識別情報を返す。未収集・範囲外は `UNKNOWN`。
@@ -369,8 +683,8 @@ impl Tree {
     }
 
     /// バッチ登録前にノード領域をまとめて予約する。
-    pub fn reserve_nodes(&mut self, additional: usize) {
-        self.nodes.reserve(additional);
+    pub fn reserve_nodes(&mut self, _additional: usize) {
+        // チャンクを追加する方式では既存ノードのコピーを伴う再確保がない。
     }
 
     /// バッチ登録前に子リストの容量をまとめて予約する。
@@ -379,6 +693,62 @@ impl Tree {
     /// 保持したまま何度も再確保する。バッチ件数をまとめて予約する。
     pub fn reserve_children(&mut self, parent: u32, additional: usize) {
         self.children.entry(parent).or_default().reserve(additional);
+    }
+
+    /// 同じ親へ子ノードをまとめて追加する間、親の子リストを 1 回だけ
+    /// 取り出して `ChildBatch` として渡す。
+    ///
+    /// 子リストは `Self::children` から外し、バッチ終了時 (パニック時も
+    /// `Drop` で) 元の親へ戻す。途中で上限に達した場合も、それまでに
+    /// 追加した子は残したまま戻す。
+    pub fn with_children_batch<R>(
+        &mut self,
+        parent: u32,
+        max_nodes: u64,
+        f: impl FnOnce(&mut ChildBatch<'_>) -> R,
+    ) -> R {
+        let Tree {
+            nodes,
+            names,
+            children,
+            ids,
+            id_links,
+            dir_indices,
+            has_truncated,
+            ..
+        } = self;
+        let previous = children.remove(&parent);
+        let existed = previous.is_some();
+        let kids = previous.unwrap_or_default();
+        let mut restore = ChildrenRestore {
+            children,
+            parent,
+            existed,
+            kids,
+        };
+        let name_cursor = names.last_cursor();
+        let result = {
+            let mut batch = ChildBatch {
+                nodes,
+                names,
+                children: &mut restore.kids,
+                ids,
+                id_links,
+                has_truncated,
+                dir_indices,
+                parent,
+                max_nodes,
+                name_cursor,
+                name_batch: None,
+                sum_alloc: 0,
+                sum_logical: 0,
+                sum_files: 0,
+                sum_dirs: 0,
+            };
+            f(&mut batch)
+        };
+        drop(restore);
+        result
     }
 
     /// 子ノードを追加してそのインデックスを返す。容量上限超過時は親に
@@ -396,16 +766,36 @@ impl Tree {
     ) -> Option<u32> {
         if self.nodes.len() as u64 >= max_nodes || self.nodes.len() >= u32::MAX as usize {
             self.nodes[parent as usize].truncated = true;
+            self.has_truncated = true;
             return None;
         }
         let Some(name_ref) = self.names.push(name) else {
             self.nodes[parent as usize].truncated = true;
+            self.has_truncated = true;
             return None;
         };
         let idx = self.nodes.len() as u32;
         let mut node = node;
         node.name = name_ref;
-        self.nodes.push(node);
+        if node.kind == NodeKind::Dir {
+            self.nodes.push(node);
+            self.dir_indices.push(idx);
+            let parent_node = &mut self.nodes[parent as usize];
+            parent_node.dir_count = parent_node.dir_count.saturating_add(1);
+        } else {
+            let (ta, tl, fc, dc) = (
+                node.total_alloc,
+                node.total_logical,
+                node.file_count,
+                node.dir_count,
+            );
+            self.nodes.push(node);
+            let parent_node = &mut self.nodes[parent as usize];
+            parent_node.total_alloc = parent_node.total_alloc.saturating_add(ta);
+            parent_node.total_logical = parent_node.total_logical.saturating_add(tl);
+            parent_node.file_count = parent_node.file_count.saturating_add(fc);
+            parent_node.dir_count = parent_node.dir_count.saturating_add(dc);
+        }
         self.children.entry(parent).or_default().push(idx);
         Some(idx)
     }
@@ -441,7 +831,7 @@ impl Tree {
             }
             children.retain(|&c| c != idx);
         }
-        let dir_delta = dc + u64::from(kind == NodeKind::Dir);
+        let dir_delta = dc + u32::from(kind == NodeKind::Dir);
         let mut cur = parent;
         loop {
             let n = &mut self.nodes[cur as usize];
@@ -457,6 +847,9 @@ impl Tree {
             }
             cur = n.parent;
         }
+        if kind == NodeKind::Dir {
+            self.dir_indices.retain(|&i| i != idx);
+        }
         true
     }
 
@@ -466,8 +859,6 @@ impl Tree {
         if amount == 0 || idx == self.root || idx as usize >= self.nodes.len() {
             return false;
         }
-        self.nodes[idx as usize].own_alloc =
-            self.nodes[idx as usize].own_alloc.saturating_add(amount);
         let mut cur = idx;
         loop {
             let n = &mut self.nodes[cur as usize];
@@ -480,37 +871,64 @@ impl Tree {
         true
     }
 
-    /// 逆順に走査して子の合計を親へ加算する。
-    /// 子は必ず親より後のインデックスで作られるため、後ろから 1 回で足りる。
+    /// ファイル 1 件の割当合計を更新し、直属の親ディレクトリの合計も
+    /// 差分だけ調整する。祖先ディレクトリは `aggregate` で伝播する。
+    pub(crate) fn set_file_alloc(&mut self, idx: u32, value: u64) {
+        let (parent, old_total) = {
+            let node = &mut self.nodes[idx as usize];
+            let old = node.total_alloc;
+            node.total_alloc = value;
+            (node.parent, old)
+        };
+        if old_total == value || parent == u32::MAX {
+            return;
+        }
+        let parent_node = &mut self.nodes[parent as usize];
+        if value > old_total {
+            parent_node.total_alloc = parent_node.total_alloc.saturating_add(value - old_total);
+        } else {
+            parent_node.total_alloc = parent_node.total_alloc.saturating_sub(old_total - value);
+        }
+    }
+
+    /// いずれかのノードで truncated が立っているか。
+    pub fn is_truncated(&self) -> bool {
+        self.has_truncated
+    }
+
+    /// 指定ノードに truncated を立てる。
+    pub fn mark_truncated(&mut self, idx: u32) {
+        self.nodes[idx as usize].truncated = true;
+        self.has_truncated = true;
+    }
+
+    /// ディレクトリノードの合計を親へ伝播する。
+    ///
+    /// 非ディレクトリ子の合計は追加時に直属の親へ加算済みなので、
+    /// ディレクトリノードだけを作成順の逆 (子から親) に処理する。
     pub fn aggregate(&mut self) {
-        for i in (0..self.nodes.len()).rev() {
-            // 子を持つのはディレクトリだけなので、ファイルでは探索しない。
-            if self.nodes[i].kind != NodeKind::Dir {
-                continue;
-            }
-            let key = i as u32;
-            let Some(children) = self.children.remove(&key) else {
-                continue;
+        let Tree {
+            nodes, dir_indices, ..
+        } = self;
+        for &idx in dir_indices.iter().rev() {
+            let (parent, ta, tl, fc, dc) = {
+                let n = &nodes[idx as usize];
+                (
+                    n.parent,
+                    n.total_alloc,
+                    n.total_logical,
+                    n.file_count,
+                    n.dir_count,
+                )
             };
-            let (mut ta, mut tl, mut fc, mut dc) = (0u64, 0u64, 0u64, 0u64);
-            for &c in &children {
-                let ch = &self.nodes[c as usize];
-                ta = ta.saturating_add(ch.total_alloc);
-                tl = tl.saturating_add(ch.total_logical);
-                fc = fc.saturating_add(ch.file_count);
-                dc = dc.saturating_add(ch.dir_count);
-                if ch.kind == NodeKind::Dir {
-                    dc = dc.saturating_add(1);
-                }
+            if parent == u32::MAX {
+                continue;
             }
-            {
-                let n = &mut self.nodes[i];
-                n.total_alloc = n.total_alloc.saturating_add(ta);
-                n.total_logical = n.total_logical.saturating_add(tl);
-                n.file_count = n.file_count.saturating_add(fc);
-                n.dir_count = n.dir_count.saturating_add(dc);
-            }
-            self.children.insert(key, children);
+            let n = &mut nodes[parent as usize];
+            n.total_alloc = n.total_alloc.saturating_add(ta);
+            n.total_logical = n.total_logical.saturating_add(tl);
+            n.file_count = n.file_count.saturating_add(fc);
+            n.dir_count = n.dir_count.saturating_add(dc);
         }
     }
 
@@ -525,11 +943,7 @@ impl Tree {
         let Some(values) = shared_once.as_mut() else {
             return;
         };
-        for i in (0..nodes.len()).rev() {
-            if nodes[i].kind != NodeKind::Dir {
-                continue;
-            }
-            let key = i as u32;
+        for key in directory_indices_desc(nodes, children) {
             let Some(kids) = children.get(&key) else {
                 continue;
             };
@@ -537,9 +951,27 @@ impl Tree {
             for &child in kids {
                 sum = sum.saturating_add(values[child as usize]);
             }
-            values[i] = values[i].saturating_add(sum);
+            values[key as usize] = values[key as usize].saturating_add(sum);
         }
     }
+}
+
+/// 子リストを持つディレクトリノードの一覧を、ノード番号の降順で返す。
+///
+/// 走査木は親が子より小さい番号なので、降順なら子の集計後に親を処理できる。
+/// ファイルノードを 1 件ずつ確認する全体走査を避ける。
+fn directory_indices_desc(nodes: &NodeStore, children: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
+    let mut dirs: Vec<u32> = children
+        .keys()
+        .copied()
+        .filter(|&idx| {
+            nodes
+                .get(idx as usize)
+                .is_some_and(|node| node.kind == NodeKind::Dir)
+        })
+        .collect();
+    dirs.sort_unstable_by(|a, b| b.cmp(a));
+    dirs
 }
 
 #[cfg(test)]
@@ -576,9 +1008,10 @@ mod tests {
     #[test]
     fn node_layout_stays_compact() {
         // repr(Rust) のレイアウトは ABI 保証がないため等値では固定しない。
-        // 名前をアリーナへ移した状態 (実測 80 B) を保つための上限。
+        // 集計カウントを u32、`own_alloc` を `total_alloc` に統合して 56 B に
+        // 収めた状態を保つための上限。
         let size = std::mem::size_of::<Node>();
-        assert!(size <= 84, "Node が大きくなりすぎています: {size}");
+        assert!(size <= 56, "Node が大きくなりすぎています: {size}");
     }
 
     #[test]
@@ -598,6 +1031,91 @@ mod tests {
             assert_eq!(t.name(idx).to_string_lossy(), name);
         }
         assert_eq!(t.name(0), OsStr::new("root"));
+    }
+
+    #[test]
+    fn children_batch_push_bytes_preserves_names_across_chunks() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let long = "x".repeat(NAME_CHUNK_BYTES + 1);
+        let complete = t.with_children_batch(0, 100, |batch| {
+            batch
+                .push_bytes(b"alpha", Node::file(0, 1, 1, 1, 0))
+                .unwrap();
+            batch
+                .push(OsStr::new(&long), Node::file(0, 1, 2, 2, 0))
+                .unwrap();
+            batch
+                .push_bytes(b"omega", Node::file(0, 1, 3, 3, 0))
+                .unwrap();
+            true
+        });
+        assert!(complete);
+        assert_eq!(t.name(1), OsStr::new("alpha"));
+        assert_eq!(t.name(2), OsStr::new(&long));
+        assert_eq!(t.name(3), OsStr::new("omega"));
+    }
+
+    #[test]
+    fn children_batch_bulk_names_preserves_offsets_and_falls_back() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let complete = t.with_children_batch(0, 100, |batch| {
+            assert!(batch.begin_name_batch(b"alphabeta"));
+            let a = batch
+                .push_batch_item(0, b"alpha", Node::file(0, 1, 1, 1, 0))
+                .unwrap();
+            let b = batch
+                .push_batch_item(5, b"beta", Node::file(0, 1, 2, 2, 0))
+                .unwrap();
+            let huge = vec![b'x'; NAME_CHUNK_BYTES + 1];
+            assert!(!batch.begin_name_batch(&huge));
+            let c = batch
+                .push_batch_item(0, b"gamma", Node::file(0, 1, 3, 3, 0))
+                .unwrap();
+            let _ = (a, b, c);
+            true
+        });
+        assert!(complete);
+        assert_eq!(t.name(1), OsStr::new("alpha"));
+        assert_eq!(t.name(2), OsStr::new("beta"));
+        assert_eq!(t.name(3), OsStr::new("gamma"));
+    }
+
+    #[test]
+    fn node_store_spans_chunks() {
+        let mut store = NodeStore::new();
+        let total = NODE_CHUNK_SIZE + 10;
+        for i in 0..total {
+            store.push(Node::file(0, 1, i as u64, 0, 0));
+        }
+        assert_eq!(store.len(), total);
+        assert!(!store.is_empty());
+        assert_eq!(store[0].total_alloc, 0);
+        assert_eq!(
+            store[NODE_CHUNK_SIZE - 1].total_alloc,
+            (NODE_CHUNK_SIZE - 1) as u64
+        );
+        assert_eq!(store[NODE_CHUNK_SIZE].total_alloc, NODE_CHUNK_SIZE as u64);
+        assert_eq!(store[total - 1].total_alloc, (total - 1) as u64);
+        assert_eq!(store.iter().count(), total);
+        assert!(store.get(total).is_none());
+    }
+
+    #[test]
+    fn set_file_alloc_adjusts_parent_before_aggregate() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let d = t
+            .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
+            .unwrap();
+        let f = t
+            .push_child_capped(d, OsStr::new("a"), Node::file(d, 2, 100, 100, 0), 100)
+            .unwrap();
+        t.set_file_alloc(f, 40);
+        assert_eq!(t.node(f).total_alloc, 40);
+        assert_eq!(t.node(d).total_alloc, 40);
+        t.aggregate();
+        assert_eq!(t.node(0).total_alloc, 40);
+        assert_eq!(t.node(0).file_count, 1);
+        assert_eq!(t.node(0).dir_count, 1);
     }
 
     #[test]
@@ -666,7 +1184,7 @@ mod tests {
     }
 
     #[test]
-    fn add_alloc_updates_own_and_ancestors() {
+    fn add_alloc_updates_node_and_ancestors() {
         let mut t = Tree::with_root(OsStr::new("root"), 0);
         let d = t
             .push_child_capped(0, OsStr::new("sub"), Node::dir(0, 1, 0), 100)
@@ -678,7 +1196,6 @@ mod tests {
         assert_eq!(t.node(0).total_alloc, 0);
 
         assert!(t.add_alloc(f, 100));
-        assert_eq!(t.node(f).own_alloc, 100);
         assert_eq!(t.node(f).total_alloc, 100);
         assert_eq!(t.node(d).total_alloc, 100);
         assert_eq!(t.node(0).total_alloc, 100);
@@ -695,6 +1212,7 @@ mod tests {
         let n2 = t.push_child_capped(0, OsStr::new("b"), Node::file(0, 1, 1, 1, 0), 2);
         assert!(n2.is_none());
         assert!(t.node(0).truncated);
+        assert!(t.is_truncated());
     }
 
     #[test]
@@ -717,5 +1235,72 @@ mod tests {
         // detach しても祖先の集計は変化しない (中身を持たないため)。
         assert!(t.detach(b));
         assert_eq!(t.node(0).total_alloc, 10);
+    }
+
+    #[test]
+    fn children_batch_appends_to_existing_list_and_caps() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let existing = t
+            .push_child_capped(0, OsStr::new("old"), Node::file(0, 1, 1, 1, 0), 100)
+            .unwrap();
+        let id = FileId::unix(1, 2);
+        let mut added = Vec::new();
+        let complete = t.with_children_batch(0, 4, |batch| {
+            batch.reserve(3);
+            let a = batch
+                .push(OsStr::new("a"), Node::file(0, 1, 10, 10, 0))
+                .unwrap();
+            batch.set_id(a, id, false);
+            added.push(a);
+            let b = batch
+                .push(OsStr::new("b"), Node::file(0, 1, 20, 20, 0))
+                .unwrap();
+            added.push(b);
+            batch
+                .push(OsStr::new("c"), Node::file(0, 1, 30, 30, 0))
+                .is_some()
+        });
+        assert!(!complete);
+        assert_eq!(t.children(0), &[existing, added[0], added[1]]);
+        assert_eq!(t.name(added[0]), OsStr::new("a"));
+        assert_eq!(t.name(added[1]), OsStr::new("b"));
+        assert_eq!(t.id(added[0]), id);
+        assert_eq!(t.nodes.len(), 4);
+        assert!(t.node(0).truncated);
+    }
+
+    #[test]
+    fn children_batch_restores_parent_on_panic() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let old = t
+            .push_child_capped(0, OsStr::new("old"), Node::file(0, 1, 1, 1, 0), 100)
+            .unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            t.with_children_batch(0, 100, |batch| {
+                let new = batch
+                    .push(OsStr::new("new"), Node::file(0, 1, 2, 2, 0))
+                    .unwrap();
+                assert_eq!(new, old + 1);
+                panic!("injected panic inside batch");
+            });
+        }));
+        assert!(result.is_err());
+        assert_eq!(t.children(0), &[old, old + 1]);
+        assert_eq!(t.name(old + 1), OsStr::new("new"));
+    }
+
+    #[test]
+    fn children_batch_without_children_does_not_keep_empty_entry() {
+        let mut t = Tree::with_root(OsStr::new("root"), 0);
+        let complete = t.with_children_batch(0, 1, |batch| {
+            batch
+                .push(OsStr::new("a"), Node::file(0, 1, 1, 1, 0))
+                .is_some()
+        });
+        assert!(!complete);
+        assert!(t.children(0).is_empty());
+        assert!(t.node(0).truncated);
+        assert!(t.is_truncated());
+        assert_eq!(t.nodes.len(), 1);
     }
 }

@@ -903,8 +903,8 @@ impl App {
         let (recorded_kind, bytes, files, dirs, truncated) = (
             n.kind,
             node_size(t, idx, self.metric),
-            n.file_count,
-            n.dir_count,
+            u64::from(n.file_count),
+            u64::from(n.dir_count),
             n.truncated,
         );
         let path = self.path_of(idx);
@@ -1372,13 +1372,12 @@ impl App {
                         // 残存リンクへ割当サイズを移す。
                         let mut groups = std::mem::take(&mut out.hardlink_groups);
                         for nodes in groups.values_mut() {
-                            let owner = nodes
-                                .iter()
-                                .copied()
-                                .find(|&n| removed.contains(&n) && out.tree.node(n).own_alloc > 0);
+                            let owner = nodes.iter().copied().find(|&n| {
+                                removed.contains(&n) && out.tree.node(n).total_alloc > 0
+                            });
                             let survivor = nodes.iter().copied().find(|&n| !removed.contains(&n));
                             if let (Some(owner), Some(survivor)) = (owner, survivor) {
-                                let amount = out.tree.node(owner).own_alloc;
+                                let amount = out.tree.node(owner).total_alloc;
                                 out.tree.add_alloc(survivor, amount);
                             }
                             nodes.retain(|n| !removed.contains(n));
@@ -2365,7 +2364,7 @@ mod tests {
         }
 
         let mut groups = HashMap::new();
-        groups.insert((1u64, 1u64), vec![n1, n2]);
+        groups.insert((1u64, 1u128), vec![n1, n2]);
         let mut app = test_app_at(dir.path(), true);
         app.finish(ScanOutcome {
             tree,
@@ -2394,7 +2393,7 @@ mod tests {
         assert!(!f1.exists());
         assert!(f2.exists());
         let tree = app.tree().unwrap();
-        assert_eq!(tree.node(n2).own_alloc, 100);
+        assert_eq!(tree.node(n2).total_alloc, 100);
         assert_eq!(tree.node(tree.root).total_alloc, 100);
         assert!(app.outcome.as_ref().unwrap().hardlink_groups.is_empty());
     }
@@ -2438,7 +2437,7 @@ mod tests {
         }
 
         let mut groups = HashMap::new();
-        groups.insert((1u64, 1u64), vec![inside_idx, outside_idx]);
+        groups.insert((1u64, 1u128), vec![inside_idx, outside_idx]);
         let mut app = test_app_at(dir.path(), true);
         app.finish(ScanOutcome {
             tree,
@@ -2479,7 +2478,7 @@ mod tests {
         assert!(sub.exists());
         assert!(outside.exists());
         let tree = app.tree().unwrap();
-        assert_eq!(tree.node(outside_idx).own_alloc, 100);
+        assert_eq!(tree.node(outside_idx).total_alloc, 100);
         assert_eq!(tree.node(tree.root).total_alloc, 100);
         assert!(app.outcome.as_ref().unwrap().hardlink_groups.is_empty());
     }

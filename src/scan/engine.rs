@@ -19,6 +19,9 @@ use crossbeam_channel::{unbounded, Sender};
 #[cfg(windows)]
 use super::dir_reader::NativeEntry;
 use super::dir_reader::{DirReader, EntryKind};
+use super::meta::EntryMetadata;
+#[cfg(unix)]
+use super::meta::UnixMeta;
 use super::node::{FileId, Node, Tree};
 use super::platform;
 #[cfg(target_os = "linux")]
@@ -53,15 +56,21 @@ const BATCH_FLUSH_LIMIT: usize = 64;
 /// TUI 用の「現在のディレクトリ」表示を更新する間隔 (ディレクトリ数)。
 const CURRENT_DIR_UPDATE_INTERVAL: u64 = 64;
 
+/// ワーカー局所の進捗を共有カウンタへ反映するエントリ数。
+/// 進捗表示の遅延を抑えつつ、全ワーカーが同じキャッシュラインを更新する
+/// 頻度を抑える。
+const PROGRESS_FLUSH_ENTRIES: u64 = 16;
+
 /// 計測用のカウンタ (`feature = "probe"` のときだけ有効)。
 ///
 /// `DSKR_PROBE=1` と `--features probe` を併用したときだけ、走査の最後に
 /// 1 行のサマリを stderr へ出します。通常ビルドには含まれません。
 #[cfg(feature = "probe")]
 mod probe {
+    use std::cell::Cell;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::OnceLock;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const MAX_WORKERS: usize = 64;
 
@@ -73,11 +82,32 @@ mod probe {
     static BATCH_MAX: AtomicU64 = AtomicU64::new(0);
     static PENDING_MAX: AtomicU64 = AtomicU64::new(0);
     static META_COUNT: AtomicU64 = AtomicU64::new(0);
+    static META_NS: AtomicU64 = AtomicU64::new(0);
+    static DIR_OPEN_COUNT: AtomicU64 = AtomicU64::new(0);
+    static DIR_OPEN_NS: AtomicU64 = AtomicU64::new(0);
+    static DIR_OPEN_MAX_NS: AtomicU64 = AtomicU64::new(0);
+    static READDIR_CALLS: AtomicU64 = AtomicU64::new(0);
+    static READDIR_NS: AtomicU64 = AtomicU64::new(0);
+    static FINALIZE_NS: AtomicU64 = AtomicU64::new(0);
     static AGGREGATE_NS: AtomicU64 = AtomicU64::new(0);
     static WORKER_ENTRIES: [AtomicU64; MAX_WORKERS] = [const { AtomicU64::new(0) }; MAX_WORKERS];
 
+    thread_local! {
+        static LOCAL_OPEN_COUNT: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_OPEN_NS: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_OPEN_MAX_NS: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_READDIR_CALLS: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_READDIR_NS: Cell<u64> = const { Cell::new(0) };
+        static LOCAL_META_NS: Cell<u64> = const { Cell::new(0) };
+    }
+
     pub fn enabled() -> bool {
         *ENABLED.get_or_init(|| std::env::var_os("DSKR_PROBE").is_some())
+    }
+
+    /// 計測が有効なときだけ開始時刻を返す。
+    pub fn start() -> Option<Instant> {
+        enabled().then(Instant::now)
     }
 
     fn add(counter: &AtomicU64, value: u64) {
@@ -107,6 +137,13 @@ mod probe {
             &BATCH_MAX,
             &PENDING_MAX,
             &META_COUNT,
+            &META_NS,
+            &DIR_OPEN_COUNT,
+            &DIR_OPEN_NS,
+            &DIR_OPEN_MAX_NS,
+            &READDIR_CALLS,
+            &READDIR_NS,
+            &FINALIZE_NS,
             &AGGREGATE_NS,
         ] {
             counter.store(0, Ordering::Relaxed);
@@ -144,6 +181,61 @@ mod probe {
         }
     }
 
+    /// ディレクトリ reader の open 時間を記録する。
+    pub fn dir_open(start: Option<Instant>) {
+        let Some(start) = start else {
+            return;
+        };
+        let ns = start.elapsed().as_nanos() as u64;
+        LOCAL_OPEN_COUNT.with(|c| c.set(c.get() + 1));
+        LOCAL_OPEN_NS.with(|c| c.set(c.get() + ns));
+        LOCAL_OPEN_MAX_NS.with(|c| c.set(c.get().max(ns)));
+    }
+
+    /// 1 回の `readdir` 呼び出し (エントリ取得または終端) を記録する。
+    pub fn readdir(start: Option<Instant>) {
+        let Some(start) = start else {
+            return;
+        };
+        let ns = start.elapsed().as_nanos() as u64;
+        LOCAL_READDIR_CALLS.with(|c| c.set(c.get() + 1));
+        LOCAL_READDIR_NS.with(|c| c.set(c.get() + ns));
+    }
+
+    /// エントリのメタデータ取得 / ファイルサイズ情報取得の時間を記録する。
+    pub fn meta(start: Option<Instant>) {
+        let Some(start) = start else {
+            return;
+        };
+        let ns = start.elapsed().as_nanos() as u64;
+        LOCAL_META_NS.with(|c| c.set(c.get() + ns));
+    }
+
+    /// ワーカーのスレッドローカル集計を走査終了時にまとめる。
+    pub fn flush_worker() {
+        if !enabled() {
+            return;
+        }
+        let open_count = LOCAL_OPEN_COUNT.with(|c| c.replace(0));
+        let open_ns = LOCAL_OPEN_NS.with(|c| c.replace(0));
+        let open_max_ns = LOCAL_OPEN_MAX_NS.with(|c| c.replace(0));
+        let readdir_calls = LOCAL_READDIR_CALLS.with(|c| c.replace(0));
+        let readdir_ns = LOCAL_READDIR_NS.with(|c| c.replace(0));
+        let meta_ns = LOCAL_META_NS.with(|c| c.replace(0));
+        add(&DIR_OPEN_COUNT, open_count);
+        add(&DIR_OPEN_NS, open_ns);
+        max(&DIR_OPEN_MAX_NS, open_max_ns);
+        add(&READDIR_CALLS, readdir_calls);
+        add(&READDIR_NS, readdir_ns);
+        add(&META_NS, meta_ns);
+    }
+
+    pub fn finalize(elapsed: Duration) {
+        if enabled() {
+            add(&FINALIZE_NS, elapsed.as_nanos() as u64);
+        }
+    }
+
     pub fn aggregate(elapsed: Duration) {
         if enabled() {
             add(&AGGREGATE_NS, elapsed.as_nanos() as u64);
@@ -168,7 +260,7 @@ mod probe {
             .map(|i| WORKER_ENTRIES[i].load(Ordering::Relaxed).to_string())
             .collect();
         eprintln!(
-            "probe: wall={}ms nodes={} tree_lock={{count={}, avg_us={}, max_us={}}} batch_max={} pending_max={} meta={} aggregate_us={} workers=[{}]",
+            "probe: wall={}ms nodes={} tree_lock={{count={}, avg_us={}, max_us={}}} batch_max={} pending_max={} meta={} dir_open={{count={}, us={}, max_us={}}} readdir={{calls={}, us={}}} meta_us={} finalize_us={} aggregate_us={} workers=[{}]",
             elapsed.as_millis(),
             nodes,
             count,
@@ -177,6 +269,13 @@ mod probe {
             BATCH_MAX.load(Ordering::Relaxed),
             PENDING_MAX.load(Ordering::Relaxed),
             META_COUNT.load(Ordering::Relaxed),
+            DIR_OPEN_COUNT.load(Ordering::Relaxed),
+            DIR_OPEN_NS.load(Ordering::Relaxed) / 1_000,
+            DIR_OPEN_MAX_NS.load(Ordering::Relaxed) / 1_000,
+            READDIR_CALLS.load(Ordering::Relaxed),
+            READDIR_NS.load(Ordering::Relaxed) / 1_000,
+            META_NS.load(Ordering::Relaxed) / 1_000,
+            FINALIZE_NS.load(Ordering::Relaxed) / 1_000,
             AGGREGATE_NS.load(Ordering::Relaxed) / 1_000,
             workers.join(","),
         );
@@ -419,6 +518,74 @@ impl Progress {
     }
 }
 
+/// ワーカー局所に溜めた進捗カウンタ。一定件数またはディレクトリ終了時に
+/// 共有の `Progress` へまとめて加算する。
+///
+/// `entries` / `bytes_alloc` / `bytes_logical` は同じキャッシュライン上に
+/// 並ぶため、通常ファイルが高速に処理される環境では 1 件ごとの
+/// `fetch_add` がワーカー間の競合になる。件数とバイト数をローカルに加算し、
+/// 共有カウンタへはまとめて反映する。`Drop` でも反映するため、途中の
+/// `break` / `return` / パニックでも取りこぼさない。
+struct PendingProgress<'a> {
+    sh: &'a Shared,
+    entries: u64,
+    bytes_alloc: u64,
+    bytes_logical: u64,
+}
+
+impl<'a> PendingProgress<'a> {
+    fn new(sh: &'a Shared) -> Self {
+        PendingProgress {
+            sh,
+            entries: 0,
+            bytes_alloc: 0,
+            bytes_logical: 0,
+        }
+    }
+
+    fn record_entry(&mut self) {
+        self.entries = self.entries.wrapping_add(1);
+        if self.entries >= PROGRESS_FLUSH_ENTRIES {
+            self.flush();
+        }
+    }
+
+    fn record_file(&mut self, alloc: u64, logical: u64) {
+        self.bytes_alloc = self.bytes_alloc.wrapping_add(alloc);
+        self.bytes_logical = self.bytes_logical.wrapping_add(logical);
+    }
+
+    fn flush(&mut self) {
+        if self.entries != 0 {
+            self.sh
+                .progress
+                .entries
+                .fetch_add(self.entries, Ordering::Relaxed);
+            self.entries = 0;
+        }
+        if self.bytes_alloc != 0 {
+            self.sh
+                .progress
+                .bytes_alloc
+                .fetch_add(self.bytes_alloc, Ordering::Relaxed);
+            self.bytes_alloc = 0;
+        }
+        if self.bytes_logical != 0 {
+            self.sh
+                .progress
+                .bytes_logical
+                .fetch_add(self.bytes_logical, Ordering::Relaxed);
+            self.bytes_logical = 0;
+        }
+    }
+}
+
+impl Drop for PendingProgress<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 /// テスト用のファイルシステム判定モック。
 ///
 /// 実際の NFS/SMB マウントを CI で用意できないため、パスごとの
@@ -614,7 +781,7 @@ pub struct ScanOutcome {
     pub errors: Vec<ScanError>,
     /// 2 本以上のパスが存在するハードリンクのグループ (node index)。
     /// 削除時に allocated の計上先を残存リンクへ移すために使う。
-    pub hardlink_groups: HashMap<(u64, u64), Vec<u32>>,
+    pub hardlink_groups: HashMap<(u64, u128), Vec<u32>>,
     pub truncated: bool,
     pub cancelled: bool,
     pub entries: u64,
@@ -655,12 +822,14 @@ impl BatchNames {
         }
     }
 
-    fn get(&self, span: NameSpan) -> &OsStr {
+    fn bytes(&self, span: NameSpan) -> &[u8] {
         let start = span.start as usize;
         let end = start.saturating_add(span.len as usize);
-        let bytes = self.bytes.get(start..end).unwrap_or(&[]);
-        // SAFETY: `push` は `OsStr::as_encoded_bytes()` の結果だけを格納する。
-        unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+        self.bytes.get(start..end).unwrap_or(&[])
+    }
+
+    fn all(&self) -> &[u8] {
+        &self.bytes
     }
 
     fn len(&self) -> usize {
@@ -678,10 +847,67 @@ const NAME_FLUSH_BYTES: usize = 1 << 20;
 type PendingNode = (
     NameSpan,
     Node,
-    Option<(u64, u64)>,
+    PendingHardlink,
     Option<NodeIdentity>,
-    Option<PendingShared>,
+    Option<Box<PendingShared>>,
 );
+
+/// Windows のハードリンク候補キー。volume 0 を None の代わりに使い、
+/// `Option` の判別子なしで 24 byte に収める。
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Default)]
+struct PendingHardlink {
+    volume: u64,
+    file_id_lo: u64,
+    file_id_hi: u64,
+}
+
+#[cfg(windows)]
+impl PendingHardlink {
+    const NONE: Self = Self {
+        volume: 0,
+        file_id_lo: 0,
+        file_id_hi: 0,
+    };
+
+    fn new((volume, file_id): (u64, u128)) -> Self {
+        Self {
+            volume,
+            file_id_lo: file_id as u64,
+            file_id_hi: (file_id >> 64) as u64,
+        }
+    }
+
+    fn is_none(self) -> bool {
+        self.volume == 0
+    }
+
+    fn key(self) -> (u64, u128) {
+        (
+            self.volume,
+            (u128::from(self.file_id_hi) << 64) | u128::from(self.file_id_lo),
+        )
+    }
+}
+
+#[cfg(not(windows))]
+type PendingHardlink = Option<(u64, u128)>;
+
+#[cfg(windows)]
+const NO_HARDLINK: PendingHardlink = PendingHardlink::NONE;
+#[cfg(not(windows))]
+const NO_HARDLINK: PendingHardlink = None;
+
+#[cfg(windows)]
+fn pending_hardlink(key: Option<(u64, u128)>) -> PendingHardlink {
+    key.map(PendingHardlink::new)
+        .unwrap_or(PendingHardlink::NONE)
+}
+
+#[cfg(not(windows))]
+fn pending_hardlink(key: Option<(u64, u128)>) -> PendingHardlink {
+    key
+}
 
 /// バッチ登録前の共有ブロック情報。
 struct PendingShared {
@@ -704,7 +930,7 @@ struct SharedRecord {
 /// ワーカーごとに再利用する走査用バッファ。
 #[derive(Default)]
 struct WorkerBuffers {
-    /// Linux musl の getdents64 用バッファ。
+    /// Linux の getdents64 用バッファ。
     dir: Vec<u8>,
     /// Windows のネイティブ列挙用バッファ (8 byte 整列)。
     #[cfg(windows)]
@@ -715,7 +941,14 @@ struct WorkerBuffers {
     names: BatchNames,
     /// flush 前のノードを保持するバッチ。
     batch: Vec<PendingNode>,
+    /// Unix のハードリンク実体ごとの計上状態とノード一覧 (ワーカー局所)。
+    hardlinks: WorkerHardlinks,
 }
+
+#[cfg(not(windows))]
+type WorkerHardlinks = HashMap<(u64, u128), HardlinkGroup>;
+#[cfg(windows)]
+type WorkerHardlinks = ();
 
 /// ハードリンク実体 (volume, index) ごとの計上状態。
 ///
@@ -725,6 +958,72 @@ struct WorkerBuffers {
 struct HardlinkGroup {
     counted: bool,
     nodes: Vec<u32>,
+}
+
+/// Windows の 64-bit FileId 用ハードリンク候補。
+///
+/// ボリュームシリアルも含めて 16 byte に収め、ソート時の移動を抑える。
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HardlinkCandidate {
+    file_id: u64,
+    volume: u32,
+    node: u32,
+}
+
+#[cfg(windows)]
+impl HardlinkCandidate {
+    fn new(node: u32, (volume, file_id): (u64, u64)) -> Self {
+        debug_assert_eq!(u64::from(volume as u32), volume);
+        Self {
+            file_id,
+            volume: volume as u32,
+            node,
+        }
+    }
+
+    fn key(self) -> (u64, u128) {
+        (u64::from(self.volume), u128::from(self.file_id))
+    }
+
+    fn same_key(self, other: Self) -> bool {
+        self.volume == other.volume && self.file_id == other.file_id
+    }
+}
+
+/// ReFS の 128-bit FileId 用ハードリンク候補。
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HardlinkCandidate128 {
+    file_id_lo: u64,
+    file_id_hi: u64,
+    volume: u64,
+    node: u32,
+}
+
+#[cfg(windows)]
+impl HardlinkCandidate128 {
+    fn new(node: u32, (volume, file_id): (u64, u128)) -> Self {
+        Self {
+            file_id_lo: file_id as u64,
+            file_id_hi: (file_id >> 64) as u64,
+            volume,
+            node,
+        }
+    }
+
+    fn key(self) -> (u64, u128) {
+        (
+            self.volume,
+            (u128::from(self.file_id_hi) << 64) | u128::from(self.file_id_lo),
+        )
+    }
+
+    fn same_key(self, other: Self) -> bool {
+        self.volume == other.volume
+            && self.file_id_hi == other.file_id_hi
+            && self.file_id_lo == other.file_id_lo
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -760,13 +1059,15 @@ struct Shared {
     done_mu: Mutex<()>,
     done_cv: Condvar,
     tree: Arc<Mutex<Tree>>,
-    /// ハードリンク実体ごとの計上状態とノード一覧。
-    /// 初回発見の判定とノード追記を同じマップで行う。
+    /// Unix のワーカーごとのハードリンク計上マップ。走査後に統合する。
     #[cfg(not(windows))]
-    hardlinks: Mutex<HashMap<(u64, u64), HardlinkGroup>>,
+    worker_hardlinks: Mutex<Vec<HashMap<(u64, u128), HardlinkGroup>>>,
     /// Windows は列挙時の FileId を使い、走査後に重複をまとめる。
     #[cfg(windows)]
-    hardlink_candidates: Mutex<Vec<((u64, u64), u32)>>,
+    hardlink_candidates: Mutex<Vec<HardlinkCandidate>>,
+    /// ReFS の 128-bit FileId 候補。
+    #[cfg(windows)]
+    hardlink_candidates_128: Mutex<Vec<HardlinkCandidate128>>,
     visited: Mutex<HashSet<(u64, u64)>>,
     progress: Arc<Progress>,
     control: Arc<Control>,
@@ -930,9 +1231,11 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         done_cv: Condvar::new(),
         tree: tree_arc,
         #[cfg(not(windows))]
-        hardlinks: Mutex::new(HashMap::new()),
+        worker_hardlinks: Mutex::new(Vec::new()),
         #[cfg(windows)]
         hardlink_candidates: Mutex::new(Vec::new()),
+        #[cfg(windows)]
+        hardlink_candidates_128: Mutex::new(Vec::new()),
         visited: Mutex::new(visited),
         progress: progress.clone(),
         control: control.clone(),
@@ -1028,15 +1331,24 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
         .ok()
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
         .expect("scan: tree");
+    #[cfg(feature = "probe")]
+    let finalize_start = Instant::now();
     // 走査範囲内で実際に 2 本以上見つかったものだけを残す。
     #[cfg(not(windows))]
-    let mut hardlink_groups: HashMap<(u64, u64), Vec<u32>> = shared
-        .hardlinks
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner)
-        .into_iter()
-        .filter_map(|(key, group)| (group.nodes.len() > 1).then_some((key, group.nodes)))
-        .collect();
+    let mut hardlink_groups: HashMap<(u64, u128), Vec<u32>> = {
+        let maps = shared
+            .worker_hardlinks
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut merged: HashMap<(u64, u128), Vec<u32>> = HashMap::new();
+        for map in maps {
+            for (key, group) in map {
+                merged.entry(key).or_default().extend(group.nodes);
+            }
+        }
+        merged.retain(|_, nodes| nodes.len() > 1);
+        merged
+    };
     #[cfg(windows)]
     let mut hardlink_groups = hardlink_groups_from_candidates(
         shared
@@ -1044,27 +1356,34 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner),
     );
+    #[cfg(windows)]
+    hardlink_groups.extend(hardlink_groups_from_candidates_128(
+        shared
+            .hardlink_candidates_128
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner),
+    ));
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
     let mut shared_records = std::mem::take(&mut *lock(&shared.shared_records));
     let shared_statuses = std::mem::take(&mut *lock(&shared.shared_statuses));
-    #[cfg(windows)]
     collapse_hardlink_shared_records(&mut shared_records, &hardlink_groups);
     align_shared_hardlink_records(&mut shared_records, &hardlink_groups);
     finalize_shared(&mut tree, &shared.cfg, shared_records, shared_statuses);
+    #[cfg(feature = "probe")]
+    probe::finalize(finalize_start.elapsed());
     #[cfg(feature = "probe")]
     let aggregate_start = Instant::now();
     tree.aggregate();
     #[cfg(feature = "probe")]
     probe::aggregate(aggregate_start.elapsed());
-    // Windows は重複排除を走査後に行うため、走査中の進捗値を確定値へ直す。
-    #[cfg(windows)]
+    // ハードリンクの重複排除を走査後に行うため、走査中の進捗値を確定値へ直す。
     shared.progress.bytes_alloc.store(
         tree.nodes[tree.root as usize].total_alloc,
         Ordering::Relaxed,
     );
     // max_depth だけでなく、max_nodes による打ち切りもノード単位で立つ。
     // 全体レポートの truncated に反映する。
-    let tree_truncated = tree.nodes.iter().any(|n| n.truncated);
+    let tree_truncated = tree.is_truncated();
     let errors = Arc::try_unwrap(shared.errors)
         .ok()
         .map(|m| m.into_inner().unwrap_or_else(PoisonError::into_inner))
@@ -1099,15 +1418,30 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
 /// 0 B ファイルは候補に含めないため、空ファイルだけの木ではソートも行わない。
 #[cfg(windows)]
 fn hardlink_groups_from_candidates(
-    mut candidates: Vec<((u64, u64), u32)>,
-) -> HashMap<(u64, u64), Vec<u32>> {
-    candidates.sort_unstable_by_key(|&(key, _)| key);
-    let mut groups: HashMap<(u64, u64), Vec<u32>> = HashMap::new();
+    mut candidates: Vec<HardlinkCandidate>,
+) -> HashMap<(u64, u128), Vec<u32>> {
+    if let Some(first) = candidates.first() {
+        let volume = first.volume;
+        if candidates
+            .iter()
+            .all(|candidate| candidate.volume == volume)
+        {
+            candidates.sort_unstable_by_key(|candidate| candidate.file_id);
+        } else {
+            candidates.sort_unstable_by(|a, b| {
+                a.volume
+                    .cmp(&b.volume)
+                    .then_with(|| a.file_id.cmp(&b.file_id))
+            });
+        }
+    }
+    let mut groups: HashMap<(u64, u128), Vec<u32>> = HashMap::new();
     let mut start = 0;
     while start < candidates.len() {
-        let key = candidates[start].0;
+        let first = candidates[start];
+        let key = first.key();
         let mut end = start + 1;
-        while end < candidates.len() && candidates[end].0 == key {
+        while end < candidates.len() && candidates[end].same_key(first) {
             end += 1;
         }
         if end - start > 1 {
@@ -1115,7 +1449,55 @@ fn hardlink_groups_from_candidates(
                 key,
                 candidates[start..end]
                     .iter()
-                    .map(|&(_, node)| node)
+                    .map(|candidate| candidate.node)
+                    .collect(),
+            );
+        }
+        start = end;
+    }
+    groups
+}
+
+/// ReFS の 128-bit FileId 候補を (volume, index) ごとにまとめる。
+#[cfg(windows)]
+fn hardlink_groups_from_candidates_128(
+    mut candidates: Vec<HardlinkCandidate128>,
+) -> HashMap<(u64, u128), Vec<u32>> {
+    if let Some(first) = candidates.first() {
+        let volume = first.volume;
+        if candidates
+            .iter()
+            .all(|candidate| candidate.volume == volume)
+        {
+            candidates.sort_unstable_by(|a, b| {
+                a.file_id_hi
+                    .cmp(&b.file_id_hi)
+                    .then_with(|| a.file_id_lo.cmp(&b.file_id_lo))
+            });
+        } else {
+            candidates.sort_unstable_by(|a, b| {
+                a.volume
+                    .cmp(&b.volume)
+                    .then_with(|| a.file_id_hi.cmp(&b.file_id_hi))
+                    .then_with(|| a.file_id_lo.cmp(&b.file_id_lo))
+            });
+        }
+    }
+    let mut groups: HashMap<(u64, u128), Vec<u32>> = HashMap::new();
+    let mut start = 0;
+    while start < candidates.len() {
+        let first = candidates[start];
+        let key = first.key();
+        let mut end = start + 1;
+        while end < candidates.len() && candidates[end].same_key(first) {
+            end += 1;
+        }
+        if end - start > 1 {
+            groups.insert(
+                key,
+                candidates[start..end]
+                    .iter()
+                    .map(|candidate| candidate.node)
                     .collect(),
             );
         }
@@ -1132,7 +1514,7 @@ fn hardlink_groups_from_candidates(
 /// 衝突を避けるため変更しない。
 fn align_shared_hardlink_records(
     records: &mut [SharedRecord],
-    groups: &HashMap<(u64, u64), Vec<u32>>,
+    groups: &HashMap<(u64, u128), Vec<u32>>,
 ) {
     let record_nodes: HashSet<u32> = records.iter().map(|record| record.node).collect();
     let mut rep_of = HashMap::new();
@@ -1166,10 +1548,9 @@ fn align_shared_hardlink_records(
 ///
 /// 同じ実体の記録が複数残ると namespace 内で同一ファイルを共有相手として
 /// 誤認する。失敗状態がある場合は安全側でそれを残す。
-#[cfg(windows)]
 fn collapse_hardlink_shared_records(
     records: &mut Vec<SharedRecord>,
-    groups: &HashMap<(u64, u64), Vec<u32>>,
+    groups: &HashMap<(u64, u128), Vec<u32>>,
 ) {
     let mut rep_of = HashMap::new();
     for nodes in groups.values() {
@@ -1422,7 +1803,7 @@ fn finalize_shared(
 
 /// ハードリンクグループの allocated を、ルートからのパス順で最小のノードへ
 /// 集約する。並列走査の順序に依存せず、フォルダ別集計を再現可能にする。
-fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u64), Vec<u32>>) {
+fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u128), Vec<u32>>) {
     for nodes in groups.values_mut() {
         let mut keyed: Vec<(PathBuf, u32)> = nodes
             .iter()
@@ -1433,24 +1814,18 @@ fn assign_hardlink_representatives(tree: &mut Tree, groups: &mut HashMap<(u64, u
         nodes.extend(keyed.iter().map(|&(_, idx)| idx));
 
         // Unix は走査中に代表以外を 0 にしている。Windows の走査後グループは
-        // 全ノードが同じ own_alloc を持つため、合計ではなく最大値を使う
+        // 全ノードが同じ割当サイズを持つため、合計ではなく最大値を使う
         // (同じ実体なので本来は同値)。
         let alloc = nodes
             .iter()
-            .map(|&idx| tree.nodes[idx as usize].own_alloc)
+            .map(|&idx| tree.nodes[idx as usize].total_alloc)
             .max()
             .unwrap_or(0);
         for &idx in nodes.iter() {
-            let node = &mut tree.nodes[idx as usize];
-            node.own_alloc = 0;
-            // aggregate() はファイルの total_alloc を再計算しないため、
-            // own_alloc と同時に更新する。
-            node.total_alloc = 0;
+            tree.set_file_alloc(idx, 0);
         }
         if let Some(&rep) = nodes.first() {
-            let node = &mut tree.nodes[rep as usize];
-            node.own_alloc = alloc;
-            node.total_alloc = alloc;
+            tree.set_file_alloc(rep, alloc);
         }
     }
 }
@@ -1503,6 +1878,15 @@ fn worker(sh: Arc<Shared>, rx: crossbeam_channel::Receiver<Msg>, worker_id: usiz
             }
         }
     }
+    #[cfg(not(windows))]
+    {
+        let map = std::mem::take(&mut buffers.hardlinks);
+        if !map.is_empty() {
+            lock(&sh.worker_hardlinks).push(map);
+        }
+    }
+    #[cfg(feature = "probe")]
+    probe::flush_worker();
 }
 
 /// タスク完了時に pending を減算するガード (パニック時も Drop される)。
@@ -1520,6 +1904,12 @@ fn is_excluded(excludes: &[String], name: &OsStr) -> bool {
     }
     let s = name.to_string_lossy();
     excludes.iter().any(|pat| path::glob_match(pat, &s))
+}
+
+fn set_child_path(dst: &mut PathBuf, parent: &Path, name: &OsStr) {
+    dst.clear();
+    dst.push(parent);
+    dst.push(name);
 }
 
 fn process_dir(
@@ -1540,6 +1930,7 @@ fn process_dir(
         let mut cur = lock(&sh.progress.current);
         *cur = path.to_string_lossy().into_owned();
     }
+    let mut progress = PendingProgress::new(sh);
 
     sh.control.wait_if_paused();
     if sh.control.state() == ControlState::Cancelling {
@@ -1550,6 +1941,7 @@ fn process_dir(
     let child_path_buf = &mut buffers.child_path;
     let names = &mut buffers.names;
     let batch = &mut buffers.batch;
+    let hardlinks = &mut buffers.hardlinks;
     #[cfg(windows)]
     let win_dir = &mut buffers.win_dir;
     #[cfg(windows)]
@@ -1557,6 +1949,8 @@ fn process_dir(
     names.clear();
     batch.clear();
 
+    #[cfg(feature = "probe")]
+    let open_start = probe::start();
     #[cfg(windows)]
     let mut rd = {
         let use_native = use_native_directory(&sh.cfg);
@@ -1611,8 +2005,18 @@ fn process_dir(
             return;
         }
     };
+    #[cfg(feature = "probe")]
+    probe::dir_open(open_start);
 
-    while let Some(entry_result) = rd.next() {
+    loop {
+        #[cfg(feature = "probe")]
+        let readdir_start = probe::start();
+        let next_entry = rd.next();
+        #[cfg(feature = "probe")]
+        probe::readdir(readdir_start);
+        let Some(entry_result) = next_entry else {
+            break;
+        };
         if sh.control.state() == ControlState::Cancelling {
             break;
         }
@@ -1625,7 +2029,7 @@ fn process_dir(
         // 巨大ディレクトリでもバッチを有界に保つ。上限に達していたら
         // ここまでの分を登録してから次のエントリへ進む。
         if (batch.len() >= BATCH_FLUSH_LIMIT || names.len() >= NAME_FLUSH_BYTES)
-            && !sh.flush_batch(node, batch, names)
+            && !sh.flush_batch(node, batch, names, hardlinks)
         {
             // ノード上限に達した (親の truncated は push_locked が立てる)。
             break;
@@ -1652,7 +2056,7 @@ fn process_dir(
             }
         };
         sh.pacer.acquire();
-        sh.progress.entries.fetch_add(1, Ordering::Relaxed);
+        progress.record_entry();
         #[cfg(feature = "probe")]
         probe::worker_entry(worker_id);
 
@@ -1665,8 +2069,9 @@ fn process_dir(
         }
         let mut kind = entry.kind();
 
-        // Windows のローカル NTFS 通常ファイルは、列挙時の情報だけで登録する。
-        // 圧縮 / スパース / 再解析ポイントは従来経路でメタデータを確認する。
+        // Windows のローカル NTFS / ReFS / exFAT / FAT32 通常ファイルは、
+        // 列挙時の情報だけで登録する。圧縮 / スパース / 再解析ポイントは
+        // 従来経路でメタデータを確認する。
         #[cfg(windows)]
         if let Some(native) = entry.native() {
             // 共有ブロック集計ではパスとメタデータを使ってファイル単位の
@@ -1693,26 +2098,92 @@ fn process_dir(
                     depth + 1,
                     native,
                     parent_identity.allowed,
+                    &mut progress,
                 );
                 continue;
             }
+            // 通常のディレクトリも列挙時の属性・時刻だけで登録する。
+            // 再解析ポイントと、メタデータや ID が必要な
+            // オプション付き走査は従来経路で確認する。
+            if kind.is_dir()
+                && !native.is_reparse()
+                && !sh.cfg.local_only
+                && !sh.cfg.one_file_system
+                && !sh.cfg.follow_links
+            {
+                if sh.cfg.max_depth.is_some_and(|m| depth + 1 > m) {
+                    sh.mark_truncated(node);
+                    continue;
+                }
+                if sh.cfg.skip_hidden
+                    && platform::attributes_have_hidden_or_system(native.attributes)
+                {
+                    continue;
+                }
+                child_path_buf.clear();
+                child_path_buf.push(&path);
+                child_path_buf.push(name);
+                if sh.cfg.skip_pseudo && path::is_pseudo_path(child_path_buf.as_path()) {
+                    continue;
+                }
+                let child_identity = IdentityScope {
+                    allowed: parent_identity.allowed && sh.cfg.collect_identity(),
+                    volume: None,
+                };
+                let volume = None;
+                if sh.dir_allowed(child_path_buf.as_path(), volume, false) {
+                    let identity = if sh.cfg.collect_identity()
+                        && parent_identity.allowed
+                        && native.volume != 0
+                        && native.file_id != 0
+                    {
+                        Some(NodeIdentity {
+                            id: FileId::new(native.volume, native.file_id, native.file_id_source),
+                            link_like: false,
+                        })
+                    } else {
+                        None
+                    };
+                    if !sh.queue_dir(
+                        node,
+                        name,
+                        child_path_buf.clone(),
+                        depth + 1,
+                        native.mtime,
+                        identity,
+                        child_identity,
+                    ) {
+                        break;
+                    }
+                    continue;
+                }
+            }
         }
 
-        child_path_buf.clear();
-        child_path_buf.push(&path);
-        child_path_buf.push(name);
+        #[cfg(windows)]
+        set_child_path(child_path_buf, &path, name);
+        #[cfg(windows)]
+        let metadata_path = child_path_buf.as_path();
+        #[cfg(not(windows))]
+        let metadata_path: &Path = Path::new("");
         #[cfg(windows)]
         let native_reparse = entry.native().is_some_and(|n| n.is_reparse());
         #[cfg(not(windows))]
         let native_reparse = false;
         let mut pre_md = None;
         if kind == EntryKind::Unknown || native_reparse {
-            match entry.metadata(child_path_buf.as_path()) {
+            #[cfg(feature = "probe")]
+            let meta_start = probe::start();
+            let meta_result = entry.metadata(metadata_path);
+            #[cfg(feature = "probe")]
+            probe::meta(meta_start);
+            match meta_result {
                 Ok(md) => {
                     kind = EntryKind::from_metadata(&md);
                     pre_md = Some(md);
                 }
                 Err(e) => {
+                    set_child_path(child_path_buf, &path, name);
                     sh.record_error(
                         child_path_buf.as_path(),
                         ScanErrorKind::FileTypeFailed {
@@ -1735,19 +2206,27 @@ fn process_dir(
         probe::meta_call();
         let md = match pre_md {
             Some(md) => md,
-            None => match entry.metadata(child_path_buf.as_path()) {
-                Ok(m) => m,
-                Err(e) => {
-                    sh.record_error(
-                        child_path_buf.as_path(),
-                        ScanErrorKind::MetadataFailed {
-                            source: OsError::from_io(&e),
-                        },
-                        Some(node),
-                    );
-                    continue;
+            None => {
+                #[cfg(feature = "probe")]
+                let meta_start = probe::start();
+                let meta_result = entry.metadata(metadata_path);
+                #[cfg(feature = "probe")]
+                probe::meta(meta_start);
+                match meta_result {
+                    Ok(m) => m,
+                    Err(e) => {
+                        set_child_path(child_path_buf, &path, name);
+                        sh.record_error(
+                            child_path_buf.as_path(),
+                            ScanErrorKind::MetadataFailed {
+                                source: OsError::from_io(&e),
+                            },
+                            Some(node),
+                        );
+                        continue;
+                    }
                 }
-            },
+            }
         };
         if sh.cfg.skip_hidden && platform::has_hidden_or_system_attribute(&md) {
             continue;
@@ -1755,6 +2234,8 @@ fn process_dir(
         let is_reparse = platform::is_reparse_point(&md);
 
         if kind.is_dir() && !kind.is_symlink() && !is_reparse {
+            #[cfg(not(windows))]
+            set_child_path(child_path_buf, &path, name);
             if sh.cfg.skip_pseudo && path::is_pseudo_path(child_path_buf.as_path()) {
                 continue;
             }
@@ -1771,7 +2252,7 @@ fn process_dir(
                 batch.push((
                     names.push(name),
                     Node::blocked(node, depth + 1, platform::mtime_secs(&md)),
-                    None,
+                    NO_HARDLINK,
                     id,
                     None,
                 ));
@@ -1782,7 +2263,7 @@ fn process_dir(
                 batch.push((
                     names.push(name),
                     Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
-                    None,
+                    NO_HARDLINK,
                     id,
                     None,
                 ));
@@ -1804,7 +2285,23 @@ fn process_dir(
         }
 
         if kind.is_file() {
-            let child_identity = sh.identity_scope(child_path_buf.as_path(), &md, parent_identity);
+            #[cfg(not(windows))]
+            let needs_path = sh.cfg.shared_blocks || sh.cfg.collect_identity();
+            #[cfg(all(not(windows), test))]
+            let needs_path = needs_path || sh.cfg.fs_mock.is_some();
+            #[cfg(not(windows))]
+            if needs_path {
+                set_child_path(child_path_buf, &path, name);
+            }
+            #[cfg(not(windows))]
+            let file_path = if needs_path {
+                child_path_buf.as_path()
+            } else {
+                Path::new("")
+            };
+            #[cfg(windows)]
+            let file_path = child_path_buf.as_path();
+            let child_identity = sh.identity_scope(file_path, &md, parent_identity);
             sh.add_file(
                 batch,
                 names,
@@ -1812,9 +2309,11 @@ fn process_dir(
                 node,
                 depth + 1,
                 &md,
-                child_path_buf.as_path(),
+                file_path,
                 None,
                 child_identity.allowed,
+                &mut progress,
+                hardlinks,
             );
             continue;
         }
@@ -1822,6 +2321,8 @@ fn process_dir(
         // シンボリックリンク / 再解析ポイント (ジャンクション等) / 特殊ファイル
         // 既定では辿らない。辿るのは --follow-links 指定時のみ。
         // リンク自体は、リンクが存在する親ディレクトリのスコープで判定する。
+        #[cfg(not(windows))]
+        set_child_path(child_path_buf, &path, name);
         let leaf_id = sh.identity(
             &md,
             child_path_buf.as_path(),
@@ -1832,7 +2333,7 @@ fn process_dir(
             (
                 names.push(name),
                 Node::other(node, depth + 1, 0, md.len(), platform::mtime_secs(&md)),
-                None,
+                NO_HARDLINK,
                 leaf_id,
                 None,
             )
@@ -1892,6 +2393,8 @@ fn process_dir(
                     // リンク先がファイルの場合も直接走査と同じフィルタ
                     // (min_size / クラウドプレースホルダ) を適用する。
                     // サイズはリンク先、削除時の ID はリンク自身を使う。
+                    #[cfg(target_os = "linux")]
+                    let tmd = super::meta::entry_metadata_from_std(&tmd);
                     let target_identity =
                         sh.identity_scope(child_path_buf.as_path(), &tmd, parent_identity);
                     let link_id =
@@ -1906,6 +2409,8 @@ fn process_dir(
                         child_path_buf.as_path(),
                         link_id,
                         target_identity.allowed,
+                        &mut progress,
+                        hardlinks,
                     );
                 }
                 Err(e) => {
@@ -1924,7 +2429,7 @@ fn process_dir(
     }
 
     // 残りを登録する。上限超過で打ち切られていれば batch は空になっている。
-    sh.flush_batch(node, batch, names);
+    sh.flush_batch(node, batch, names, hardlinks);
 }
 
 /// 分類結果をキャッシュへ first-wins で格納する。
@@ -1957,57 +2462,94 @@ impl Shared {
         parent: u32,
         batch: &mut Vec<PendingNode>,
         names: &mut BatchNames,
+        hardlinks: &mut WorkerHardlinks,
     ) -> bool {
         if batch.is_empty() {
             names.clear();
             return true;
         }
-        let mut links: Vec<(u32, (u64, u64))> = Vec::new();
+        #[cfg(windows)]
+        let mut links: Vec<HardlinkCandidate> = Vec::new();
+        #[cfg(windows)]
+        let mut links_128: Vec<HardlinkCandidate128> = Vec::new();
+        #[cfg(not(windows))]
+        let mut links: Vec<(u32, (u64, u128))> = Vec::new();
         let mut complete = true;
         #[cfg(feature = "probe")]
         probe::batch(batch.len());
         {
             let mut t = lock_tree(self);
-            t.reserve_nodes(batch.len());
-            t.reserve_children(parent, batch.len());
-            for (span, n, hardlink, identity, shared) in batch.drain(..) {
-                let name = names.get(span);
-                match self.push_locked(&mut t, parent, name, n) {
-                    Some(idx) => {
-                        if self.cfg.collect_identity() {
-                            if let Some(identity) = identity {
-                                if identity.id.is_known() {
-                                    t.set_id(idx, identity.id, identity.link_like);
+            let max_nodes = self.max_nodes();
+            let collect_identity = self.cfg.collect_identity();
+            t.with_children_batch(parent, max_nodes, |children_batch| {
+                children_batch.reserve(batch.len());
+                children_batch.begin_name_batch(names.all());
+                for (span, n, hardlink, identity, shared) in batch.drain(..) {
+                    let own_alloc = n.total_alloc;
+                    let name = names.bytes(span);
+                    match children_batch.push_batch_item(span.start, name, n) {
+                        Some(idx) => {
+                            if collect_identity {
+                                if let Some(identity) = identity {
+                                    if identity.id.is_known() {
+                                        children_batch.set_id(idx, identity.id, identity.link_like);
+                                    }
                                 }
                             }
+                            #[cfg(windows)]
+                            if !hardlink.is_none() {
+                                let (volume, file_id) = hardlink.key();
+                                if hardlink.file_id_hi == 0 {
+                                    if let Ok(volume32) = u32::try_from(volume) {
+                                        links.push(HardlinkCandidate::new(
+                                            idx,
+                                            (u64::from(volume32), hardlink.file_id_lo),
+                                        ));
+                                    } else {
+                                        links_128.push(HardlinkCandidate128::new(
+                                            idx,
+                                            (volume, file_id),
+                                        ));
+                                    }
+                                } else {
+                                    links_128
+                                        .push(HardlinkCandidate128::new(idx, (volume, file_id)));
+                                }
+                            }
+                            #[cfg(not(windows))]
+                            if let Some(key) = hardlink {
+                                links.push((idx, key));
+                            }
+                            if let Some(shared) = shared {
+                                let PendingShared {
+                                    namespace,
+                                    capability,
+                                    ranges,
+                                    status,
+                                } = *shared;
+                                lock(&self.shared_records).push(SharedRecord {
+                                    node: idx,
+                                    own_alloc,
+                                    namespace,
+                                    capability,
+                                    ranges,
+                                    status,
+                                });
+                            }
                         }
-                        if let Some(key) = hardlink {
-                            links.push((idx, key));
+                        None => {
+                            complete = false;
+                            break;
                         }
-                        if let Some(shared) = shared {
-                            lock(&self.shared_records).push(SharedRecord {
-                                node: idx,
-                                own_alloc: t.nodes[idx as usize].own_alloc,
-                                namespace: shared.namespace,
-                                capability: shared.capability,
-                                ranges: shared.ranges,
-                                status: shared.status,
-                            });
-                        }
-                    }
-                    None => {
-                        complete = false;
-                        break;
                     }
                 }
-            }
+            });
         }
         if !links.is_empty() {
             #[cfg(not(windows))]
             {
-                let mut groups = lock(&self.hardlinks);
                 for (idx, key) in links {
-                    if let Some(group) = groups.get_mut(&key) {
+                    if let Some(group) = hardlinks.get_mut(&key) {
                         group.nodes.push(idx);
                     }
                 }
@@ -2015,9 +2557,16 @@ impl Shared {
             #[cfg(windows)]
             {
                 let mut candidates = lock(&self.hardlink_candidates);
-                candidates.extend(links.into_iter().map(|(idx, key)| (key, idx)));
+                candidates.extend(links);
             }
         }
+        #[cfg(windows)]
+        if !links_128.is_empty() {
+            let mut candidates = lock(&self.hardlink_candidates_128);
+            candidates.extend(links_128);
+        }
+        #[cfg(windows)]
+        let _ = hardlinks;
         names.clear();
         complete
     }
@@ -2065,7 +2614,7 @@ impl Shared {
 
     /// メタデータから得たボリュームID。テストではモックで差し替える。
     #[cfg(unix)]
-    fn fs_volume(&self, path: &Path, md: &Metadata) -> Option<u64> {
+    fn fs_volume<M: UnixMeta + ?Sized>(&self, path: &Path, md: &M) -> Option<u64> {
         #[cfg(test)]
         if let Some(mock) = self.cfg.fs_mock {
             return (mock.volume)(path);
@@ -2112,7 +2661,12 @@ impl Shared {
     }
 
     #[cfg(target_os = "linux")]
-    fn collect_shared(&self, path: &Path, md: &Metadata, own_alloc: u64) -> Option<PendingShared> {
+    fn collect_shared(
+        &self,
+        path: &Path,
+        md: &EntryMetadata,
+        own_alloc: u64,
+    ) -> Option<Box<PendingShared>> {
         let volume = platform::metadata_volume(md)?;
         let info = {
             let mut cache = lock(&self.shared_fs_cache);
@@ -2161,19 +2715,52 @@ impl Shared {
             }
             _ => (Vec::new(), Some(SharedBlockStatus::UnverifiedAddressSpace)),
         };
-        Some(PendingShared {
+        Some(Box::new(PendingShared {
             namespace: fs.namespace,
             capability: fs.capability,
             ranges,
             status,
-        })
+        }))
     }
 
     #[cfg(windows)]
-    fn collect_shared(&self, path: &Path, md: &Metadata, own_alloc: u64) -> Option<PendingShared> {
+    fn collect_shared(
+        &self,
+        path: &Path,
+        md: &EntryMetadata,
+        own_alloc: u64,
+    ) -> Option<Box<PendingShared>> {
         let limits = SharedBlockLimits::default();
         let collected =
             windows::collect_shared_file(path, md, own_alloc, limits.max_ranges_per_file);
+        Some(self.finish_shared_collected(collected, limits))
+    }
+
+    #[cfg(windows)]
+    fn collect_shared_with_open(
+        &self,
+        path: &Path,
+        md: &Metadata,
+        own_alloc: u64,
+        file: &mut platform::OpenedMetadataFile,
+    ) -> Box<PendingShared> {
+        let limits = SharedBlockLimits::default();
+        let collected = windows::collect_shared_file_with_open(
+            path,
+            md,
+            own_alloc,
+            limits.max_ranges_per_file,
+            file,
+        );
+        self.finish_shared_collected(collected, limits)
+    }
+
+    #[cfg(windows)]
+    fn finish_shared_collected(
+        &self,
+        collected: windows::WindowsCollected,
+        limits: SharedBlockLimits,
+    ) -> Box<PendingShared> {
         let mut ranges = collected.ranges;
         let mut status = collected.status;
         if !ranges.is_empty() {
@@ -2187,7 +2774,7 @@ impl Shared {
                 status = Some(SharedBlockStatus::ResourceLimitExceeded);
             }
         }
-        Some(PendingShared {
+        Box::new(PendingShared {
             namespace: collected.namespace,
             capability: collected.capability,
             ranges,
@@ -2199,9 +2786,9 @@ impl Shared {
     fn collect_shared(
         &self,
         _path: &Path,
-        _md: &Metadata,
+        _md: &EntryMetadata,
         _own_alloc: u64,
-    ) -> Option<PendingShared> {
+    ) -> Option<Box<PendingShared>> {
         self.record_shared_status(SharedBlockStatus::UnsupportedPlatform);
         None
     }
@@ -2212,7 +2799,12 @@ impl Shared {
     /// - 異なる st_dev なら分類し、Local のときだけ許可
     /// - 親が不許可なら分類せず不許可を継承
     #[cfg(unix)]
-    fn identity_scope(&self, path: &Path, md: &Metadata, parent: IdentityScope) -> IdentityScope {
+    fn identity_scope<M: UnixMeta + ?Sized>(
+        &self,
+        path: &Path,
+        md: &M,
+        parent: IdentityScope,
+    ) -> IdentityScope {
         let volume = self.fs_volume(path, md);
         if !self.cfg.collect_identity() || !parent.allowed {
             return IdentityScope {
@@ -2228,7 +2820,12 @@ impl Shared {
     }
 
     #[cfg(not(unix))]
-    fn identity_scope(&self, _path: &Path, _md: &Metadata, parent: IdentityScope) -> IdentityScope {
+    fn identity_scope(
+        &self,
+        _path: &Path,
+        _md: &EntryMetadata,
+        parent: IdentityScope,
+    ) -> IdentityScope {
         IdentityScope {
             allowed: parent.allowed && self.cfg.collect_identity(),
             volume: None,
@@ -2303,7 +2900,16 @@ impl Shared {
     }
 
     /// リンク追従時の重複・循環検出。初出なら true。
-    fn mark_visited(&self, md: &Metadata, path: &Path) -> bool {
+    #[cfg(unix)]
+    fn mark_visited<M: UnixMeta + ?Sized>(&self, md: &M, path: &Path) -> bool {
+        match platform::dir_key(md, path) {
+            Some(k) => lock(&self.visited).insert(k),
+            None => true,
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn mark_visited(&self, md: &EntryMetadata, path: &Path) -> bool {
         match platform::dir_key(md, path) {
             Some(k) => lock(&self.visited).insert(k),
             None => true,
@@ -2317,9 +2923,24 @@ impl Shared {
     }
 
     /// 削除時の同一性検証用 ID。要求されていない、またはスコープ外なら None。
+    #[cfg(unix)]
+    fn identity<M: UnixMeta + ?Sized>(
+        &self,
+        md: &M,
+        path: &Path,
+        link_like: bool,
+        allowed: bool,
+    ) -> Option<NodeIdentity> {
+        if !self.cfg.collect_identity() || !allowed {
+            return None;
+        }
+        platform::file_id(md, path, link_like).map(|id| NodeIdentity { id, link_like })
+    }
+
+    #[cfg(not(unix))]
     fn identity(
         &self,
-        md: &Metadata,
+        md: &EntryMetadata,
         path: &Path,
         link_like: bool,
         allowed: bool,
@@ -2332,8 +2953,10 @@ impl Shared {
 
     /// Windows のネイティブ列挙で得た通常ファイルをバッチへ追加する。
     ///
-    /// 割当サイズは現行 NTFS の `GetCompressedFileSizeW` 相当に合わせて
-    /// 論理サイズを使う。圧縮 / スパースは呼び出し側で従来経路へ回す。
+    /// NTFS の割当サイズは従来の `GetCompressedFileSizeW` 相当に合わせて
+    /// 論理サイズを使う。ReFS / exFAT / FAT32 はクラスタ丸めを含む
+    /// 列挙時の実割当を使う。
+    /// 圧縮 / スパースは呼び出し側で従来経路へ回す。
     #[cfg(windows)]
     #[allow(clippy::too_many_arguments)]
     fn add_file_native(
@@ -2345,8 +2968,10 @@ impl Shared {
         depth: u16,
         entry: &NativeEntry,
         identity_allowed: bool,
+        progress: &mut PendingProgress<'_>,
     ) -> bool {
         let logical = entry.logical_size;
+        let allocated = entry.allocated_size();
         if logical < self.cfg.min_size {
             return false;
         }
@@ -2364,9 +2989,9 @@ impl Shared {
             && entry.file_id != 0
             && entry.volume != 0
         {
-            Some((entry.volume, entry.file_id))
+            PendingHardlink::new((entry.volume, entry.file_id))
         } else {
-            None
+            PendingHardlink::NONE
         };
         // 削除用 ID は割当 0 でも収集する。ハードリンク候補とは条件が異なる。
         let identity = if self.cfg.collect_identity()
@@ -2375,7 +3000,7 @@ impl Shared {
             && entry.volume != 0
         {
             Some(NodeIdentity {
-                id: FileId::windows_index_64(entry.volume, entry.file_id),
+                id: FileId::new(entry.volume, entry.file_id, entry.file_id_source),
                 link_like: false,
             })
         } else {
@@ -2383,17 +3008,12 @@ impl Shared {
         };
         batch.push((
             names.push(name),
-            Node::file(parent, depth, logical, logical, entry.mtime),
+            Node::file(parent, depth, allocated, logical, entry.mtime),
             hardlink,
             identity,
             None,
         ));
-        self.progress
-            .bytes_alloc
-            .fetch_add(logical, Ordering::Relaxed);
-        self.progress
-            .bytes_logical
-            .fetch_add(logical, Ordering::Relaxed);
+        progress.record_file(allocated, logical);
         true
     }
 
@@ -2408,11 +3028,15 @@ impl Shared {
         name: &OsStr,
         parent: u32,
         depth: u16,
-        md: &Metadata,
+        md: &EntryMetadata,
         path: &Path,
         id_override: Option<NodeIdentity>,
         identity_allowed: bool,
+        progress: &mut PendingProgress<'_>,
+        hardlinks: &mut WorkerHardlinks,
     ) -> bool {
+        #[cfg(windows)]
+        let _ = hardlinks;
         let logical = md.len();
         if logical < self.cfg.min_size {
             return false;
@@ -2428,6 +3052,37 @@ impl Shared {
         // リンク自身の ID (id_override) は親スコープで決まるが、リンク先の
         // ファイル ID はリンク先のスコープでのみ収集する。
         let collect_own_identity = self.cfg.collect_identity() && identity_allowed;
+        #[cfg(feature = "probe")]
+        let size_info_start = probe::start();
+        #[cfg(windows)]
+        let (info, shared_handle) = if self.cfg.shared_blocks {
+            platform::file_size_info_with_open(
+                md,
+                path,
+                collect_alloc,
+                self.want_hardlink(),
+                collect_own_identity,
+                |info, file| {
+                    if info.alloc > 0 && info.alloc_exact {
+                        Some(self.collect_shared_with_open(path, md, info.alloc, file))
+                    } else {
+                        None
+                    }
+                },
+            )
+        } else {
+            (
+                platform::file_size_info(
+                    md,
+                    path,
+                    collect_alloc,
+                    self.want_hardlink(),
+                    collect_own_identity,
+                ),
+                None,
+            )
+        };
+        #[cfg(not(windows))]
         let info = platform::file_size_info(
             md,
             path,
@@ -2435,6 +3090,8 @@ impl Shared {
             self.want_hardlink(),
             collect_own_identity,
         );
+        #[cfg(feature = "probe")]
+        probe::meta(size_info_start);
         if collect_alloc && !info.alloc_exact {
             self.record_error(path, ScanErrorKind::AllocatedUnavailable, Some(parent));
         }
@@ -2442,8 +3099,7 @@ impl Shared {
             Some(key) => {
                 #[cfg(not(windows))]
                 {
-                    let mut m = lock(&self.hardlinks);
-                    let group = m.entry(key).or_insert_with(|| HardlinkGroup {
+                    let group = hardlinks.entry(key).or_insert_with(|| HardlinkGroup {
                         counted: false,
                         nodes: Vec::new(),
                     });
@@ -2478,26 +3134,32 @@ impl Shared {
             None
         };
         let shared = if self.cfg.shared_blocks && own_alloc > 0 && info.alloc_exact {
-            self.collect_shared(path, md, own_alloc)
+            #[cfg(windows)]
+            {
+                match shared_handle {
+                    Some(shared) => shared,
+                    None => self.collect_shared(path, md, own_alloc),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                self.collect_shared(path, md, own_alloc)
+            }
         } else if self.cfg.shared_blocks && !info.alloc_exact {
             self.record_shared_status(SharedBlockStatus::AllocatedUnavailable);
             None
         } else {
             None
         };
+        let hardlink = pending_hardlink(info.hardlink);
         batch.push((
             names.push(name),
             Node::file(parent, depth, own_alloc, logical, platform::mtime_secs(md)),
-            info.hardlink,
+            hardlink,
             identity,
             shared,
         ));
-        self.progress
-            .bytes_alloc
-            .fetch_add(own_alloc, Ordering::Relaxed);
-        self.progress
-            .bytes_logical
-            .fetch_add(logical, Ordering::Relaxed);
+        progress.record_file(own_alloc, logical);
         true
     }
 
@@ -2555,18 +3217,21 @@ impl Shared {
     }
 
     fn push_locked(&self, t: &mut Tree, parent: u32, name: &OsStr, n: Node) -> Option<u32> {
-        let max = if self.cfg.max_nodes == 0 {
+        t.push_child_capped(parent, name, n, self.max_nodes())
+    }
+
+    fn max_nodes(&self) -> u64 {
+        if self.cfg.max_nodes == 0 {
             u64::MAX
         } else {
             self.cfg.max_nodes
-        };
-        t.push_child_capped(parent, name, n, max)
+        }
     }
 
     fn mark_truncated(&self, node: u32) {
         self.truncated.store(true, Ordering::Relaxed);
         let mut t = lock_tree(self);
-        t.nodes[node as usize].truncated = true;
+        t.mark_truncated(node);
     }
 
     fn record_error(&self, path: &Path, kind: ScanErrorKind, node: Option<u32>) {
@@ -3036,8 +3701,10 @@ mod tests {
             total as usize,
             "全ファイルが登録される"
         );
-        assert_eq!(root.file_count, u64::from(total));
+        assert_eq!(u64::from(root.file_count), u64::from(total));
         assert_eq!(out.entries, u64::from(total));
+        assert_eq!(out.bytes_logical, u64::from(total));
+        assert_eq!(out.bytes_alloc, root.total_alloc);
         // 途中 flush で同じノードが二重登録されていないこと。
         let mut seen = out.tree.children(out.tree.root).to_vec();
         seen.sort_unstable();
@@ -3087,19 +3754,13 @@ mod tests {
             let expected =
                 platform::file_id_with_source(&md, &path, false, actual.source).expect("file id");
             assert_eq!(actual, expected, "delete id: {names:?}");
-            if names == ["sub"] {
-                // ディレクトリは標準経路で 128-bit FileId を取得する。
-                assert_eq!(
-                    actual.source,
-                    crate::scan::node::IdentitySource::WindowsFileId128
-                );
-            } else {
-                // 通常ファイルは NTFS 高速列挙の 64-bit FileId を使う。
-                assert_eq!(
-                    actual.source,
-                    crate::scan::node::IdentitySource::WindowsFileIndex64
-                );
-            }
+            // 通常ファイル・ディレクトリともに NTFS ネイティブ列挙の
+            // 64-bit FileId を使う。
+            assert_eq!(
+                actual.source,
+                crate::scan::node::IdentitySource::WindowsFileIndex64,
+                "delete id source: {names:?}"
+            );
         }
     }
 
@@ -3120,7 +3781,10 @@ mod tests {
         assert_eq!(nodes.len(), 2);
         assert_eq!(out.tree.node(out.tree.root).file_count, 2);
         // 割当サイズは代表 1 本だけに計上される。
-        let allocs: Vec<u64> = nodes.iter().map(|&i| out.tree.node(i).own_alloc).collect();
+        let allocs: Vec<u64> = nodes
+            .iter()
+            .map(|&i| out.tree.node(i).total_alloc)
+            .collect();
         assert_eq!(
             allocs.iter().filter(|&&a| a > 0).count(),
             1,
@@ -3570,6 +4234,38 @@ mod tests {
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
+    fn collapse_hardlink_shared_records_merges_duplicate_records() {
+        let a = 10;
+        let b = 11;
+        let mut groups = HashMap::new();
+        groups.insert((7, 7), vec![a, b]);
+
+        let mut records = vec![
+            shared_record(b, btrfs_namespace(7), SharedCapability::CanShare, None),
+            shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None),
+        ];
+        collapse_hardlink_shared_records(&mut records, &groups);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].node, a);
+        assert_eq!(records[0].own_alloc, 4096);
+
+        // 失敗状態の記録が混在していても代表へ統合し、検証不能を失わない。
+        let failed_record = shared_record(
+            b,
+            btrfs_namespace(7),
+            SharedCapability::CanShare,
+            Some(SharedBlockStatus::QueryFailed),
+        );
+        let ok_record = shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None);
+        records = vec![ok_record, failed_record];
+        collapse_hardlink_shared_records(&mut records, &groups);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].node, a);
+        assert_eq!(records[0].status, Some(SharedBlockStatus::QueryFailed));
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
     fn finalize_shared_keeps_non_sharing_filesystem_exact() {
         let dir = tempdir().unwrap();
         let mut c = cfg(dir.path());
@@ -3655,5 +4351,65 @@ mod tests {
         assert!(summary.baseline);
         // 検証済み namespace の 4096 + 未検証 namespace の own_alloc 4096。
         assert_eq!(summary.shared_blocks_once, Some(8192));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hardlink_candidate_sorting_groups_single_and_multi_volume_candidates() {
+        let groups = hardlink_groups_from_candidates(vec![
+            HardlinkCandidate::new(9, (1, 30)),
+            HardlinkCandidate::new(10, (1, 10)),
+            HardlinkCandidate::new(11, (1, 10)),
+            HardlinkCandidate::new(12, (2, 20)),
+            HardlinkCandidate::new(13, (2, 20)),
+            HardlinkCandidate::new(14, (2, 5)),
+        ]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[&(1, 10)], vec![10, 11]);
+        assert_eq!(groups[&(2, 20)], vec![12, 13]);
+        assert!(!groups.contains_key(&(1, 30)));
+        assert!(!groups.contains_key(&(2, 5)));
+
+        let id_a = (u128::from(7u64) << 64) | 4;
+        let id_b = (u128::from(7u64) << 64) | 8;
+        let id_c = (u128::from(9u64) << 64) | 1;
+        let groups = hardlink_groups_from_candidates_128(vec![
+            HardlinkCandidate128::new(1, (1, id_b)),
+            HardlinkCandidate128::new(2, (1, id_a)),
+            HardlinkCandidate128::new(3, (1, id_a)),
+            HardlinkCandidate128::new(4, (2, id_c)),
+            HardlinkCandidate128::new(5, (2, id_c)),
+            HardlinkCandidate128::new(6, (2, id_b)),
+        ]);
+        assert_eq!(groups.len(), 2);
+        let mut group_a = groups[&(1, id_a)].clone();
+        group_a.sort_unstable();
+        assert_eq!(group_a, vec![2, 3]);
+        let mut group_c = groups[&(2, id_c)].clone();
+        group_c.sort_unstable();
+        assert_eq!(group_c, vec![4, 5]);
+        assert!(!groups.contains_key(&(1, id_b)));
+        assert!(!groups.contains_key(&(2, id_b)));
+    }
+
+    #[test]
+    fn pending_node_layout_stays_compact() {
+        // 共有ブロック情報は `--shared-blocks` 有効時だけ値を持つため、
+        // 通常走査のバッチ要素を大きくしないよう Box で間接化する。
+        let size = std::mem::size_of::<PendingNode>();
+        assert!(size <= 176, "PendingNode が大きすぎます: {size}");
+        #[cfg(windows)]
+        {
+            let candidate = std::mem::size_of::<HardlinkCandidate>();
+            assert!(
+                candidate <= 16,
+                "HardlinkCandidate が大きすぎます: {candidate}"
+            );
+            let candidate_128 = std::mem::size_of::<HardlinkCandidate128>();
+            assert!(
+                candidate_128 <= 32,
+                "HardlinkCandidate128 が大きすぎます: {candidate_128}"
+            );
+        }
     }
 }

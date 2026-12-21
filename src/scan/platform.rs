@@ -2,9 +2,13 @@
 //! プロセス優先度・I/O 優先度の適用。
 
 use std::ffi::OsStr;
+#[cfg(any(windows, target_os = "macos", not(unix)))]
 use std::fs::Metadata;
 use std::path::Path;
 
+use super::meta::MetaKind;
+#[cfg(unix)]
+use super::meta::UnixMeta;
 use super::node::{FileId, IdentitySource};
 
 #[cfg(windows)]
@@ -13,6 +17,8 @@ use crate::cli::IoPriority;
 use crate::cli::IoPriority;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::HANDLE;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION;
 
 /// ローカルファイルシステムの種別。
 ///
@@ -195,7 +201,9 @@ pub struct FileSizeInfo {
     pub alloc_exact: bool,
     /// 同一実体の判定キー。ハードリンク数が 2 以上のファイルのみ設定される。
     /// 取得できない、または重複排除が不要な場合は None。
-    pub hardlink: Option<(u64, u64)>,
+    /// Windows ReFS は 128-bit FileId、その他は 64-bit file index を u128 に
+    /// 格納する。
+    pub hardlink: Option<(u64, u128)>,
     /// 削除時の同一性検証用の ID。要求されない、または取得できない場合は None。
     pub id: Option<FileId>,
 }
@@ -206,6 +214,41 @@ pub struct FileSizeInfo {
 /// - Windows: 割当サイズとハードリンクキーを 1 回の `CreateFileW` で取得し、
 ///   失敗時・不審な値時は別ハンドルの `AllocationSize` にフォールバックする。
 ///   `DSKR_NO_MERGED_HANDLE` を設定すると常にフォールバック経路を使う。
+#[cfg(unix)]
+pub fn file_size_info<M: UnixMeta + ?Sized>(
+    md: &M,
+    path: &Path,
+    want_alloc: bool,
+    want_hardlink: bool,
+    want_identity: bool,
+) -> FileSizeInfo {
+    let _ = path;
+    let _ = want_alloc;
+    FileSizeInfo {
+        alloc: md.blocks().saturating_mul(512),
+        alloc_exact: true,
+        // リンク数 1 のファイルは重複排除の対象外。キーを保持しないことで
+        // スキャン後のハードリンクグループも実際の重複だけに限定する。
+        hardlink: if want_hardlink && md.is_file() && md.nlink() > 1 {
+            Some((md.dev(), md.ino() as u128))
+        } else {
+            None
+        },
+        id: if want_identity {
+            file_id(md, path, false)
+        } else {
+            None
+        },
+    }
+}
+
+/// ファイルの割当サイズとハードリンクキーを取得する。
+///
+/// - Unix: メタデータのみ (追加のシステムコールなし)。`st_blocks × 512`。
+/// - Windows: 割当サイズとハードリンクキーを 1 回の `CreateFileW` で取得し、
+///   失敗時・不審な値時は別ハンドルの `AllocationSize` にフォールバックする。
+///   `DSKR_NO_MERGED_HANDLE` を設定すると常にフォールバック経路を使う。
+#[cfg(windows)]
 pub fn file_size_info(
     md: &Metadata,
     path: &Path,
@@ -213,45 +256,20 @@ pub fn file_size_info(
     want_hardlink: bool,
     want_identity: bool,
 ) -> FileSizeInfo {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let _ = path;
-        let _ = want_alloc;
-        FileSizeInfo {
-            alloc: md.blocks().saturating_mul(512),
-            alloc_exact: true,
-            // リンク数 1 のファイルは重複排除の対象外。キーを保持しないことで
-            // スキャン後のハードリンクグループも実際の重複だけに限定する。
-            hardlink: if want_hardlink && md.is_file() && md.nlink() > 1 {
-                Some((md.dev(), md.ino()))
-            } else {
-                None
-            },
-            id: if want_identity {
-                file_id(md, path, false)
-            } else {
-                None
-            },
-        }
+    if !want_alloc && !want_hardlink && !want_identity {
+        return FileSizeInfo {
+            alloc: md.len(),
+            alloc_exact: false,
+            hardlink: None,
+            id: None,
+        };
     }
-    #[cfg(windows)]
-    {
-        if !want_alloc && !want_hardlink && !want_identity {
-            return FileSizeInfo {
-                alloc: md.len(),
-                alloc_exact: false,
-                hardlink: None,
-                id: None,
-            };
-        }
-        if merged_handle_disabled() {
-            return fallback_size_info(md, path, want_alloc, want_hardlink, want_identity);
-        }
-        match file_size_info_by_handle(md, path, want_alloc, want_hardlink, want_identity) {
-            Some(info) => info,
-            None => fallback_size_info(md, path, want_alloc, want_hardlink, want_identity),
-        }
+    if merged_handle_disabled() {
+        return fallback_size_info(md, path, want_alloc, want_hardlink, want_identity);
+    }
+    match file_size_info_by_handle(md, path, want_alloc, want_hardlink, want_identity) {
+        Some(info) => info,
+        None => fallback_size_info(md, path, want_alloc, want_hardlink, want_identity),
     }
 }
 
@@ -295,19 +313,55 @@ fn merged_handle_disabled() -> bool {
     *DISABLED.get_or_init(|| std::env::var_os("DSKR_NO_MERGED_HANDLE").is_some())
 }
 
+/// Windows のメタデータ取得用に開いたハンドル。
+///
+/// `file_size_info` と共有ブロック収集で同じハンドルを再利用できるよう、
+/// 取得済みの `BY_HANDLE_FILE_INFORMATION` もキャッシュする。
 #[cfg(windows)]
-fn file_size_info_by_handle(
-    md: &Metadata,
-    path: &Path,
-    want_alloc: bool,
-    want_hardlink: bool,
-    want_identity: bool,
-) -> Option<FileSizeInfo> {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+pub(crate) struct OpenedMetadataFile {
+    handle: HANDLE,
+    file_info: Option<BY_HANDLE_FILE_INFORMATION>,
+}
+
+#[cfg(windows)]
+impl OpenedMetadataFile {
+    pub(crate) fn handle(&self) -> HANDLE {
+        self.handle
+    }
+
+    pub(crate) fn file_info(&mut self) -> Option<&BY_HANDLE_FILE_INFORMATION> {
+        if self.file_info.is_none() {
+            use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            let ok = unsafe { GetFileInformationByHandle(self.handle, &mut info) };
+            if ok == 0 || info.dwVolumeSerialNumber == 0 {
+                return None;
+            }
+            self.file_info = Some(info);
+        }
+        self.file_info.as_ref()
+    }
+}
+
+#[cfg(windows)]
+impl Drop for OpenedMetadataFile {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+
+        unsafe {
+            let _ = CloseHandle(self.handle);
+        }
+    }
+}
+
+/// 属性問い合わせ用のハンドルを 1 つ開く。
+#[cfg(windows)]
+fn open_metadata_file(path: &Path) -> Option<OpenedMetadataFile> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_EXISTING,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
 
     // 属性問い合わせのみ。FILE_READ_ATTRIBUTES はデータ読み出しを含まないため
@@ -327,53 +381,71 @@ fn file_size_info_by_handle(
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
         return None;
     }
+    Some(OpenedMetadataFile {
+        handle,
+        file_info: None,
+    })
+}
 
+/// ReFS のハードリンクキー。`FILE_ID_INFO` の volume / index に統一する。
+#[cfg(windows)]
+fn select_hardlink_key(
+    volume: u64,
+    index: u64,
+    refs: bool,
+    file_id_128: Option<FileId>,
+) -> Option<(u64, u128)> {
+    if refs {
+        file_id_128.map(|id| (id.volume, id.index))
+    } else {
+        Some((volume, index as u128))
+    }
+}
+
+#[cfg(windows)]
+fn file_size_info_from_open(
+    md: &Metadata,
+    file: &mut OpenedMetadataFile,
+    want_alloc: bool,
+    want_hardlink: bool,
+    want_identity: bool,
+) -> Option<FileSizeInfo> {
     let mut hardlink = None;
     let mut id = None;
     let mut volume_serial = None;
     if want_hardlink || want_identity {
-        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-        let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
-        if ok == 0 || info.dwVolumeSerialNumber == 0 {
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            return None;
-        }
-        volume_serial = Some(info.dwVolumeSerialNumber as u64);
+        let info = *file.file_info()?;
+        let volume = info.dwVolumeSerialNumber as u64;
         let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
         if index == 0 {
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
             return None;
         }
+        volume_serial = Some(volume);
+        let links = want_hardlink && info.nNumberOfLinks > 1;
+        let refs = links && volume_fs_kind(file.handle, volume) == Some(LocalFsKind::Refs);
+        let file_id_128 = if want_identity || refs {
+            file_id_128_from_handle(file.handle).ok()
+        } else {
+            None
+        };
         if want_identity {
             // 128 ビット FileId を優先し、取得できない場合だけ 64 ビットへ
             // フォールバックする。取得源は FileId に保持する。
-            id = file_id_128_from_handle(handle)
-                .ok()
-                .or_else(|| file_id_64_from_info(&info));
+            id = file_id_128.or_else(|| file_id_64_from_info(&info));
         }
         // リンク数 1 のファイルは重複排除の対象外。
-        if want_hardlink && info.nNumberOfLinks > 1 {
-            hardlink = Some((info.dwVolumeSerialNumber as u64, index));
+        if links {
+            // ReFS は FILE_ID_INFO の volume / index をキーに統一する。
+            // BY_HANDLE の 32-bit volume serial とは値が異なる場合がある。
+            hardlink = Some(select_hardlink_key(volume, index, refs, file_id_128)?);
         }
     }
 
     let mut alloc = md.len();
     let mut alloc_exact = false;
     if want_alloc {
-        let a = allocation_size_from_handle(handle, volume_serial, md.len());
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
-        alloc = a?;
+        alloc = allocation_size_from_handle(file.handle, volume_serial, md.len())?;
         alloc_exact = true;
-    } else {
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
     }
 
     Some(FileSizeInfo {
@@ -385,18 +457,106 @@ fn file_size_info_by_handle(
 }
 
 #[cfg(windows)]
+fn file_size_info_by_handle(
+    md: &Metadata,
+    path: &Path,
+    want_alloc: bool,
+    want_hardlink: bool,
+    want_identity: bool,
+) -> Option<FileSizeInfo> {
+    let mut file = open_metadata_file(path)?;
+    file_size_info_from_open(md, &mut file, want_alloc, want_hardlink, want_identity)
+}
+
+/// Windows: 1 回のハンドルオープンで `FileSizeInfo` を取得し、同じハンドルを
+/// `with_open` に渡す。統合ハンドル経路が使えない場合は従来のフォールバックを
+/// 返し、第 2 要素を `None` にして呼び出し側に別ハンドル経路を使わせる。
+#[cfg(windows)]
+pub(crate) fn file_size_info_with_open<T>(
+    md: &Metadata,
+    path: &Path,
+    want_alloc: bool,
+    want_hardlink: bool,
+    want_identity: bool,
+    with_open: impl FnOnce(&FileSizeInfo, &mut OpenedMetadataFile) -> T,
+) -> (FileSizeInfo, Option<T>) {
+    if !want_alloc && !want_hardlink && !want_identity {
+        return (
+            FileSizeInfo {
+                alloc: md.len(),
+                alloc_exact: false,
+                hardlink: None,
+                id: None,
+            },
+            None,
+        );
+    }
+    if !merged_handle_disabled() {
+        if let Some(mut file) = open_metadata_file(path) {
+            if let Some(info) =
+                file_size_info_from_open(md, &mut file, want_alloc, want_hardlink, want_identity)
+            {
+                let value = with_open(&info, &mut file);
+                return (info, Some(value));
+            }
+        }
+    }
+    (
+        fallback_size_info(md, path, want_alloc, want_hardlink, want_identity),
+        None,
+    )
+}
+
+#[cfg(windows)]
 fn file_info_by_handle(path: &Path) -> Option<(u64, u64)> {
-    handle_file_info(path, false)
+    handle_file_info(path)
 }
 
 /// ハードリンクの重複排除用キー。リンク数 1 のファイルは None。
 #[cfg(windows)]
-fn hardlink_info_by_handle(path: &Path) -> Option<(u64, u64)> {
-    handle_file_info(path, true)
+fn hardlink_info_by_handle(path: &Path) -> Option<(u64, u128)> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    };
+    let wide = to_wide(path);
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        return None;
+    }
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
+    let volume = info.dwVolumeSerialNumber as u64;
+    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
+    let key = if ok == 0 || volume == 0 || index == 0 || info.nNumberOfLinks <= 1 {
+        None
+    } else if volume_fs_kind(handle, volume) == Some(LocalFsKind::Refs) {
+        file_id_128_from_handle(handle)
+            .ok()
+            .map(|id| (id.volume, id.index))
+    } else {
+        Some((volume, index as u128))
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    key
 }
 
 #[cfg(windows)]
-fn handle_file_info(path: &Path, hardlink_only: bool) -> Option<(u64, u64)> {
+fn handle_file_info(path: &Path) -> Option<(u64, u64)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -426,9 +586,6 @@ fn handle_file_info(path: &Path, hardlink_only: bool) -> Option<(u64, u64)> {
     if ok == 0 || info.dwVolumeSerialNumber == 0 {
         return None;
     }
-    if hardlink_only && info.nNumberOfLinks <= 1 {
-        return None;
-    }
     let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
     if index == 0 {
         return None;
@@ -442,8 +599,7 @@ fn handle_file_info(path: &Path, hardlink_only: bool) -> Option<(u64, u64)> {
 /// Windows は `path` を開いて `(volume serial, file index)` を返す。
 /// `link_like` が true のときはリンク先を辿らず、リンク自身の ID を返す。
 #[cfg(unix)]
-pub fn file_id(md: &Metadata, _path: &Path, _link_like: bool) -> Option<FileId> {
-    use std::os::unix::fs::MetadataExt;
+pub fn file_id<M: UnixMeta + ?Sized>(md: &M, _path: &Path, _link_like: bool) -> Option<FileId> {
     let (volume, index) = (md.dev(), md.ino());
     if volume == 0 || index == 0 {
         return None;
@@ -456,8 +612,8 @@ pub fn file_id(md: &Metadata, _path: &Path, _link_like: bool) -> Option<FileId> 
 /// 削除時は走査時に記録した取得源と同じ方法で再取得して照合する。
 /// 取得源が現在のプラットフォームで利用できない場合は `None` を返す。
 #[cfg(unix)]
-pub fn file_id_with_source(
-    md: &Metadata,
+pub fn file_id_with_source<M: UnixMeta + ?Sized>(
+    md: &M,
     path: &Path,
     link_like: bool,
     source: IdentitySource,
@@ -601,8 +757,7 @@ pub(crate) fn file_id_128_from_handle(
 /// ディレクトリが属するボリュームの識別子 (--one-file-system 用)。
 #[cfg(unix)]
 pub fn volume_of(path: &Path) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|md| md.dev())
+    std::fs::metadata(path).ok().map(|md| UnixMeta::dev(&md))
 }
 
 #[cfg(windows)]
@@ -612,8 +767,7 @@ pub fn volume_of(path: &Path) -> Option<u64> {
 
 /// ディレクトリ実体の識別キー (リンク追従時のループ検出用)。
 #[cfg(unix)]
-pub fn dir_key(md: &Metadata, _path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
+pub fn dir_key<M: UnixMeta + ?Sized>(md: &M, _path: &Path) -> Option<(u64, u64)> {
     Some((md.dev(), md.ino()))
 }
 
@@ -631,7 +785,7 @@ pub fn is_reparse_point(md: &Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_reparse_point(_md: &Metadata) -> bool {
+pub fn is_reparse_point<M: MetaKind + ?Sized>(_md: &M) -> bool {
     false
 }
 
@@ -666,17 +820,14 @@ impl FsInfo {
 
 /// メタデータからファイルシステムの識別子 (Unix の st_dev) を取り出す。
 /// 追加の stat は行わない。Windows では None。
-pub fn metadata_volume(md: &Metadata) -> Option<u64> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Some(md.dev())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = md;
-        None
-    }
+#[cfg(unix)]
+pub fn metadata_volume<M: UnixMeta + ?Sized>(md: &M) -> Option<u64> {
+    Some(md.dev())
+}
+
+#[cfg(not(unix))]
+pub fn metadata_volume(_md: &Metadata) -> Option<u64> {
+    None
 }
 
 /// Linux の mount ID。取得できない場合は `None`。
@@ -717,14 +868,13 @@ pub fn is_mount_point(path: &Path) -> bool {
     if let (Some(id), Some(parent_id)) = (mount_id(path), mount_id(parent)) {
         return id != parent_id;
     }
-    use std::os::unix::fs::MetadataExt;
     let Ok(md) = std::fs::metadata(path) else {
         return false;
     };
     let Ok(parent_md) = std::fs::metadata(parent) else {
         return false;
     };
-    md.dev() != parent_md.dev()
+    UnixMeta::dev(&md) != UnixMeta::dev(&parent_md)
 }
 
 /// Windows では削除前にマウントポイントを判定しない。
@@ -1194,7 +1344,7 @@ pub fn has_hidden_or_system_attribute(md: &Metadata) -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn has_hidden_or_system_attribute(_md: &Metadata) -> bool {
+pub fn has_hidden_or_system_attribute<M: MetaKind + ?Sized>(_md: &M) -> bool {
     false
 }
 
@@ -1219,18 +1369,13 @@ pub(crate) fn attributes_are_cloud_placeholder(attributes: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_cloud_placeholder(_md: &Metadata) -> bool {
+pub fn is_cloud_placeholder<M: MetaKind + ?Sized>(_md: &M) -> bool {
     false
 }
 
 /// mtime をエポック秒へ (取得できない場合は 0。JSON では null になる)。
-pub fn mtime_secs(md: &Metadata) -> i64 {
-    use std::time::UNIX_EPOCH;
-    md.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+pub fn mtime_secs<M: MetaKind + ?Sized>(md: &M) -> i64 {
+    md.mtime_secs()
 }
 
 // ---------------------------------------------------------------------------
@@ -1470,13 +1615,6 @@ pub(crate) fn volume_fs_kind(handle: HANDLE, volume: u64) -> Option<LocalFsKind>
         map.insert(volume, kind);
     }
     Some(kind)
-}
-
-/// ハンドルが NTFS ボリューム上のものかを判定する。結果はボリューム単位で
-/// キャッシュする。判定できない場合は None。
-#[cfg(windows)]
-pub(crate) fn is_ntfs_volume(handle: HANDLE, volume: u64) -> Option<bool> {
-    volume_fs_kind(handle, volume).map(LocalFsKind::is_ntfs)
 }
 
 /// FileCompressionInfo.CompressedFileSize による従来の割当サイズ。
@@ -1741,6 +1879,18 @@ pub fn filesystem_name(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn hardlink_key_uses_file_id_volume_and_index_for_refs() {
+        let id = FileId::new(0x1234_5678, 0xdead_beef, IdentitySource::WindowsFileId128);
+        assert_eq!(
+            select_hardlink_key(10, 20, true, Some(id)),
+            Some((0x1234_5678, 0xdead_beef))
+        );
+        assert_eq!(select_hardlink_key(10, 20, true, None), None);
+        assert_eq!(select_hardlink_key(10, 20, false, Some(id)), Some((10, 20)));
+    }
 
     #[test]
     fn hidden_names_are_dot_prefixed() {
@@ -2029,10 +2179,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn metadata_volume_matches_metadata_device() {
-        use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
         let md = std::fs::metadata(dir.path()).unwrap();
-        assert_eq!(metadata_volume(&md), Some(md.dev()));
+        assert_eq!(
+            metadata_volume(&md),
+            Some(std::os::unix::fs::MetadataExt::dev(&md))
+        );
     }
 }
 
@@ -2233,8 +2385,8 @@ mod win_real_env_tests {
         u64,
         u64,
         u64,
-        Option<(u64, u64)>,
-        Option<(u64, u64)>,
+        Option<(u64, u128)>,
+        Option<(u64, u128)>,
         bool,
     );
 

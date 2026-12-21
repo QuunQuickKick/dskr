@@ -6,7 +6,7 @@ overview and quick start, [DEVELOPMENT.md](https://github.com/QuunQuickKick/dskr
 for build and release, and [ACCURACY.md](ACCURACY.md) for how sizes are counted
 and how dskr differs from `du`.
 
-- Target version: 0.7.9
+- Target version: 0.7.10
 - Supported OS: Windows / macOS / Linux
 - `dskr --help` shows OS-specific descriptions and examples
 
@@ -488,6 +488,9 @@ characters and spreadsheet formulas. `incomplete` in JSON means some items could
 not be obtained; `errors_truncated` means the error list exceeded the limit
 (1,000) and was truncated. When `allocated_collected` is false, `allocated` is
 not the actual allocated size. `mtime` is `null` when it cannot be obtained.
+Generated timestamps shown in text / Markdown / HTML reports use the local
+timezone and the OS regional date/time format (independent of `--lang`); JSON
+`generated_at` remains UTC ISO-8601. TUI export filenames also use local time.
 For local roots, the JSON `volume` object and the text / Markdown / HTML reports
 show the filesystem name and volume capacity / available space when obtainable;
 `volume` is `null` for network paths. The TUI header shows the same summary
@@ -1003,17 +1006,17 @@ Linux packages are static musl binaries and do not depend on the glibc version.
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./dskr_0.7.9-1_amd64.deb
+sudo apt install ./dskr_0.7.10-1_amd64.deb
 
 # RHEL / Fedora / openSUSE
-sudo dnf install ./dskr-0.7.9-1.x86_64.rpm
+sudo dnf install ./dskr-0.7.10-1.x86_64.rpm
 ```
 
 Using the tar.gz:
 
 ```sh
-tar -xzf dskr-0.7.9-linux-x86_64.tar.gz
-cd dskr-0.7.9-linux-x86_64
+tar -xzf dskr-0.7.10-linux-x86_64.tar.gz
+cd dskr-0.7.10-linux-x86_64
 ./dskr --version
 ```
 
@@ -1032,8 +1035,8 @@ macOS packages are universal2 tar.gz files containing both Apple Silicon and
 Intel binaries.
 
 ```sh
-tar -xzf dskr-0.7.9-macos-universal2.tar.gz
-cd dskr-0.7.9-macos-universal2
+tar -xzf dskr-0.7.10-macos-universal2.tar.gz
+cd dskr-0.7.10-macos-universal2
 xattr -d com.apple.quarantine ./dskr   # if downloaded with a browser
 ./dskr --version
 ```

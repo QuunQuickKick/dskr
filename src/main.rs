@@ -589,7 +589,7 @@ fn write_output_target(
                 source: dskr::oserror::OsError::from_io(&e),
             })
         })?;
-        let mut w = std::io::BufWriter::new(file);
+        let mut w = std::io::BufWriter::with_capacity(64 * 1024, file);
         output::write_output(&mut w, outcome, meta, opts).map_err(|e| {
             StartupError::Output(dskr::startup::OutputError::WriteFailed {
                 path: p.display().to_string(),
@@ -607,7 +607,7 @@ fn write_output_target(
         Ok(())
     } else {
         let stdout = std::io::stdout();
-        let mut w = std::io::BufWriter::new(stdout.lock());
+        let mut w = std::io::BufWriter::with_capacity(64 * 1024, stdout.lock());
         match output::write_output(&mut w, outcome, meta, opts) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),

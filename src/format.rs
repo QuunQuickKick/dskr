@@ -105,6 +105,39 @@ impl SizeFormat {
         }
     }
 
+    /// `format` と同じ表記を既存の `String` へ追記する。
+    ///
+    /// ツリー描画のように行ごとに呼ばれる経路で一時 `String` の確保を避ける。
+    pub(crate) fn push_to(&self, bytes: u64, out: &mut String) {
+        use std::fmt::Write as _;
+
+        match self.display {
+            UnitDisplay::Auto => {
+                let base = self.system.base();
+                let mut value = bytes as f64;
+                let mut exponent = 0u8;
+                while value >= base && exponent < 6 {
+                    value /= base;
+                    exponent += 1;
+                }
+                if exponent == 0 {
+                    let _ = write!(out, "{bytes} B");
+                } else {
+                    let _ = write!(out, "{value:.1} {}", self.system.prefix(exponent));
+                }
+            }
+            UnitDisplay::Fixed(0) => {
+                push_human_count(out, bytes);
+                out.push_str(" B");
+            }
+            UnitDisplay::Fixed(n) => {
+                let base = self.system.base();
+                let value = bytes as f64 / base.powi(n as i32);
+                let _ = write!(out, "{value:.1} {}", self.system.prefix(n));
+            }
+        }
+    }
+
     /// 表示単位そのもののラベル (自動 / B / KiB / ...)。
     pub fn display_label(&self) -> String {
         match self.display {
@@ -138,16 +171,46 @@ impl SizeFormat {
 }
 
 pub fn human_count(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    let bytes = s.as_bytes();
-    for (i, b) in bytes.iter().enumerate() {
+    let mut out = String::with_capacity(20);
+    push_human_count(&mut out, n);
+    out
+}
+
+pub(crate) fn push_u64(out: &mut String, mut n: u64) {
+    if n == 0 {
+        out.push('0');
+        return;
+    }
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    while n > 0 {
+        pos -= 1;
+        digits[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    // SAFETY: digits は ASCII の数字だけ。
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&digits[pos..]) });
+}
+
+pub(crate) fn push_human_count(out: &mut String, n: u64) {
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    let mut value = n;
+    loop {
+        pos -= 1;
+        digits[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let bytes = &digits[pos..];
+    for (i, &byte) in bytes.iter().enumerate() {
         if i > 0 && (bytes.len() - i) % 3 == 0 {
             out.push(',');
         }
-        out.push(*b as char);
+        out.push(byte as char);
     }
-    out
 }
 
 /// "10M" / "512" / "2g" のような文字列をバイト数へ変換する。
@@ -201,6 +264,18 @@ pub(crate) fn ellipsis(max: usize) -> &'static str {
 /// 併せて双方向制御文字 (RTL 上書き等) を除去し、表示偽装を防ぐ。
 pub fn sanitize_display(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
+    push_sanitized_display(&mut out, s);
+    out
+}
+
+/// `sanitize_display` と同じ無害化を既存の `String` へ追記する。
+pub(crate) fn push_sanitized_display(out: &mut String, s: &str) {
+    // 通常のファイル名・パスは印字可能 ASCII だけなので、制御文字も
+    // 双方向制御文字も含まないことを確認してまとめて追記する。
+    if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        out.push_str(s);
+        return;
+    }
     for c in s.chars() {
         // Unicode の行区切り (U+2028/U+2029) は端末によって改行として
         // 描画され、TUI の行構造を壊すため制御文字と同じ扱いにする。
@@ -214,7 +289,28 @@ pub fn sanitize_display(s: &str) -> String {
         }
         out.push(c);
     }
-    out
+}
+
+/// `OsStr` を lossy 文字列として追記する。ASCII なら検証を省略する。
+pub(crate) fn push_os_str_lossy(out: &mut String, s: &std::ffi::OsStr) {
+    let bytes = s.as_encoded_bytes();
+    if bytes.is_ascii() {
+        // SAFETY: ASCII バイト列は UTF-8 として妥当。
+        out.push_str(unsafe { std::str::from_utf8_unchecked(bytes) });
+    } else {
+        out.push_str(&s.to_string_lossy());
+    }
+}
+
+/// `sanitize_display` と同じ無害化を `OsStr` から既存の `String` へ追記する。
+pub(crate) fn push_sanitized_os_str(out: &mut String, s: &std::ffi::OsStr) {
+    let bytes = s.as_encoded_bytes();
+    if bytes.iter().all(|b| (0x20..0x7f).contains(b)) {
+        // SAFETY: 印字可能 ASCII だけなので UTF-8 として妥当。
+        out.push_str(unsafe { std::str::from_utf8_unchecked(bytes) });
+        return;
+    }
+    push_sanitized_display(out, &s.to_string_lossy());
 }
 
 fn is_bidi_control(c: char) -> bool {
@@ -236,6 +332,74 @@ mod tests {
         assert_eq!(human_size(1536), "1.5 KiB");
         assert_eq!(human_size(1024 * 1024 * 1024), "1.0 GiB");
         assert_eq!(human_size(u64::MAX), "16.0 EiB");
+    }
+
+    #[test]
+    fn push_u64_matches_formatting() {
+        for value in [0, 1, 9, 10, 99, 100, 1234567890, u64::MAX] {
+            let mut out = String::new();
+            push_u64(&mut out, value);
+            assert_eq!(out, format!("{value}"));
+        }
+    }
+
+    #[test]
+    fn os_str_lossy_matches_std() {
+        for case in ["plain/path.txt", "a\tb\n", "日本語.txt"] {
+            let mut out = String::new();
+            push_os_str_lossy(&mut out, std::ffi::OsStr::new(case));
+            assert_eq!(out, case, "{case:?}");
+        }
+    }
+
+    #[test]
+    fn os_str_sanitization_matches_display() {
+        for case in [
+            "plain/path.txt",
+            "a\tb\u{1b}c",
+            "日本語.txt",
+            "ab\u{202E}cd",
+        ] {
+            let mut out = String::new();
+            push_sanitized_os_str(&mut out, std::ffi::OsStr::new(case));
+            assert_eq!(out, sanitize_display(case), "{case:?}");
+        }
+    }
+
+    #[test]
+    fn push_to_matches_format() {
+        use std::fmt::Write as _;
+
+        let formats = [
+            SizeFormat::default(),
+            SizeFormat {
+                system: UnitSystem::Si,
+                display: UnitDisplay::Auto,
+            },
+            SizeFormat {
+                system: UnitSystem::Iec,
+                display: UnitDisplay::Fixed(0),
+            },
+            SizeFormat {
+                system: UnitSystem::Si,
+                display: UnitDisplay::Fixed(2),
+            },
+            SizeFormat {
+                system: UnitSystem::Iec,
+                display: UnitDisplay::Fixed(6),
+            },
+        ];
+        for format in formats {
+            for bytes in [0, 1, 999, 1000, 1023, 1024, 1536, 1 << 20, u64::MAX] {
+                let mut actual = String::new();
+                actual.push('x');
+                format.push_to(bytes, &mut actual);
+                assert_eq!(&actual[1..], format.format(bytes), "{format:?} {bytes}");
+                let mut count = String::new();
+                let _ = write!(count, "{}", format.format(bytes));
+                assert_eq!(count, format.format(bytes));
+            }
+        }
     }
 
     #[test]

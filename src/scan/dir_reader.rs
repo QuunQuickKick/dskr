@@ -1,16 +1,26 @@
 //! ディレクトリ列挙の薄い抽象。
 //!
 //! Linux では `getdents64` を直接使い、64 KiB のバッファを再利用する。
-//! macOS / Windows は従来どおり `std::fs::read_dir` を使う。
+//! Windows はローカル NTFS / ReFS / exFAT / FAT32 でハンドルベースの
+//! ネイティブ列挙を使い、それ以外は `std::fs::read_dir` を使う。
 //!
-//! Linux musl では名前を getdents64 バッファから借用する。呼び出し側は
+//! Linux では名前を getdents64 バッファから借用する。呼び出し側は
 //! 次のエントリを読む前に、必要な名前を worker-local arena へコピーする。
 
 use std::borrow::Cow;
+#[cfg(target_os = "linux")]
+use std::ffi::CStr;
 use std::ffi::OsStr;
-use std::fs::{self, Metadata};
+#[cfg(not(target_os = "linux"))]
+use std::fs;
 use std::io;
+#[cfg(target_os = "linux")]
+use std::os::fd::RawFd;
 use std::path::Path;
+
+use super::meta::{EntryMetadata, MetaKind};
+#[cfg(windows)]
+use crate::scan::platform::LocalFsKind;
 
 /// ディレクトリエントリの種別。
 ///
@@ -41,16 +51,19 @@ impl EntryKind {
 
 /// 1 件分のディレクトリエントリ。
 ///
-/// Linux musl では getdents64 バッファを借用し、Windows の高速経路では
+/// Linux では getdents64 バッファを借用し、Windows の高速経路では
 /// ネイティブ列挙の情報を所有する。それ以外は std の `DirEntry` を使う。
 pub(crate) struct DirEntryItem<'a> {
     name: Cow<'a, OsStr>,
     kind: EntryKind,
+    #[cfg(target_os = "linux")]
+    c_name: &'a CStr,
+    #[cfg(target_os = "linux")]
+    dir_fd: RawFd,
     #[cfg(windows)]
     native: Option<windows::NativeEntry>,
     /// std 経路では `DirEntry::metadata()` をそのまま使う。
-    /// Linux musl の getdents64 経路では子パスから `symlink_metadata` を呼ぶ。
-    #[cfg(not(all(target_os = "linux", target_env = "musl")))]
+    #[cfg(not(target_os = "linux"))]
     std_entry: Option<fs::DirEntry>,
 }
 
@@ -76,12 +89,31 @@ impl<'a> DirEntryItem<'a> {
         self.native.as_ref()
     }
 
-    pub(crate) fn metadata(&self, path: &Path) -> io::Result<Metadata> {
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
+    pub(crate) fn metadata(&self, path: &Path) -> io::Result<EntryMetadata> {
+        #[cfg(target_os = "linux")]
         {
-            fs::symlink_metadata(path)
+            let _ = path;
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            loop {
+                let rc = unsafe {
+                    libc::fstatat(
+                        self.dir_fd,
+                        self.c_name.as_ptr(),
+                        &mut st,
+                        libc::AT_SYMLINK_NOFOLLOW,
+                    )
+                };
+                if rc == 0 {
+                    return Ok(EntryMetadata::from_stat(&st));
+                }
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(e);
+            }
         }
-        #[cfg(not(all(target_os = "linux", target_env = "musl")))]
+        #[cfg(not(target_os = "linux"))]
         {
             #[cfg(windows)]
             if self.native.is_some() {
@@ -98,11 +130,16 @@ impl<'a> DirEntryItem<'a> {
         }
     }
 
-    #[cfg(all(target_os = "linux", target_env = "musl"))]
-    fn from_borrowed(name: &'a OsStr, kind: EntryKind) -> Self {
+    #[cfg(target_os = "linux")]
+    fn from_linux(name_c: &'a CStr, kind: EntryKind, dir_fd: RawFd) -> Self {
+        // SAFETY: `name_c` は getdents64 が返した名前の NUL 終端バイト列で、
+        // `OsStr::as_encoded_bytes()` と同じ表現として扱える。
+        let name = unsafe { OsStr::from_encoded_bytes_unchecked(name_c.to_bytes()) };
         Self {
             name: Cow::Borrowed(name),
             kind,
+            c_name: name_c,
+            dir_fd,
         }
     }
 
@@ -119,51 +156,56 @@ impl<'a> DirEntryItem<'a> {
 
 /// ディレクトリ列挙のイテレータ。
 ///
-/// Linux musl ではワーカーごとに再利用する `getdents64` バッファを借りる。
-/// Windows ではローカル NTFS のとき `NativeDirReader` を使い、それ以外は
-/// std の `read_dir` を使う。glibc / macOS は std の `read_dir` を使う。
+/// Linux ではワーカーごとに再利用する `getdents64` バッファを借りる。
+/// Windows ではローカル NTFS / ReFS / exFAT / FAT32 のとき
+/// `NativeDirReader` を使い、それ以外は std の `read_dir` を使う。
+/// macOS は std の `read_dir` を使う。
 #[cfg(windows)]
 enum WindowsInner<'a> {
     Native(windows::NativeDirReader<'a>),
     Std(Box<fs::ReadDir>),
 }
 
-#[cfg(all(target_os = "linux", target_env = "musl"))]
+#[cfg(target_os = "linux")]
 type Inner<'a> = linux::LinuxDirReader<'a>;
-#[cfg(all(not(windows), not(all(target_os = "linux", target_env = "musl"))))]
+#[cfg(all(not(windows), not(target_os = "linux")))]
 type Inner<'a> = fs::ReadDir;
 #[cfg(windows)]
 type Inner<'a> = WindowsInner<'a>;
 
 pub(crate) struct DirReader<'a> {
     inner: Inner<'a>,
-    /// macOS / Linux glibc では `Inner` が lifetime を使わないため、
+    /// macOS / Linux 以外の std 経路では `Inner` が lifetime を使わないため、
     /// `DirReader<'a>` の lifetime を保持する。
-    #[cfg(all(not(windows), not(all(target_os = "linux", target_env = "musl"))))]
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     _buf: std::marker::PhantomData<&'a mut Vec<u8>>,
 }
 
 impl<'a> DirReader<'a> {
     #[cfg(not(windows))]
     pub(crate) fn open(path: &Path, buf: &'a mut Vec<u8>) -> io::Result<Self> {
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
+        #[cfg(target_os = "linux")]
         {
             Ok(Self {
                 inner: linux::LinuxDirReader::open(path, buf)?,
             })
         }
-        #[cfg(not(all(target_os = "linux", target_env = "musl")))]
+        #[cfg(not(target_os = "linux"))]
         {
             let _ = buf;
             Ok(Self {
                 inner: fs::read_dir(path)?,
-                #[cfg(not(all(target_os = "linux", target_env = "musl")))]
                 _buf: std::marker::PhantomData,
             })
         }
     }
 
-    /// Windows のローカル NTFS 高速経路。最初の問い合わせまで済ませる。
+    /// Windows のローカル NTFS / ReFS / exFAT / FAT32 高速経路。
+    /// 最初の問い合わせまで済ませる。
+    ///
+    /// ReFS は `FILE_ID_EXTD_DIR_INFO` から 128-bit FileId を取得するため、
+    /// 削除用 ID の収集時もネイティブ経路を使える。exFAT / FAT32 は
+    /// 64-bit file index を削除に使う。
     #[cfg(windows)]
     pub(crate) fn open_native(path: &Path, buf: &'a mut Vec<u64>) -> io::Result<Self> {
         let mut reader = match windows::NativeDirReader::open(path, buf) {
@@ -175,10 +217,14 @@ impl<'a> DirReader<'a> {
             }
             Err(e) => return Err(e),
         };
-        if reader.is_ntfs() != Some(true) {
+        let supported = matches!(
+            reader.fs_kind(),
+            Some(LocalFsKind::Ntfs | LocalFsKind::Refs | LocalFsKind::ExFat | LocalFsKind::Fat32)
+        );
+        if !supported {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "directory is not on a local NTFS volume",
+                "directory is not on a supported local NTFS/ReFS/exFAT/FAT32 volume",
             ));
         }
         match reader.start() {
@@ -226,13 +272,14 @@ impl<'a> DirReader<'a> {
                 }
             }
         }
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
+        #[cfg(target_os = "linux")]
         {
-            self.inner
-                .next()
-                .map(|result| result.map(|(name, kind)| DirEntryItem::from_borrowed(name, kind)))
+            let dir_fd = self.inner.dir_fd();
+            self.inner.next().map(|result| {
+                result.map(|(name_c, kind)| DirEntryItem::from_linux(name_c, kind, dir_fd))
+            })
         }
-        #[cfg(all(not(windows), not(all(target_os = "linux", target_env = "musl"))))]
+        #[cfg(all(not(windows), not(target_os = "linux")))]
         {
             let entry = match self.inner.next()? {
                 Ok(entry) => entry,
@@ -252,7 +299,7 @@ impl<'a> DirReader<'a> {
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "musl")))]
+#[cfg(not(target_os = "linux"))]
 impl EntryKind {
     fn from_file_type(ft: fs::FileType) -> Self {
         if ft.is_dir() {
@@ -269,23 +316,15 @@ impl EntryKind {
 
 impl EntryKind {
     /// metadata から種別を確定する (`DT_UNKNOWN` の fallback 用)。
-    pub(crate) fn from_metadata(md: &Metadata) -> Self {
-        #[cfg(not(all(target_os = "linux", target_env = "musl")))]
-        {
-            Self::from_file_type(md.file_type())
-        }
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
-        {
-            let ft = md.file_type();
-            if ft.is_dir() {
-                Self::Dir
-            } else if ft.is_file() {
-                Self::File
-            } else if ft.is_symlink() {
-                Self::Symlink
-            } else {
-                Self::Other
-            }
+    pub(crate) fn from_metadata<M: MetaKind + ?Sized>(md: &M) -> Self {
+        if md.is_dir() {
+            Self::Dir
+        } else if md.is_file() {
+            Self::File
+        } else if md.is_symlink() {
+            Self::Symlink
+        } else {
+            Self::Other
         }
     }
 }
@@ -299,8 +338,9 @@ impl EntryKind {
 #[cfg(windows)]
 mod windows {
     use super::EntryKind;
-    use crate::scan::platform;
-    use std::ffi::OsString;
+    use crate::scan::node::IdentitySource;
+    use crate::scan::platform::{self, LocalFsKind};
+    use std::ffi::{OsStr, OsString};
     use std::io;
     use std::os::windows::ffi::OsStringExt;
     use std::path::Path;
@@ -309,29 +349,88 @@ mod windows {
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
-        GetFileInformationByHandle, GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
+        FileIdExtdDirectoryInfo, FileIdExtdDirectoryRestartInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_ID_BOTH_DIR_INFO, FILE_ID_EXTD_DIR_INFO, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
         FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
+
+    /// インラインバッファに格納する ASCII 名の最大バイト数。
+    const INLINE_NAME_MAX: usize = 23;
+
+    /// ディレクトリ列挙で得たファイル名。
+    ///
+    /// NTFS の短い ASCII 名 (一般的なファイル名) はヒープ確保を避けて
+    /// インラインに WTF-8 (ASCII) で保持する。それ以外は `OsString` に
+    /// フォールバックする。
+    #[derive(Debug)]
+    pub(crate) enum NativeName {
+        Inline {
+            len: u8,
+            bytes: [u8; INLINE_NAME_MAX],
+        },
+        Heap(OsString),
+    }
+
+    impl NativeName {
+        fn from_wide(wide: &[u16]) -> Self {
+            if wide.len() <= INLINE_NAME_MAX && wide.iter().all(|&unit| unit < 0x80) {
+                let mut bytes = [0u8; INLINE_NAME_MAX];
+                for (dst, &src) in bytes.iter_mut().zip(wide) {
+                    *dst = src as u8;
+                }
+                NativeName::Inline {
+                    len: wide.len() as u8,
+                    bytes,
+                }
+            } else {
+                NativeName::Heap(OsString::from_wide(wide))
+            }
+        }
+
+        pub(crate) fn as_os_str(&self) -> &OsStr {
+            match self {
+                NativeName::Inline { len, bytes } => {
+                    let bytes = &bytes[..*len as usize];
+                    // SAFETY: ASCII のみを格納しており WTF-8 として妥当。
+                    unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+                }
+                NativeName::Heap(name) => name.as_os_str(),
+            }
+        }
+    }
 
     /// 名前・属性・サイズ・時刻・FileId を 1 件分保持する。
     #[derive(Debug)]
     pub(crate) struct NativeEntry {
-        pub name: OsString,
+        pub name: NativeName,
         pub kind: EntryKind,
         pub attributes: u32,
         pub logical_size: u64,
-        /// クラスタ丸めを含む標準の割当サイズ。Phase 1 では未使用。
-        #[allow(dead_code)]
+        /// クラスタ丸めを含む標準の割当サイズ。
         pub allocation_size: u64,
         pub mtime: i64,
         pub volume: u64,
-        pub file_id: u64,
+        /// ReFS は 128-bit FileId、その他は 64-bit file index を u128 に格納する。
+        pub file_id: u128,
+        pub file_id_source: IdentitySource,
+        /// NTFS 以外の対応 FS (ReFS / exFAT / FAT32) では列挙時の実割当サイズを使う。
+        pub uses_enumerated_allocation: bool,
     }
 
     impl NativeEntry {
         pub(crate) fn is_reparse(&self) -> bool {
             self.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        }
+
+        /// ディスク占有量。NTFS の従来高速経路は論理サイズを維持し、
+        /// ReFS / exFAT / FAT32 はクラスタ丸めを含む実割当サイズを使う。
+        pub(crate) fn allocated_size(&self) -> u64 {
+            if self.uses_enumerated_allocation {
+                self.allocation_size
+            } else {
+                self.logical_size
+            }
         }
     }
 
@@ -340,6 +439,8 @@ mod windows {
 
     /// `FILE_ID_BOTH_DIR_INFO` の固定ヘッダ長 (FileName の先頭まで)。
     const HEADER_LEN: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
+    /// `FILE_ID_EXTD_DIR_INFO` の固定ヘッダ長 (FileName の先頭まで)。
+    const EXTD_HEADER_LEN: usize = std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, FileName);
 
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -378,14 +479,25 @@ mod windows {
         logical_size: u64,
         allocation_size: u64,
         mtime: i64,
-        file_id: u64,
+        /// ReFS は 128-bit FileId、その他は 64-bit file index (u128 に格納)。
+        file_id: u128,
     }
 
-    /// バッファの `offset` から 1 レコードを解析する。
+    /// バッファの `offset` から `FILE_ID_BOTH_DIR_INFO` 1 レコードを解析する。
     ///
     /// `offset == buf.len()` は「このバッファにレコードが残っていない」を表す。
     /// それ以外の範囲外・不整合は `InvalidData` として返す。
+    #[cfg_attr(not(test), allow(dead_code))]
     fn parse_record(buf: &[u8], offset: usize) -> io::Result<Option<Record<'_>>> {
+        parse_record_with(buf, offset, false)
+    }
+
+    /// `FILE_ID_BOTH_DIR_INFO` / `FILE_ID_EXTD_DIR_INFO` を解析する。
+    ///
+    /// `extd == true` のとき `FILE_ID_EXTD_DIR_INFO` (ReFS の 128-bit FileId) を
+    /// 読み取る。共通フィールドのオフセットは同じで、ヘッダ長と FileId の位置が
+    /// 異なる。
+    fn parse_record_with(buf: &[u8], offset: usize, extd: bool) -> io::Result<Option<Record<'_>>> {
         if offset == buf.len() {
             return Ok(None);
         }
@@ -395,36 +507,68 @@ mod windows {
         if offset % 8 != 0 {
             return Err(invalid_data("directory record is not 8-byte aligned"));
         }
-        if buf.len() - offset < HEADER_LEN {
+        let (header_len, record_min_len) = if extd {
+            (
+                EXTD_HEADER_LEN,
+                std::mem::size_of::<FILE_ID_EXTD_DIR_INFO>(),
+            )
+        } else {
+            (HEADER_LEN, std::mem::size_of::<FILE_ID_BOTH_DIR_INFO>())
+        };
+        if buf.len() - offset < record_min_len {
             return Err(invalid_data("directory record header is truncated"));
         }
 
-        // SAFETY: offset は 8 byte 整列で、HEADER_LEN 以上の領域がある。
-        // `FILE_ID_BOTH_DIR_INFO` は i64 を含むため 8 byte 整列が必要で、
-        // 呼び出し側のバッファは Vec<u64> で整列を保証している。
-        let info = unsafe { &*(buf.as_ptr().add(offset) as *const FILE_ID_BOTH_DIR_INFO) };
+        // SAFETY: offset は 8 byte 整列で、header_len 以上の領域がある。
+        // 各構造体は i64 を含むため 8 byte 整列が必要で、呼び出し側の
+        // バッファは Vec<u64> で整列を保証している。
+        let (next_raw, name_len, attributes, logical_size, allocation_size, mtime, file_id) =
+            if extd {
+                let info = unsafe { &*(buf.as_ptr().add(offset) as *const FILE_ID_EXTD_DIR_INFO) };
+                (
+                    info.NextEntryOffset,
+                    info.FileNameLength as usize,
+                    info.FileAttributes,
+                    info.EndOfFile,
+                    info.AllocationSize,
+                    filetime_to_unix_secs(info.LastWriteTime),
+                    u128::from_le_bytes(info.FileId.Identifier),
+                )
+            } else {
+                let info = unsafe { &*(buf.as_ptr().add(offset) as *const FILE_ID_BOTH_DIR_INFO) };
+                (
+                    info.NextEntryOffset,
+                    info.FileNameLength as usize,
+                    info.FileAttributes,
+                    info.EndOfFile,
+                    info.AllocationSize,
+                    filetime_to_unix_secs(info.LastWriteTime),
+                    // FileId は符号付き数値ではなく 64 bit の識別値。上位ビットが
+                    // 立つ値もそのまま保持する。
+                    info.FileId as u64 as u128,
+                )
+            };
 
-        let name_len = info.FileNameLength as usize;
         if name_len == 0 || name_len % 2 != 0 {
             return Err(invalid_data("directory entry name length is invalid"));
         }
-        if info.EndOfFile < 0 || info.AllocationSize < 0 {
+        if logical_size < 0 || allocation_size < 0 {
             return Err(invalid_data("directory entry has a negative size"));
         }
 
-        let name_offset = offset + HEADER_LEN;
+        let name_offset = offset + header_len;
         let name_end = name_offset
             .checked_add(name_len)
             .ok_or_else(|| invalid_data("directory entry name length overflows"))?;
 
-        let next = info.NextEntryOffset as usize;
+        let next = next_raw as usize;
         let end = if next == 0 {
             buf.len()
         } else {
             if next % 8 != 0 {
                 return Err(invalid_data("next directory record is not 8-byte aligned"));
             }
-            if next < HEADER_LEN + name_len {
+            if next < header_len + name_len {
                 return Err(invalid_data("next directory record overlaps the name"));
             }
             let next_offset = offset
@@ -435,7 +579,7 @@ mod windows {
             }
             // バッファ末尾ちょうどを指す場合は、このバッファに次のレコードが
             // ないだけなので、次の問い合わせへ進む。
-            if next_offset < buf.len() && buf.len() - next_offset < HEADER_LEN {
+            if next_offset < buf.len() && buf.len() - next_offset < record_min_len {
                 return Err(invalid_data("next directory record header is truncated"));
             }
             next_offset
@@ -451,13 +595,11 @@ mod windows {
         Ok(Some(Record {
             next_offset: next,
             name,
-            attributes: info.FileAttributes,
-            logical_size: info.EndOfFile as u64,
-            allocation_size: info.AllocationSize as u64,
-            mtime: filetime_to_unix_secs(info.LastWriteTime),
-            // FileId は符号付き数値ではなく 64 bit の識別値。上位ビットが
-            // 立つ値もそのまま保持する。
-            file_id: info.FileId as u64,
+            attributes,
+            logical_size: logical_size as u64,
+            allocation_size: allocation_size as u64,
+            mtime,
+            file_id,
         }))
     }
 
@@ -468,6 +610,12 @@ mod windows {
     pub(crate) struct NativeDirReader<'a> {
         handle: HANDLE,
         volume: u64,
+        fs_kind: Option<LocalFsKind>,
+        /// ReFS では `FILE_ID_EXTD_DIR_INFO` を使って 128-bit FileId を得る。
+        use_extd: bool,
+        /// ReFS の `FILE_ID_INFO.VolumeSerialNumber`。128-bit FileId の
+        /// volume として削除検証・ハードリンクキーに使う。
+        file_id_volume: u64,
         #[cfg_attr(not(test), allow(dead_code))]
         dir_file_id: u64,
         buffer: &'a mut Vec<u64>,
@@ -521,9 +669,30 @@ mod windows {
                 ));
             }
             let dir_file_id = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
+            let volume = info.dwVolumeSerialNumber as u64;
+            let fs_kind = platform::volume_fs_kind(handle, volume);
+            let (use_extd, file_id_volume) = if fs_kind == Some(LocalFsKind::Refs) {
+                match platform::file_id_128_from_handle(handle) {
+                    Ok(id) => (true, id.volume),
+                    Err(code) => {
+                        unsafe {
+                            let _ = CloseHandle(handle);
+                        }
+                        return Err(io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            format!("ReFS file id is unavailable: {code}"),
+                        ));
+                    }
+                }
+            } else {
+                (false, 0)
+            };
             Ok(Self {
                 handle,
-                volume: info.dwVolumeSerialNumber as u64,
+                volume,
+                fs_kind,
+                use_extd,
+                file_id_volume,
                 dir_file_id,
                 buffer,
                 pos: 0,
@@ -543,9 +712,9 @@ mod windows {
             self.dir_file_id
         }
 
-        /// ディレクトリが NTFS 上か。判定できない場合は None。
-        pub(crate) fn is_ntfs(&self) -> Option<bool> {
-            platform::is_ntfs_volume(self.handle, self.volume)
+        /// ボリュームのローカル FS 種別。判定できない場合は None。
+        pub(crate) fn fs_kind(&self) -> Option<LocalFsKind> {
+            self.fs_kind
         }
 
         /// 最初の問い合わせを行う。API 非対応はここで判明する。
@@ -567,13 +736,14 @@ mod windows {
                                 self.buffer.len() * std::mem::size_of::<u64>(),
                             )
                         };
-                        parse_record(&buf[..len], self.pos)
+                        parse_record_with(&buf[..len], self.pos, self.use_extd)
                     };
                     match parsed {
                         Ok(Some(record)) => {
                             let next = record.next_offset;
-                            // FileIdBothDirectoryInfo は "." と ".." も返す。
-                            // std::fs::read_dir と同じ列挙結果にするため除外する。
+                            // FileIdBothDirectoryInfo / FileIdExtdDirectoryInfo は
+                            // "." と ".." も返す。std::fs::read_dir と同じ列挙結果に
+                            // するため除外する。
                             let is_dot = (record.name.len() == 1 && record.name[0] == b'.' as u16)
                                 || (record.name.len() == 2
                                     && record.name[0] == b'.' as u16
@@ -587,14 +757,29 @@ mod windows {
                                 EntryKind::File
                             };
                             let entry = NativeEntry {
-                                name: OsString::from_wide(record.name),
+                                name: NativeName::from_wide(record.name),
                                 kind,
                                 attributes: record.attributes,
                                 logical_size: record.logical_size,
                                 allocation_size: record.allocation_size,
                                 mtime: record.mtime,
-                                volume: self.volume,
+                                volume: if self.use_extd {
+                                    self.file_id_volume
+                                } else {
+                                    self.volume
+                                },
                                 file_id: record.file_id,
+                                file_id_source: if self.use_extd {
+                                    IdentitySource::WindowsFileId128
+                                } else {
+                                    IdentitySource::WindowsFileIndex64
+                                },
+                                uses_enumerated_allocation: matches!(
+                                    self.fs_kind,
+                                    Some(
+                                        LocalFsKind::Refs | LocalFsKind::ExFat | LocalFsKind::Fat32
+                                    )
+                                ),
                             };
                             self.pos = if next == 0 { self.len } else { self.pos + next };
                             if is_dot {
@@ -640,10 +825,11 @@ mod windows {
                     "buffer is empty",
                 ));
             }
-            let class = if self.started {
-                FileIdBothDirectoryInfo
-            } else {
-                FileIdBothDirectoryRestartInfo
+            let class = match (self.use_extd, self.started) {
+                (true, true) => FileIdExtdDirectoryInfo,
+                (true, false) => FileIdExtdDirectoryRestartInfo,
+                (false, true) => FileIdBothDirectoryInfo,
+                (false, false) => FileIdBothDirectoryRestartInfo,
             };
             // SAFETY: buffer は 8 byte 整列で、bytes 分書き込み可能。
             let ok = unsafe {
@@ -722,17 +908,43 @@ mod windows {
         }
 
         #[test]
+        fn native_name_uses_inline_for_short_ascii_and_falls_back_to_heap() {
+            let short: Vec<u16> = "short.txt".encode_utf16().collect();
+            let name = NativeName::from_wide(&short);
+            assert!(matches!(name, NativeName::Inline { .. }));
+            assert_eq!(name.as_os_str(), OsStr::new("short.txt"));
+
+            let boundary: Vec<u16> = vec![b'a' as u16; INLINE_NAME_MAX];
+            assert!(matches!(
+                NativeName::from_wide(&boundary),
+                NativeName::Inline { .. }
+            ));
+
+            let too_long: Vec<u16> = vec![b'a' as u16; INLINE_NAME_MAX + 1];
+            assert!(matches!(
+                NativeName::from_wide(&too_long),
+                NativeName::Heap(_)
+            ));
+
+            let non_ascii: Vec<u16> = "日本語.txt".encode_utf16().collect();
+            let name = NativeName::from_wide(&non_ascii);
+            assert!(matches!(name, NativeName::Heap(_)));
+            assert_eq!(name.as_os_str(), OsStr::new("日本語.txt"));
+        }
+
+        #[test]
         fn native_reader_matches_std_metadata() {
             let dir = tempfile::tempdir().unwrap();
             fs::write(dir.path().join("empty"), b"").unwrap();
             fs::write(dir.path().join("small"), b"x").unwrap();
             fs::write(dir.path().join("fivek"), vec![0u8; 5000]).unwrap();
+            fs::write(dir.path().join("日本語.txt"), b"z").unwrap();
             fs::create_dir(dir.path().join("subdir")).unwrap();
             let long = "x".repeat(200);
             fs::write(dir.path().join(&long), b"y").unwrap();
 
             let entries = read_all(dir.path(), 0);
-            assert_eq!(entries.len(), 5);
+            assert_eq!(entries.len(), 6);
 
             let root_id_64 = platform::file_id_with_source(
                 &fs::symlink_metadata(dir.path()).unwrap(),
@@ -748,19 +960,14 @@ mod windows {
             drop(reader);
 
             for entry in entries {
+                let entry_name = entry.name.as_os_str();
                 assert!(!entry.is_reparse());
-                let path = dir.path().join(&entry.name);
+                let path = dir.path().join(entry_name);
                 let md = fs::symlink_metadata(&path).unwrap();
-                assert_eq!(
-                    entry.logical_size,
-                    md.len(),
-                    "logical size: {:?}",
-                    entry.name
-                );
+                assert_eq!(entry.logical_size, md.len(), "logical size: {entry_name:?}");
                 assert!(
                     entry.allocation_size >= entry.logical_size,
-                    "allocation size: {:?}",
-                    entry.name
+                    "allocation size: {entry_name:?}"
                 );
                 if entry.logical_size == 0 {
                     assert_eq!(entry.allocation_size, 0, "empty file allocation");
@@ -768,25 +975,18 @@ mod windows {
                 assert_eq!(
                     entry.mtime,
                     platform::mtime_secs(&md),
-                    "mtime: {:?}",
-                    entry.name
+                    "mtime: {entry_name:?}"
                 );
                 assert_eq!(
                     entry.kind,
                     EntryKind::from_metadata(&md),
-                    "kind: {:?}",
-                    entry.name
+                    "kind: {entry_name:?}"
                 );
-                let id = platform::file_id_with_source(
-                    &md,
-                    &path,
-                    false,
-                    IdentitySource::WindowsFileIndex64,
-                )
-                .expect("file id 64");
-                assert_eq!(entry.volume, id.volume, "volume: {:?}", entry.name);
-                assert_eq!(entry.file_id, id.index as u64, "file id: {:?}", entry.name);
-                assert_ne!(entry.file_id, 0, "file id must be known: {:?}", entry.name);
+                let id = platform::file_id_with_source(&md, &path, false, entry.file_id_source)
+                    .expect("file id");
+                assert_eq!(entry.volume, id.volume, "volume: {entry_name:?}");
+                assert_eq!(entry.file_id, id.index, "file id: {entry_name:?}");
+                assert_ne!(entry.file_id, 0, "file id must be known: {entry_name:?}");
             }
         }
 
@@ -804,7 +1004,10 @@ mod windows {
 
             // 1 KiB バッファで複数回の問い合わせを強制する。
             let entries = read_all(dir.path(), 128);
-            let actual: BTreeSet<OsString> = entries.into_iter().map(|entry| entry.name).collect();
+            let actual: BTreeSet<OsString> = entries
+                .into_iter()
+                .map(|entry| entry.name.as_os_str().to_os_string())
+                .collect();
             assert_eq!(actual.len(), 250);
             assert_eq!(actual, expected);
         }
@@ -823,7 +1026,9 @@ mod windows {
 
             let entries = read_all(&long, 0);
             assert!(
-                entries.iter().any(|e| e.name == OsStr::new("leaf.txt")),
+                entries
+                    .iter()
+                    .any(|e| e.name.as_os_str() == OsStr::new("leaf.txt")),
                 "long child path must be enumerable"
             );
         }
@@ -837,7 +1042,7 @@ mod windows {
             fs::write(one.path().join("only"), b"x").unwrap();
             let entries = read_all(one.path(), 128);
             assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].name, OsStr::new("only"));
+            assert_eq!(entries[0].name.as_os_str(), OsStr::new("only"));
         }
 
         fn record_words(name: &[u16], next: u32) -> Vec<u64> {
@@ -856,6 +1061,27 @@ mod windows {
                 (*info).LastWriteTime = 116_444_736_000_000_000;
                 (*info).FileId = 42;
                 let dst = ptr.add(HEADER_LEN) as *mut u16;
+                std::ptr::copy_nonoverlapping(name.as_ptr(), dst, name.len());
+            }
+            words
+        }
+
+        fn extended_record_words(name: &[u16], identifier: [u8; 16]) -> Vec<u64> {
+            let name_bytes = std::mem::size_of_val(name);
+            let size = (EXTD_HEADER_LEN + name_bytes + 7) & !7;
+            let mut words = vec![0u64; size.div_ceil(std::mem::size_of::<u64>())];
+            let ptr = words.as_mut_ptr() as *mut u8;
+            // SAFETY: words は 8 byte 整列で size 以上の領域を持つ。
+            unsafe {
+                let info = ptr as *mut FILE_ID_EXTD_DIR_INFO;
+                (*info).NextEntryOffset = 0;
+                (*info).FileNameLength = name_bytes as u32;
+                (*info).FileAttributes = 0;
+                (*info).EndOfFile = 2048;
+                (*info).AllocationSize = 8192;
+                (*info).LastWriteTime = 116_444_736_000_000_000;
+                (*info).FileId.Identifier = identifier;
+                let dst = ptr.add(EXTD_HEADER_LEN) as *mut u16;
                 std::ptr::copy_nonoverlapping(name.as_ptr(), dst, name.len());
             }
             words
@@ -917,6 +1143,47 @@ mod windows {
         }
 
         #[test]
+        fn parse_extended_record_preserves_128_bit_file_id() {
+            let identifier = [
+                0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x15, 0xF7, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00,
+            ];
+            let words = extended_record_words(&[b'a' as u16, b'.' as u16], identifier);
+            let record = parse_record_with(words_bytes(&words), 0, true)
+                .unwrap()
+                .unwrap();
+            assert_eq!(record.name, &[b'a' as u16, b'.' as u16]);
+            assert_eq!(record.logical_size, 2048);
+            assert_eq!(record.allocation_size, 8192);
+            assert_eq!(record.file_id, u128::from_le_bytes(identifier));
+            // 旧レイアウトとして読むとヘッダ長が異なるため失敗する。
+            assert!(parse_record_with(words_bytes(&words), 0, false).is_err());
+        }
+
+        #[test]
+        fn parse_extended_records_allows_short_final_record_at_buffer_end() {
+            let identifier = [7u8; 16];
+            let first = extended_record_words(&[b'a' as u16], identifier);
+            let first_len = first.len() * std::mem::size_of::<u64>();
+            let second = extended_record_words(&[b'b' as u16], identifier);
+            let mut both = first;
+            both.extend(second);
+            // SAFETY: 先頭レコードは 8 byte 境界と構造体サイズを満たす。
+            unsafe {
+                (both.as_mut_ptr() as *mut FILE_ID_EXTD_DIR_INFO)
+                    .as_mut()
+                    .unwrap()
+                    .NextEntryOffset = first_len as u32;
+            }
+            let bytes = words_bytes(&both);
+            let first_record = parse_record_with(bytes, 0, true).unwrap().unwrap();
+            assert_eq!(first_record.next_offset, first_len);
+            let second_record = parse_record_with(bytes, first_len, true).unwrap().unwrap();
+            assert_eq!(second_record.name, &[b'b' as u16]);
+            assert_eq!(second_record.next_offset, 0);
+        }
+
+        #[test]
         fn parse_record_preserves_high_bit_file_id() {
             let mut words = record_words(&[b'a' as u16], 0);
             unsafe {
@@ -926,7 +1193,7 @@ mod windows {
                     .FileId = i64::MIN;
             }
             let record = parse_record(words_bytes(&words), 0).unwrap().unwrap();
-            assert_eq!(record.file_id, 1u64 << 63);
+            assert_eq!(record.file_id, (1u64 << 63) as u128);
 
             let mut words = record_words(&[b'a' as u16], 0);
             unsafe {
@@ -936,13 +1203,15 @@ mod windows {
                     .FileId = -1;
             }
             let record = parse_record(words_bytes(&words), 0).unwrap().unwrap();
-            assert_eq!(record.file_id, u64::MAX);
+            assert_eq!(record.file_id, u64::MAX as u128);
         }
 
         #[test]
         fn parse_record_rejects_invalid_records() {
             let mut words = record_words(&[b'a' as u16], 0);
             let bytes_len = words.len() * std::mem::size_of::<u64>();
+            let bytes = words_bytes(&words);
+            assert!(parse_record(&bytes[..HEADER_LEN], 0).is_err());
             assert!(parse_record(words_bytes(&words), bytes_len)
                 .unwrap()
                 .is_none());
@@ -1005,16 +1274,14 @@ mod windows {
 #[cfg(windows)]
 pub(crate) use windows::NativeEntry;
 
-#[cfg(any(
-    all(target_os = "linux", target_env = "musl"),
-    all(target_os = "linux", test)
-))]
+#[cfg(target_os = "linux")]
 mod linux {
     use super::EntryKind;
-    use std::ffi::OsStr;
-    use std::fs::File;
+    use std::ffi::{CStr, OsStr};
+    use std::fs::{File, OpenOptions};
     use std::io;
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsRawFd, RawFd};
+    use std::os::unix::fs::OpenOptionsExt;
     use std::path::Path;
 
     /// `linux_dirent64` の固定ヘッダ長。
@@ -1039,8 +1306,12 @@ mod linux {
             if buf.len() < BUFFER_BYTES {
                 buf.resize(BUFFER_BYTES, 0);
             }
+            let file = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK | libc::O_CLOEXEC)
+                .open(path)?;
             Ok(Self {
-                file: File::open(path)?,
+                file,
                 buf,
                 pos: 0,
                 len: 0,
@@ -1048,7 +1319,11 @@ mod linux {
             })
         }
 
-        pub(super) fn next(&mut self) -> Option<io::Result<(&OsStr, EntryKind)>> {
+        pub(super) fn dir_fd(&self) -> RawFd {
+            self.file.as_raw_fd()
+        }
+
+        pub(super) fn next(&mut self) -> Option<io::Result<(&CStr, EntryKind)>> {
             loop {
                 if self.pos < self.len {
                     match parse_next(&self.buf[self.pos..self.len]) {
@@ -1057,7 +1332,8 @@ mod linux {
                         }
                         Ok(Parsed::Entry {
                             advance,
-                            name,
+                            name: _,
+                            name_c,
                             kind,
                         }) => {
                             self.pos += advance;
@@ -1065,8 +1341,8 @@ mod linux {
                             // されない。返す参照は `&mut self` の借用を保持する
                             // ため、呼び出し側は参照が生きている間に `next` を
                             // 呼べない。
-                            let name: &OsStr = unsafe { std::mem::transmute(name) };
-                            return Some(Ok((name, kind)));
+                            let name_c: &CStr = unsafe { std::mem::transmute(name_c) };
+                            return Some(Ok((name_c, kind)));
                         }
                         Err(e) => {
                             self.eof = true;
@@ -1112,6 +1388,7 @@ mod linux {
         Entry {
             advance: usize,
             name: &'a OsStr,
+            name_c: &'a CStr,
             kind: EntryKind,
         },
     }
@@ -1158,12 +1435,16 @@ mod linux {
             return Ok(Parsed::Skip(reclen));
         }
 
-        // SAFETY: `name_bytes` は getdents64 が返した名前のバイト列で、
+        let name_c = CStr::from_bytes_with_nul(&raw_name[..=nul]).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "getdents64: invalid entry name")
+        })?;
+        // SAFETY: `name_c` のバイト列は getdents64 が返した名前で、
         // `OsStr::as_encoded_bytes()` と同じ表現として扱える。
-        let name = unsafe { OsStr::from_encoded_bytes_unchecked(name_bytes) };
+        let name = unsafe { OsStr::from_encoded_bytes_unchecked(name_c.to_bytes()) };
         Ok(Parsed::Entry {
             advance: reclen,
             name,
+            name_c,
             kind: kind_from_dtype(dtype),
         })
     }
@@ -1209,6 +1490,7 @@ mod linux {
                 Parsed::Entry {
                     advance: raw.len(),
                     name: OsStr::new("file.txt"),
+                    name_c: c"file.txt",
                     kind: EntryKind::File,
                 }
             );
@@ -1329,6 +1611,79 @@ mod linux {
         }
 
         #[test]
+        fn entry_metadata_matches_std_metadata() {
+            use crate::scan::meta::{MetaKind, UnixMeta};
+            use std::fs;
+            use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::fs::symlink;
+
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fs::write(root.join("file"), b"hello").unwrap();
+            fs::create_dir(root.join("subdir")).unwrap();
+            fs::write(root.join("target"), b"world").unwrap();
+            symlink("target", root.join("link")).unwrap();
+
+            let mut buf = Vec::new();
+            let mut reader = LinuxDirReader::open(root, &mut buf).unwrap();
+            let dir_fd = reader.dir_fd();
+            let mut seen = 0;
+            while let Some(entry) = reader.next() {
+                let (name_c, _) = entry.unwrap();
+                let item =
+                    super::super::DirEntryItem::from_linux(name_c, EntryKind::Unknown, dir_fd);
+                let got = item.metadata(root).unwrap();
+                let name = std::ffi::OsStr::from_bytes(name_c.to_bytes());
+                let expected = fs::symlink_metadata(root.join(name)).unwrap();
+                assert_eq!(got.len(), expected.len(), "{name:?}");
+                assert_eq!(got.blocks(), UnixMeta::blocks(&expected), "{name:?}");
+                assert_eq!(got.dev(), UnixMeta::dev(&expected), "{name:?}");
+                assert_eq!(got.ino(), UnixMeta::ino(&expected), "{name:?}");
+                assert_eq!(got.nlink(), UnixMeta::nlink(&expected), "{name:?}");
+                assert_eq!(got.is_dir(), expected.is_dir(), "{name:?}");
+                assert_eq!(got.is_file(), expected.is_file(), "{name:?}");
+                assert_eq!(
+                    got.is_symlink(),
+                    expected.file_type().is_symlink(),
+                    "{name:?}"
+                );
+                assert_eq!(got.mtime(), UnixMeta::mtime(&expected), "{name:?}");
+                assert_eq!(
+                    got.mtime_nsec(),
+                    UnixMeta::mtime_nsec(&expected),
+                    "{name:?}"
+                );
+                assert_eq!(
+                    got.mtime_secs(),
+                    crate::scan::platform::mtime_secs(&expected),
+                    "{name:?}"
+                );
+                seen += 1;
+            }
+            assert_eq!(seen, 4);
+        }
+
+        #[test]
+        fn open_rejects_regular_file_and_fifo() {
+            use std::ffi::CString;
+            use std::fs;
+            use std::os::unix::ffi::OsStrExt;
+
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("file");
+            fs::write(&file, b"x").unwrap();
+            let mut buf = Vec::new();
+            assert!(LinuxDirReader::open(&file, &mut buf).is_err());
+
+            let fifo = dir.path().join("fifo");
+            let fifo_c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+            let rc = unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) };
+            assert_eq!(rc, 0, "mkfifo failed");
+            // O_DIRECTORY が無いと書き手待ちでハングするケース。
+            assert!(LinuxDirReader::open(&fifo, &mut buf).is_err());
+        }
+
+        #[test]
         fn reads_real_directory_like_std() {
             use std::collections::BTreeSet;
             use std::ffi::OsString;
@@ -1357,7 +1712,7 @@ mod linux {
             let mut reader = LinuxDirReader::open(root, &mut buf).unwrap();
             while let Some(entry) = reader.next() {
                 let (name, _) = entry.unwrap();
-                actual.insert(name.as_encoded_bytes().to_vec());
+                actual.insert(name.to_bytes().to_vec());
             }
             assert_eq!(actual, expected);
         }

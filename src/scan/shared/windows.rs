@@ -51,24 +51,55 @@ pub struct WindowsCollected {
     pub shared_flag_seen: bool,
 }
 
+/// `FILE_BASIC_INFO` の比較用スナップショット。
+///
+/// 同じハンドルでは volume serial / file index は変わらないため、FSCTL 中の
+/// 変更検出は属性・作成/更新/変更時刻で行う。ChangeTime は内容やメタデータの
+/// 変更で更新され、`SetFileTime` で戻せないため、サイズや内容の変更も検出できる。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct HandleSnapshot {
-    volume_serial: u64,
-    file_index: u64,
-    size: u64,
+struct BasicSnapshot {
     attributes: u32,
     creation_time: u64,
     last_write_time: u64,
     change_time: u64,
 }
 
+impl BasicSnapshot {
+    fn read(handle: HANDLE) -> Option<Self> {
+        let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileBasicInfo,
+                &mut basic as *mut FILE_BASIC_INFO as *mut c_void,
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        if ok == 0 || basic.CreationTime < 0 || basic.LastWriteTime < 0 || basic.ChangeTime < 0 {
+            return None;
+        }
+        Some(Self {
+            attributes: basic.FileAttributes,
+            creation_time: basic.CreationTime as u64,
+            last_write_time: basic.LastWriteTime as u64,
+            change_time: basic.ChangeTime as u64,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HandleSnapshot {
+    size: u64,
+    basic: BasicSnapshot,
+}
+
 impl HandleSnapshot {
     /// 走査時に取得したメタデータと同じファイルを指しているか。
     fn matches_scanned(&self, md: &Metadata) -> bool {
         self.size == md.len()
-            && self.attributes == md.file_attributes()
-            && self.creation_time == md.creation_time()
-            && self.last_write_time == md.last_write_time()
+            && self.basic.attributes == md.file_attributes()
+            && self.basic.creation_time == md.creation_time()
+            && self.basic.last_write_time == md.last_write_time()
     }
 }
 
@@ -82,6 +113,13 @@ impl Drop for OwnedHandle {
     }
 }
 
+fn default_namespace() -> PhysicalNamespace {
+    PhysicalNamespace::Windows {
+        volume_serial: 0,
+        cluster_size: 0,
+    }
+}
+
 /// 1 ファイルの共有ブロック情報を収集する。
 ///
 /// ハンドルを開けない場合も呼び出し側が baseline に含められるよう、
@@ -92,24 +130,54 @@ pub fn collect_shared_file(
     own_alloc: u64,
     max_ranges: usize,
 ) -> WindowsCollected {
-    let default_namespace = PhysicalNamespace::Windows {
-        volume_serial: 0,
-        cluster_size: 0,
-    };
     let Some(handle) = open_metadata_handle(path) else {
         return failed(
-            default_namespace,
+            default_namespace(),
             SharedCapability::Optional,
             SharedBlockStatus::QueryFailed,
         );
     };
-    let Some(volume_serial) = read_volume_serial(handle.0) else {
+    let Some(file_info) = read_file_info(handle.0) else {
         return failed(
-            default_namespace,
+            default_namespace(),
             SharedCapability::Optional,
             SharedBlockStatus::QueryFailed,
         );
     };
+    collect_shared_file_from_parts(path, md, own_alloc, max_ranges, handle.0, &file_info)
+}
+
+/// メタデータ取得用に開いたハンドルを再利用して共有ブロックを収集する。
+///
+/// `file` は呼び出し側が所有し、この関数の実行中は開いたままにする。
+pub(crate) fn collect_shared_file_with_open(
+    path: &Path,
+    md: &Metadata,
+    own_alloc: u64,
+    max_ranges: usize,
+    file: &mut platform::OpenedMetadataFile,
+) -> WindowsCollected {
+    let Some(file_info) = file.file_info().copied() else {
+        return failed(
+            default_namespace(),
+            SharedCapability::Optional,
+            SharedBlockStatus::QueryFailed,
+        );
+    };
+    let handle = file.handle();
+    collect_shared_file_from_parts(path, md, own_alloc, max_ranges, handle, &file_info)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_shared_file_from_parts(
+    path: &Path,
+    md: &Metadata,
+    own_alloc: u64,
+    max_ranges: usize,
+    handle: HANDLE,
+    file_info: &BY_HANDLE_FILE_INFORMATION,
+) -> WindowsCollected {
+    let volume_serial = file_info.dwVolumeSerialNumber as u64;
 
     if platform::is_network_path(path) {
         return WindowsCollected {
@@ -129,7 +197,7 @@ pub fn collect_shared_file(
         volume_serial,
         cluster_size,
     };
-    let kind = platform::volume_fs_kind(handle.0, volume_serial);
+    let kind = platform::volume_fs_kind(handle, volume_serial);
 
     let (capability, ranges, status, shared_flag_seen) = match kind {
         Some(LocalFsKind::Refs) if cluster_size > 0 => {
@@ -142,7 +210,7 @@ pub fn collect_shared_file(
                     SharedBlockStatus::UnsupportedExtent,
                 );
             }
-            let Some(before) = read_handle_snapshot(handle.0) else {
+            let Some(before) = snapshot_from_file_info(handle, file_info) else {
                 return failed(
                     namespace,
                     SharedCapability::CanShare,
@@ -156,16 +224,19 @@ pub fn collect_shared_file(
                     SharedBlockStatus::QueryFailed,
                 );
             }
-            match query_refs_ranges(handle.0, own_alloc, cluster_size, max_ranges) {
+            match query_refs_ranges(handle, own_alloc, cluster_size, max_ranges) {
                 Ok(collected) => {
-                    let Some(after) = read_handle_snapshot(handle.0) else {
+                    // 同じハンドルなので ID は変わらない。ChangeTime は内容・
+                    // サイズ・属性の変更で更新されるため、FSCTL 後の確認は
+                    // FileBasicInfo 1 回に絞る。
+                    let Some(after) = BasicSnapshot::read(handle) else {
                         return failed(
                             namespace,
                             SharedCapability::CanShare,
                             SharedBlockStatus::QueryFailed,
                         );
                     };
-                    if after != before {
+                    if after != before.basic {
                         return failed(
                             namespace,
                             SharedCapability::CanShare,
@@ -247,47 +318,28 @@ fn open_metadata_handle(path: &Path) -> Option<OwnedHandle> {
     Some(OwnedHandle(handle))
 }
 
-fn read_volume_serial(handle: HANDLE) -> Option<u64> {
+fn read_file_info(handle: HANDLE) -> Option<BY_HANDLE_FILE_INFORMATION> {
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+    if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0
+        || info.dwVolumeSerialNumber == 0
+    {
         return None;
     }
-    (info.dwVolumeSerialNumber != 0).then_some(info.dwVolumeSerialNumber as u64)
+    Some(info)
 }
 
-fn read_handle_snapshot(handle: HANDLE) -> Option<HandleSnapshot> {
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
-        return None;
-    }
+fn snapshot_from_file_info(
+    handle: HANDLE,
+    info: &BY_HANDLE_FILE_INFORMATION,
+) -> Option<HandleSnapshot> {
     let volume_serial = info.dwVolumeSerialNumber as u64;
     let file_index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
     if volume_serial == 0 || file_index == 0 {
         return None;
     }
     let size = ((info.nFileSizeHigh as u64) << 32) | info.nFileSizeLow as u64;
-
-    let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
-    let ok = unsafe {
-        GetFileInformationByHandleEx(
-            handle,
-            FileBasicInfo,
-            &mut basic as *mut FILE_BASIC_INFO as *mut c_void,
-            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
-        )
-    };
-    if ok == 0 || basic.CreationTime < 0 || basic.LastWriteTime < 0 || basic.ChangeTime < 0 {
-        return None;
-    }
-    Some(HandleSnapshot {
-        volume_serial,
-        file_index,
-        size,
-        attributes: basic.FileAttributes,
-        creation_time: basic.CreationTime as u64,
-        last_write_time: basic.LastWriteTime as u64,
-        change_time: basic.ChangeTime as u64,
-    })
+    let basic = BasicSnapshot::read(handle)?;
+    Some(HandleSnapshot { size, basic })
 }
 
 /// ボリューム単位でクラスタサイズをキャッシュする。
@@ -432,10 +484,39 @@ fn query_refs_ranges(
     cluster_size: u32,
     max_ranges: usize,
 ) -> Result<WindowsCollectedRanges, SharedBlockStatus> {
+    use std::cell::RefCell;
+    thread_local! {
+        /// FSCTL の応答バッファ。ワーカースレッドごとに再利用し、
+        /// ファイルごとの 64 KiB 確保・ゼロ埋めを避ける。
+        static EXTENT_BUFFER: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    }
+
+    let words = OUTPUT_BUFFER_BYTES / std::mem::size_of::<u64>();
+    EXTENT_BUFFER.with(|cell| {
+        let mut buffer = cell.borrow_mut();
+        if buffer.len() < words {
+            buffer.resize(words, 0);
+        }
+        query_refs_ranges_with_buffer(
+            handle,
+            own_alloc,
+            cluster_size,
+            max_ranges,
+            &mut buffer[..words],
+        )
+    })
+}
+
+fn query_refs_ranges_with_buffer(
+    handle: HANDLE,
+    own_alloc: u64,
+    cluster_size: u32,
+    max_ranges: usize,
+    buffer: &mut [u64],
+) -> Result<WindowsCollectedRanges, SharedBlockStatus> {
     if cluster_size == 0 || own_alloc % u64::from(cluster_size) != 0 {
         return Err(SharedBlockStatus::UnsupportedExtent);
     }
-    let mut buffer = vec![0u64; OUTPUT_BUFFER_BYTES / std::mem::size_of::<u64>()];
     let mut start_vcn = 0i64;
     let mut ranges = Vec::new();
     let mut shared_flag_seen = false;
@@ -670,19 +751,20 @@ mod tests {
     fn snapshot_matches_only_matching_metadata_on_windows() {
         // Windows のメタデータ比較は実ファイルで統合テストから確認する。
         // ここでは構造体の同値条件を単体で確認する。
-        let snapshot = HandleSnapshot {
-            volume_serial: 1,
-            file_index: 2,
-            size: 3,
+        let basic = BasicSnapshot {
             attributes: 4,
             creation_time: 5,
             last_write_time: 6,
             change_time: 7,
         };
+        let snapshot = HandleSnapshot { size: 3, basic };
         assert_eq!(
             snapshot,
             HandleSnapshot {
-                change_time: 7,
+                basic: BasicSnapshot {
+                    change_time: 7,
+                    ..basic
+                },
                 ..snapshot
             }
         );

@@ -221,9 +221,9 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect, show_volume: bool) {
             app.metric_display_label(),
             shared_note,
             labels.files,
-            human_count(n.file_count),
+            human_count(u64::from(n.file_count)),
             labels.folders,
-            human_count(n.dir_count),
+            human_count(u64::from(n.dir_count)),
             labels.unit,
             crate::l10n::tui::size_display_label(
                 app.locale,
@@ -584,7 +584,7 @@ fn row(
     }
 
     let count_text = match n.kind {
-        NodeKind::Dir => human_count(n.file_count),
+        NodeKind::Dir => human_count(u64::from(n.file_count)),
         _ => "-".to_string(),
     };
     spans.push(Span::styled(" ", base));

@@ -2,8 +2,9 @@ use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
 use super::{
-    ansi, collect_all, collect_top, count, human_bytes, percent, sanitize, sort_children_for,
-    sort_entries, EntryFilter, OutputOptions,
+    ansi, collect_all, collect_top, collect_top_dirs_and_files, collect_top_sorted, count,
+    human_bytes, percent, sanitize, sort_children_for, sort_entries, OutputOptions,
+    PercentFormatCache, SizeFormatCache, ROW_WRITE_CHUNK,
 };
 use crate::l10n::{blocked_note, root_kind_display, text_errors_header};
 use crate::report::ReportMeta;
@@ -70,7 +71,7 @@ pub(crate) fn write_report(
         w,
         "{}{}",
         l(t.generated_at, t.generated_at),
-        meta.generated_at
+        sanitize(&meta.generated_at_local)
     )?;
     writeln!(
         w,
@@ -110,12 +111,12 @@ pub(crate) fn write_report(
         w,
         "{}{}   {}: {}   {}: {}",
         l(t.files, t.files),
-        count(root.file_count),
+        count(u64::from(root.file_count)),
         match opts.locale {
             crate::locale::Locale::Ja => "フォルダ",
             crate::locale::Locale::En => "Folders",
         },
-        count(root.dir_count),
+        count(u64::from(root.dir_count)),
         match opts.locale {
             crate::locale::Locale::Ja => "エラー",
             crate::locale::Locale::En => "Errors",
@@ -140,7 +141,12 @@ pub(crate) fn write_report(
         )?;
     }
 
-    let dirs = collect_top(outcome, meta, EntryFilter::Dirs, opts.top, opts.metric);
+    let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
+    let root_prefix = meta.root.trim_end_matches(['/', '\\']);
+    let mut sanitized_root = String::new();
+    if !root_prefix.is_empty() {
+        crate::format::push_sanitized_display(&mut sanitized_root, root_prefix);
+    }
     writeln!(w)?;
     writeln!(
         w,
@@ -154,18 +160,36 @@ pub(crate) fn write_report(
     if dirs.is_empty() {
         writeln!(w, "  {}", t.none)?;
     }
+    let mut rows = String::with_capacity(ROW_WRITE_CHUNK);
+    let mut size_cache = SizeFormatCache::default();
+    let mut count_buf = String::with_capacity(24);
+    let mut pct_cache = PercentFormatCache::default();
     for e in &dirs {
-        writeln!(
-            w,
-            "  {:>12}  {:>5.1}%  {:>10}  {}",
-            human_bytes(opts, e.size),
-            percent(e.size, total),
-            count(e.files),
-            ansi(&sanitize(&e.path), "36", color)
-        )?;
+        if rows.len() >= ROW_WRITE_CHUNK {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
+        }
+        rows.push_str("  ");
+        size_cache.push(&mut rows, opts.size, e.size, 12);
+        rows.push_str("  ");
+        pct_cache.push(&mut rows, percent(e.size, total), 5, 1);
+        rows.push_str("%  ");
+        push_right_aligned_count(&mut rows, &mut count_buf, e.files, 10);
+        rows.push_str("  ");
+        if color {
+            rows.push_str("\x1b[36m");
+        }
+        push_sanitized_path(&mut rows, &e.path, root_prefix, &sanitized_root);
+        if color {
+            rows.push_str("\x1b[0m");
+        }
+        rows.push('\n');
+    }
+    if !rows.is_empty() {
+        w.write_all(rows.as_bytes())?;
+        rows.clear();
     }
 
-    let files = collect_top(outcome, meta, EntryFilter::Files, opts.top, opts.metric);
     writeln!(w)?;
     writeln!(
         w,
@@ -180,13 +204,20 @@ pub(crate) fn write_report(
         writeln!(w, "  {}", t.none)?;
     }
     for e in &files {
-        writeln!(
-            w,
-            "  {:>12}  {:>5.1}%  {}",
-            human_bytes(opts, e.size),
-            percent(e.size, total),
-            sanitize(&e.path)
-        )?;
+        if rows.len() >= ROW_WRITE_CHUNK {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
+        }
+        rows.push_str("  ");
+        size_cache.push(&mut rows, opts.size, e.size, 12);
+        rows.push_str("  ");
+        pct_cache.push(&mut rows, percent(e.size, total), 5, 1);
+        rows.push_str("%  ");
+        push_sanitized_path(&mut rows, &e.path, root_prefix, &sanitized_root);
+        rows.push('\n');
+    }
+    if !rows.is_empty() {
+        w.write_all(rows.as_bytes())?;
     }
 
     if !outcome.errors.is_empty() {
@@ -225,45 +256,80 @@ pub(crate) fn write_flat(
     opts: &OutputOptions,
 ) -> io::Result<()> {
     let total = super::root_total(outcome, opts.metric);
-    // 既定のサイズ降順は上位N件を有界ヒープで集める。それ以外は全件集めて並び替える。
-    let mut entries =
+    // 既定のサイズ降順は従来の高速経路を維持する。名前順は ASCII 比較の
+    // fast path を効かせて全件を並び替え、それ以外の top > 0 は上位 N 件だけを
+    // 有界ヒープで集める。無制限 (top == 0) は全件を並び替える。
+    let entries =
         if opts.sort_field == SortField::Size && opts.sort_dir == SortDir::Desc && opts.top > 0 {
-            collect_top(outcome, meta, EntryFilter::All, opts.top, opts.metric)
+            collect_top(outcome, meta, opts.top, opts.metric)
+        } else if opts.sort_field != SortField::Name && opts.top > 0 {
+            collect_top_sorted(outcome, meta, opts)
         } else {
             let mut all = collect_all(outcome, meta, opts.metric);
             sort_entries(&mut all, opts.sort_field, opts.sort_dir, opts.top);
             all
         };
-    entries.shrink_to_fit();
+    let mut rows = String::with_capacity(ROW_WRITE_CHUNK);
+    let mut size_cache = SizeFormatCache::default();
+    let mut pct_cache = PercentFormatCache::default();
+    let root_prefix = meta.root.trim_end_matches(['/', '\\']);
+    let mut sanitized_root = String::new();
+    if !root_prefix.is_empty() {
+        crate::format::push_sanitized_display(&mut sanitized_root, root_prefix);
+    }
     for e in entries {
-        let mut path = sanitize(&e.path);
+        if rows.len() >= ROW_WRITE_CHUNK {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
+        }
+        size_cache.push(&mut rows, opts.size, e.size, 12);
+        rows.push_str("  ");
+        pct_cache.push(&mut rows, percent(e.size, total), 5, 1);
+        rows.push_str("%  ");
+        if opts.color && e.kind == NodeKind::Dir {
+            rows.push_str("\x1b[36m");
+        }
+        push_sanitized_path(&mut rows, &e.path, root_prefix, &sanitized_root);
         match e.kind {
             NodeKind::Dir => {
-                if !path.ends_with(['/', '\\']) {
-                    path.push(MAIN_SEPARATOR);
+                if !rows.ends_with(['/', '\\']) {
+                    rows.push(MAIN_SEPARATOR);
+                }
+                if opts.color {
+                    rows.push_str("\x1b[0m");
                 }
             }
-            NodeKind::Other => path.push_str(" (link)"),
-            NodeKind::Blocked => path.push_str(match opts.locale {
+            NodeKind::Other => rows.push_str(" (link)"),
+            NodeKind::Blocked => rows.push_str(match opts.locale {
                 crate::locale::Locale::Ja => " (対象外)",
                 crate::locale::Locale::En => " (skipped)",
             }),
             NodeKind::File => {}
         }
-        let path = if opts.color && e.kind == NodeKind::Dir {
-            ansi(&path, "36", true)
-        } else {
-            path
-        };
-        writeln!(
-            w,
-            "{:>12}  {:>5.1}%  {}",
-            human_bytes(opts, e.size),
-            percent(e.size, total),
-            path
-        )?;
+        rows.push('\n');
+    }
+    if !rows.is_empty() {
+        w.write_all(rows.as_bytes())?;
     }
     Ok(())
+}
+
+fn push_sanitized_path(out: &mut String, path: &str, root_prefix: &str, sanitized_root: &str) {
+    if let Some(suffix) = path.strip_prefix(root_prefix) {
+        out.push_str(sanitized_root);
+        crate::format::push_sanitized_display(out, suffix);
+    } else {
+        crate::format::push_sanitized_display(out, path);
+    }
+}
+
+fn push_right_aligned_count(out: &mut String, count_buf: &mut String, count: u64, width: usize) {
+    count_buf.clear();
+    crate::format::push_human_count(count_buf, count);
+    for _ in 0..width.saturating_sub(count_buf.len()) {
+        out.push(' ');
+    }
+    out.push_str(count_buf);
 }
 
 pub(crate) fn render_tree(
@@ -272,23 +338,86 @@ pub(crate) fn render_tree(
     opts: &OutputOptions,
     color: bool,
 ) -> String {
+    render_tree_inner(outcome, meta, opts, color, false)
+}
+
+/// Markdown / HTML の `<pre>` 埋め込み用。HTML エスケープを描画時に適用する。
+pub(crate) fn render_tree_html_escaped(
+    outcome: &ScanOutcome,
+    meta: &ReportMeta,
+    opts: &OutputOptions,
+) -> String {
+    render_tree_inner(outcome, meta, opts, false, true)
+}
+
+fn render_tree_inner(
+    outcome: &ScanOutcome,
+    meta: &ReportMeta,
+    opts: &OutputOptions,
+    color: bool,
+    escape_html: bool,
+) -> String {
     let tree = &outcome.tree;
     let root_idx = tree.root;
     let total = super::root_total(outcome, opts.metric);
     let t = crate::l10n::report_labels(opts.locale);
-    let mut out = String::new();
+    let mut out = if opts.depth > 0 && opts.top == 0 {
+        let lines = count_visible_tree_lines(tree, root_idx, 1, opts.depth);
+        String::with_capacity(
+            lines
+                .saturating_add(1)
+                .saturating_mul(64)
+                .min(64 * 1024 * 1024),
+        )
+    } else {
+        String::new()
+    };
     let root = tree.node(root_idx);
+    let root_label = sanitize(&meta.root);
+    let root_label = if escape_html {
+        let mut escaped = String::with_capacity(root_label.len());
+        super::push_html_escape(&mut escaped, &root_label);
+        escaped
+    } else {
+        root_label
+    };
     out.push_str(&format!(
         "{}  {}  {} {}\n",
-        ansi(&sanitize(&meta.root), "1", color),
+        ansi(&root_label, "1", color),
         human_bytes(opts, opts.metric(&outcome.tree, outcome.tree.root)),
-        count(root.file_count),
+        count(u64::from(root.file_count)),
         t.files_unit
     ));
     if opts.depth > 0 {
-        render_children(&mut out, tree, root_idx, "", 1, total, opts, color);
+        let mut prefix = String::new();
+        render_children(
+            &mut out,
+            tree,
+            root_idx,
+            &mut prefix,
+            1,
+            total,
+            opts,
+            color,
+            escape_html,
+        );
     }
     out
+}
+
+/// 描画対象になるツリー行数を見積もる。`opts.top == 0` 専用。
+fn count_visible_tree_lines(tree: &Tree, parent: u32, depth: usize, max_depth: usize) -> usize {
+    let kids = tree.children(parent);
+    let mut lines = kids.len();
+    if depth < max_depth {
+        for &idx in kids {
+            if tree.node(idx).kind == NodeKind::Dir {
+                lines =
+                    lines.saturating_add(count_visible_tree_lines(tree, idx, depth + 1, max_depth));
+            }
+        }
+    }
+    lines
 }
 
 fn glyphs(ascii: bool) -> (&'static str, &'static str, &'static str, &'static str) {
@@ -304,11 +433,12 @@ fn render_children(
     out: &mut String,
     tree: &Tree,
     parent: u32,
-    prefix: &str,
+    prefix: &mut String,
     depth: usize,
     total: u64,
     opts: &OutputOptions,
     color: bool,
+    escape_html: bool,
 ) {
     if opts.depth == 0 || depth > opts.depth {
         return;
@@ -320,13 +450,15 @@ fn render_children(
         kids.truncate(opts.top);
     }
     let shown = kids.len();
+    // 1 行あたりの目安を先に確保し、大きなツリーでの再確保を抑える。
+    out.reserve(shown.saturating_mul(64).min(1 << 20));
+    let mut size_cache = SizeFormatCache::default();
+    let mut pct_cache = PercentFormatCache::default();
 
     for (i, &idx) in kids.iter().enumerate() {
         let is_last = i + 1 == shown && shown == total_kids;
         let connector = if is_last { last } else { branch };
-        let child_prefix = format!("{prefix}{}", if is_last { space } else { vertical });
-        let node = tree.node(idx);
-        let name = display_name(node, tree.name(idx), opts.locale);
+        let (node, name_os) = tree.node_and_name(idx);
         let size = opts.metric(tree, idx);
         let pct = percent(size, total);
         let kind_color = match node.kind {
@@ -334,55 +466,96 @@ fn render_children(
             NodeKind::Other | NodeKind::Blocked => "2",
             NodeKind::File => "0",
         };
-        let label = if color {
-            ansi(&name, kind_color, true)
-        } else {
-            name
-        };
-        let mut extra = String::new();
+        out.push_str(prefix);
+        out.push_str(connector);
+        if color {
+            out.push_str("\x1b[");
+            out.push_str(kind_color);
+            out.push('m');
+        }
+        push_display_name(out, node, name_os, opts.locale, escape_html);
+        if color {
+            out.push_str("\x1b[0m");
+        }
+        out.push_str("  ");
+        size_cache.push(out, opts.size, size, 10);
+        out.push_str("  ");
+        pct_cache.push(out, pct, 5, 1);
+        out.push('%');
         if node.kind == NodeKind::Dir {
             let unit = match opts.locale {
                 crate::locale::Locale::Ja => "ファイル",
                 crate::locale::Locale::En => "files",
             };
-            extra = format!("  ({} {})", count(node.file_count), unit);
+            out.push_str("  (");
+            crate::format::push_human_count(out, u64::from(node.file_count));
+            out.push(' ');
+            out.push_str(unit);
+            out.push(')');
         }
-        out.push_str(&format!(
-            "{prefix}{connector}{}  {:>10}  {:>5.1}%{}\n",
-            label,
-            human_bytes(opts, size),
-            pct,
-            extra
-        ));
+        out.push('\n');
 
         if node.kind == NodeKind::Dir && depth < opts.depth {
-            render_children(out, tree, idx, &child_prefix, depth + 1, total, opts, color);
+            let prefix_len = prefix.len();
+            prefix.push_str(if is_last { space } else { vertical });
+            render_children(
+                out,
+                tree,
+                idx,
+                prefix,
+                depth + 1,
+                total,
+                opts,
+                color,
+                escape_html,
+            );
+            prefix.truncate(prefix_len);
         }
     }
 
     if shown < total_kids {
-        out.push_str(&format!(
-            "{prefix}{}... ({} more)\n",
-            last,
-            total_kids - shown
-        ));
+        out.push_str(prefix);
+        out.push_str(last);
+        out.push_str("... (");
+        crate::format::push_u64(out, (total_kids - shown) as u64);
+        out.push_str(" more)\n");
     }
 }
 
-fn display_name(
+fn push_display_name(
+    out: &mut String,
     node: &crate::scan::node::Node,
     name: &std::ffi::OsStr,
     locale: crate::locale::Locale,
-) -> String {
-    let mut name = sanitize(&name.to_string_lossy());
+    escape_html: bool,
+) {
+    if escape_html {
+        push_sanitized_os_str_html(out, name);
+    } else {
+        crate::format::push_sanitized_os_str(out, name);
+    }
     match node.kind {
-        NodeKind::Dir => name.push('/'),
-        NodeKind::Other => name.push_str(" (link)"),
-        NodeKind::Blocked => name.push_str(match locale {
+        NodeKind::Dir => out.push('/'),
+        NodeKind::Other => out.push_str(" (link)"),
+        NodeKind::Blocked => out.push_str(match locale {
             crate::locale::Locale::Ja => " (対象外)",
             crate::locale::Locale::En => " (skipped)",
         }),
         NodeKind::File => {}
     }
-    name
+}
+
+fn push_sanitized_os_str_html(out: &mut String, name: &std::ffi::OsStr) {
+    let bytes = name.as_encoded_bytes();
+    if bytes
+        .iter()
+        .all(|&b| (0x20..0x7f).contains(&b) && !matches!(b, b'&' | b'<' | b'>' | b'"' | b'\''))
+    {
+        // SAFETY: 印字可能 ASCII のみなので UTF-8 として妥当。
+        out.push_str(unsafe { std::str::from_utf8_unchecked(bytes) });
+        return;
+    }
+    let mut sanitized = String::new();
+    crate::format::push_sanitized_os_str(&mut sanitized, name);
+    super::push_html_escape(out, &sanitized);
 }

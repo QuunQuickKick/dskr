@@ -6,7 +6,7 @@
 > English: [ACCURACY.md](ACCURACY.md) · 概要: [README.ja.md](README.ja.md) ·
 > 使い方: [USAGE.ja.md](USAGE.ja.md)
 
-対象バージョン: 0.7.9
+対象バージョン: 0.7.10
 
 ## 1. 2つのサイズ
 
@@ -209,7 +209,7 @@ JSON の例:
 ```json
 {
   "schema_version": 5,
-  "dskr_version": "0.7.9",
+  "dskr_version": "0.7.10",
   "generated_at": "2026-11-25T00:30:04.357Z",
   "root": "\\\\fileserver\\share",
   "root_kind": "unc",
@@ -242,7 +242,9 @@ JSON の例:
 を示します。`errors_truncated` は、エラー一覧が上限 (1000件) を超えて省略
 されていることを示します。`allocated_collected` が false のとき、`allocated`
 は実際の割当サイズではありません (Windows のネットワークプロファイルなど)。
-`mtime` は取得できない場合 `null` になります。`truncated` は `--max-depth` や
+`mtime` は取得できない場合 `null` になります。JSON の `generated_at` は
+常に UTC の ISO-8601 で、text / Markdown / HTML レポートはローカルタイムゾーンと
+OS の地域設定の日時形式で生成日時を表示します。`truncated` は `--max-depth` や
 `--max-nodes` などの走査上限でノードの子が省略されたこと、`cancelled` は走査が
 中止されたことを示します。`schema_version` は JSON / CSV
 の公開スキーマのバージョン、`blocked_folders` は `-x` / `--local-only` で

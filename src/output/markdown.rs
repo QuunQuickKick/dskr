@@ -1,13 +1,24 @@
 use std::io::{self, Write};
 
-use super::text::render_tree;
+use super::text::render_tree_html_escaped;
 use super::{
-    collect_top, count, html_escape_pre, human_bytes, md_code, md_text, percent, EntryFilter,
-    OutputOptions,
+    collect_top_dirs_and_files, count, human_bytes, md_code, md_text, percent,
+    push_md_code_content, OutputOptions, PercentFormatCache, SizeFormatCache, ROW_WRITE_CHUNK,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
 use crate::scan::engine::ScanOutcome;
+
+fn push_md_code_path(out: &mut String, path: &str, root_prefix: &str, escaped_root: &str) {
+    out.push_str("<code>");
+    if let Some(suffix) = path.strip_prefix(root_prefix) {
+        out.push_str(escaped_root);
+        push_md_code_content(out, suffix);
+    } else {
+        push_md_code_content(out, path);
+    }
+    out.push_str("</code>");
+}
 
 pub(crate) fn write_markdown(
     w: &mut dyn Write,
@@ -21,7 +32,12 @@ pub(crate) fn write_markdown(
 
     writeln!(w, "# {}: {}", t.h1, md_code(&meta.root))?;
     writeln!(w)?;
-    writeln!(w, "- {}: {}", t.generated_at, meta.generated_at)?;
+    writeln!(
+        w,
+        "- {}: {}",
+        t.generated_at,
+        md_text(&meta.generated_at_local)
+    )?;
     writeln!(
         w,
         "- {}: {} ({})",
@@ -109,12 +125,30 @@ pub(crate) fn write_markdown(
         t.apparent_total,
         human_bytes(opts, root.total_logical)
     )?;
-    writeln!(w, "| {} | {} |", t.file_count, count(root.file_count))?;
-    writeln!(w, "| {} | {} |", t.folder_count, count(root.dir_count))?;
+    writeln!(
+        w,
+        "| {} | {} |",
+        t.file_count,
+        count(u64::from(root.file_count))
+    )?;
+    writeln!(
+        w,
+        "| {} | {} |",
+        t.folder_count,
+        count(u64::from(root.dir_count))
+    )?;
     writeln!(w, "| {} | {} |", t.error_count, count(meta.errors))?;
     writeln!(w)?;
 
-    let dirs = collect_top(outcome, meta, EntryFilter::Dirs, opts.top, opts.metric);
+    let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
+    let mut rows = String::with_capacity(ROW_WRITE_CHUNK);
+    let mut size_cache = SizeFormatCache::default();
+    let mut pct_cache = PercentFormatCache::default();
+    let root_prefix = meta.root.trim_end_matches(['/', '\\']);
+    let mut escaped_root = String::new();
+    if !root_prefix.is_empty() {
+        push_md_code_content(&mut escaped_root, root_prefix);
+    }
     writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
     if dirs.is_empty() {
@@ -127,19 +161,27 @@ pub(crate) fn write_markdown(
         )?;
         writeln!(w, "|---:|---:|---:|---|")?;
         for e in &dirs {
-            writeln!(
-                w,
-                "| {:.1}% | {} | {} | {} |",
-                percent(e.size, total),
-                human_bytes(opts, e.size),
-                count(e.files),
-                md_code(&e.path)
-            )?;
+            if rows.len() >= ROW_WRITE_CHUNK {
+                w.write_all(rows.as_bytes())?;
+                rows.clear();
+            }
+            rows.push_str("| ");
+            pct_cache.push(&mut rows, percent(e.size, total), 0, 1);
+            rows.push_str("% | ");
+            size_cache.push(&mut rows, opts.size, e.size, 0);
+            rows.push_str(" | ");
+            crate::format::push_human_count(&mut rows, e.files);
+            rows.push_str(" | ");
+            push_md_code_path(&mut rows, &e.path, root_prefix, &escaped_root);
+            rows.push_str(" |\n");
+        }
+        if !rows.is_empty() {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
         }
     }
     writeln!(w)?;
 
-    let files = collect_top(outcome, meta, EntryFilter::Files, opts.top, opts.metric);
     writeln!(w, "## {} ({})", t.largest_files, files.len())?;
     writeln!(w)?;
     if files.is_empty() {
@@ -148,13 +190,21 @@ pub(crate) fn write_markdown(
         writeln!(w, "| {} | {} | {} |", t.ratio, t.size, t.path)?;
         writeln!(w, "|---:|---:|---|")?;
         for e in &files {
-            writeln!(
-                w,
-                "| {:.1}% | {} | {} |",
-                percent(e.size, total),
-                human_bytes(opts, e.size),
-                md_code(&e.path)
-            )?;
+            if rows.len() >= ROW_WRITE_CHUNK {
+                w.write_all(rows.as_bytes())?;
+                rows.clear();
+            }
+            rows.push_str("| ");
+            pct_cache.push(&mut rows, percent(e.size, total), 0, 1);
+            rows.push_str("% | ");
+            size_cache.push(&mut rows, opts.size, e.size, 0);
+            rows.push_str(" | ");
+            push_md_code_path(&mut rows, &e.path, root_prefix, &escaped_root);
+            rows.push_str(" |\n");
+        }
+        if !rows.is_empty() {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
         }
     }
     writeln!(w)?;
@@ -184,7 +234,7 @@ pub(crate) fn write_markdown(
     }
 
     if opts.depth > 0 {
-        let tree = render_tree(outcome, meta, opts, false);
+        let tree = render_tree_html_escaped(outcome, meta, opts);
         writeln!(w, "<details>")?;
         writeln!(
             w,
@@ -193,7 +243,8 @@ pub(crate) fn write_markdown(
         )?;
         writeln!(w)?;
         writeln!(w, "<pre>")?;
-        writeln!(w, "{}", html_escape_pre(tree.trim_end()))?;
+        w.write_all(tree.trim_end().as_bytes())?;
+        writeln!(w)?;
         writeln!(w, "</pre>")?;
         writeln!(w)?;
         writeln!(w, "</details>")?;

@@ -6,6 +6,74 @@
 > v0.5.0 以前の GitHub Release 本文は Full Changelog のみだったため、
 > タグ間のコミットと当時の README / USAGE / ACCURACY を根拠にまとめた。
 
+## [0.7.10](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.10) (2026-12-21)
+
+### 追加
+
+- text / Markdown / HTML レポートの生成日時を、ローカルタイムゾーンと OS の
+  地域設定（ロケール）の日時形式で表示するようにしました。表示形式は
+  `--lang` に依存しません。JSON の `generated_at` は従来どおり UTC の
+  ISO-8601、`schema_version` は 5 のままです。TUI で保存するファイル名にも
+  ローカル時刻を使います。
+
+### 性能改善
+
+- Windows のネイティブ ディレクトリ列挙をローカル ReFS / exFAT / FAT32 にも
+  拡大し、短い ASCII 名のインライン保持、名前バッチ追加、親集計の逐次更新、
+  `Node` 配置のコンパクト化、ハードリンク候補ソートの高速化を追加しました。
+- Linux の走査で `getdents64`、ディレクトリ fd 相対の `fstatat`、遅延パス
+  構築、ワーカー単位のハードリンク集計を導入しました。
+- JSON / CSV のバッファリングと ASCII 高速エスケープ、トップ一覧の一括走査・
+  事前確保、ツリー描画の再利用バッファと出力事前確保、Markdown / HTML の
+  埋め込みツリーの描画時エスケープ、人間向け出力の行バッチ書き込みを追加
+  しました。計測条件と結果は `docs/verification/` と `BENCHMARKS` を参照して
+  ください。
+- `--shared-blocks` の Windows ローカル ReFS 検証でハンドル再利用・スナップ
+  ショット・extent バッファ再利用を追加しました。
+
+### 修正
+
+- Unix の `--shared-blocks` で、複数ワーカーが同じハードリンクを処理した場合に
+  `shared_blocks_once` が二重計上され得る問題を修正しました。
+- Windows の共有ブロック判定で、フォルダにマウントしたボリュームやドライブ
+  レター再利用時にファイルシステムを誤分類し得る問題を修正しました。
+- ReFS のディレクトリレコード解析で、短い最終レコードの最小長判定と、
+  検証前の構造体参照生成による境界外参照リスクを修正しました。
+- ReFS のハードリンクキーで、merged handle 経路と native / fallback 経路の
+  volume serial 取得源が混在していた問題を修正しました。
+- Linux のディレクトリ open に `O_DIRECTORY | O_NONBLOCK | O_CLOEXEC` を
+  指定し、FIFO への置換時にハングし得る問題を修正しました。
+- Windows の日時 API バッファ長検証と、ローカル日時のテキスト / Markdown
+  向け無害化を追加しました。Unix のロケール処理は `setlocale` による
+  プロセス全体の変更をやめ、スレッドローカルな `newlocale` / `uselocale` /
+  `freelocale` に変更しました。
+
+### 検証
+
+- Windows 11 / ローカル NTFS で release テスト（通常 / `probe` 付き）、
+  clippy、fmt、Linux / macOS ターゲット check を実施しました。単体・統合
+  テストは lib `441`、bin `6`、`cli_output` `31`、`windows_fs` `30`、
+  `scan` `18` ほかが成功しています。詳細は
+  `docs/verification/windows.md` を参照してください。
+- WSL2 / ext4（glibc）で release テストと出力・性能検証を実施しました。
+- WSL2 の `x86_64-unknown-linux-musl` ターゲットで全ターゲット check
+  （`probe` あり・なし）、release テスト、静的 musl の `tar.gz` / `.deb` /
+  `.rpm` 生成とパッケージ検証を実施しました。ネットワーク系シンボルが
+  含まれないことも確認しています。
+- 実機 / WSL の詳細と未実施項目は `docs/verification/` を参照してください。
+
+### 注意・制限
+
+- 人間向けレポートの日時形式は OS の地域設定に従うため、実行環境の
+  ロケールによって表示が異なります。musl の最小ロケール環境では C ロケール
+  形式にフォールバックします。
+- フォルダにマウントした ReFS / exFAT / FAT32 やドライブレター差し替えの
+  実機検証は未実施です。コード修正・単体テスト・コンパイル検証までです。
+- `dskr` の公開 Rust API は CLI / JSON / CSV の互換性を保証するものでは
+  ありません。今回 `Node` のカウント型、`Tree::nodes` の `NodeStore` 化、
+  `ReportMeta::generated_at_local` 追加など内部公開型の変更があります。
+  CLI と JSON / CSV schema（`schema_version` 5）は互換です。
+
 ## [0.7.9](https://github.com/QuunQuickKick/dskr/releases/tag/v0.7.9) (2026-12-18)
 
 ### 追加
