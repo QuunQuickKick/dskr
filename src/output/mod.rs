@@ -272,7 +272,7 @@ pub(crate) fn collect_top_dirs_and_files(
         } else {
             path.truncate(prefix_len);
             path.push(MAIN_SEPARATOR);
-            path.push_str(&tree.name(idx).to_string_lossy());
+            crate::format::push_os_str_lossy(&mut path, tree.name(idx));
         }
         let node = tree.node(idx);
         let is_dir = node.kind == NodeKind::Dir;
@@ -384,7 +384,7 @@ pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metr
         } else {
             path.truncate(prefix_len);
             path.push(MAIN_SEPARATOR);
-            path.push_str(&tree.name(idx).to_string_lossy());
+            crate::format::push_os_str_lossy(&mut path, tree.name(idx));
         }
         let node = tree.node(idx);
         let size = node_size(tree, idx, metric);
@@ -638,7 +638,7 @@ fn push_display_path(out: &mut String, root: &str, parts: &[&OsStr]) {
     out.push_str(root.trim_end_matches(['/', '\\']));
     for part in parts {
         out.push(MAIN_SEPARATOR);
-        out.push_str(&part.to_string_lossy());
+        crate::format::push_os_str_lossy(out, part);
     }
 }
 
@@ -656,7 +656,7 @@ pub(crate) fn display_path(root: &str, parts: &[&OsStr]) -> String {
     out.push_str(root);
     for part in parts {
         out.push(MAIN_SEPARATOR);
-        out.push_str(&part.to_string_lossy());
+        crate::format::push_os_str_lossy(&mut out, part);
     }
     out
 }

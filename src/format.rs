@@ -291,6 +291,17 @@ pub(crate) fn push_sanitized_display(out: &mut String, s: &str) {
     }
 }
 
+/// `OsStr` を lossy 文字列として追記する。ASCII なら検証を省略する。
+pub(crate) fn push_os_str_lossy(out: &mut String, s: &std::ffi::OsStr) {
+    let bytes = s.as_encoded_bytes();
+    if bytes.is_ascii() {
+        // SAFETY: ASCII バイト列は UTF-8 として妥当。
+        out.push_str(unsafe { std::str::from_utf8_unchecked(bytes) });
+    } else {
+        out.push_str(&s.to_string_lossy());
+    }
+}
+
 /// `sanitize_display` と同じ無害化を `OsStr` から既存の `String` へ追記する。
 pub(crate) fn push_sanitized_os_str(out: &mut String, s: &std::ffi::OsStr) {
     let bytes = s.as_encoded_bytes();
@@ -329,6 +340,15 @@ mod tests {
             let mut out = String::new();
             push_u64(&mut out, value);
             assert_eq!(out, format!("{value}"));
+        }
+    }
+
+    #[test]
+    fn os_str_lossy_matches_std() {
+        for case in ["plain/path.txt", "a\tb\n", "日本語.txt"] {
+            let mut out = String::new();
+            push_os_str_lossy(&mut out, std::ffi::OsStr::new(case));
+            assert_eq!(out, case, "{case:?}");
         }
     }
 
