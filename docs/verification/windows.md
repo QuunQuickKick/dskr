@@ -1,5 +1,52 @@
 # Windows
 
+## 2026-12-21 - v0.7.10 release artifact benchmarks
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory
+- Filesystem: local NTFS, 4096 bytes/cluster, warm cache; Defender real-time
+  protection on, no exclusion
+- Privilege: standard user
+- dskr: published v0.7.10 release artifact `dskr-0.7.10-windows-x86_64.zip`
+  (archive SHA-256
+  `8f842ce2d6115cade78a74338d4f7f9c3dcae6ec817bc814f14966a14739febe`;
+  binary SHA-256
+  `11c07d1bb297d95e7887b9c6f6852941dbd95f7e0db9bb7f631701705d4730b7`)
+- Commands:
+  - `scripts\bench-windows.ps1 -Bin <release>\dskr.exe -Label v0.7.10 -Sizes 100000,1000000 -Repeats 5 -Warmup 1 -Tools gdu,dua -Strict -Commit v0.7.10 -Out <temp>\bench-0.7.10.tsv`
+  - `scripts\bench-windows.ps1 -CreateOnly -Sizes 100000,1000000 -FileSize 1024 -Base <temp>\dskr-bench-v0710-1k`
+  - `scripts\bench-windows.ps1 -Bin <release>\dskr.exe -Label v0.7.10 -Sizes 100000,1000000 -FileSize 1024 -Repeats 5 -Warmup 1 -Tools gdu,dua -Strict -Commit v0.7.10 -Base <temp>\dskr-bench-v0710-1k -Out <temp>\bench-0.7.10-1k.tsv`
+- Result: PASS (`-Strict`, all measurements exit 0; medians of 5 runs,
+  1,000 files per directory, gdu `6.0.0`, dua `3.1.1`):
+
+  | Data | Tool | wall (ms) | Peak working set (MiB) | CPU (s) |
+  |---|---|---:|---:|---:|
+  | 100,000 × 0 B | dskr | 46 | 4.5 | 0.03 |
+  | | gdu | 91 | 29.6 | 0.20 |
+  | | dua | 46 | 16.3 | 0.11 |
+  | 100,000 × 1 KiB | dskr | 45 | 20.3 | 0.02 |
+  | | gdu | 92 | 29.2 | 0.20 |
+  | | dua | 46 | 16.0 | 0.16 |
+  | 1,000,000 × 0 B | dskr | 93 | 80.7 | 0.53 |
+  | | gdu | 261 | 34.3 | 1.45 |
+  | | dua | 139 | 70.5 | 0.94 |
+  | 1,000,000 × 1 KiB | dskr | 141 | 92.2 | 0.47 |
+  | | gdu | 261 | 34.2 | 1.50 |
+  | | dua | 125 | 70.6 | 1.05 |
+
+  - Compared with v0.7.5: 1,000,000 × 0 B improved from 409 ms / 99.1 MiB
+    to 93 ms / 80.7 MiB; 1,000,000 × 1 KiB improved from 442 ms / 122.2 MiB
+    to 141 ms / 92.2 MiB.
+  - At 100,000 × 0 B the Peak working set median was 4.5 MiB across runs
+    ranging from 3.9 to 19.4 MiB; the raw variation is kept in the TSV.
+- Not run:
+  - cold cache, Defender exclusions, other Windows versions or filesystems.
+- Limitations:
+  - Values are environment-dependent; do not compare directly with Linux.
+  - The 1,000,000 × 1 KiB fixture uses data-bearing files; the benchmark does
+    not cover sparse/compressed files or hard links.
+- Logs: not committed (under `<temp>\dskr-bench*`; raw TSV is gitignored)
+
 ## 2026-12-21 - Release prep v0.7.10
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

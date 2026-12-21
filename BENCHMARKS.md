@@ -13,12 +13,70 @@ environment-dependent.
 
 | Date | Data | Result |
 |---|---|---|
+| 2026-12-21 | 1,000,000 files, 0 B and 1 KiB (warm cache, Linux ext4, static musl) | dskr 0.7.10: 271–341 ms / 63.5 MiB / cancel 4 ms; gdu 395–401 ms / 622–628 MiB; du 1.03–1.12 s; ncdu 1.12–1.16 s; dua 4.10–4.16 s |
+| 2026-12-21 | 100,000 hidden files (warm cache, Linux ext4, static musl) | dskr 0.7.10: 46 ms / 8.4 MiB; `--exclude-hidden`: 19 ms / 2.8 MiB |
+| 2026-12-21 | 100,000 and 1,000,000 files, 0 B and 1 KiB (warm cache, Windows 11 NTFS) | dskr 0.7.10: 45–141 ms / 4.5–92.2 MiB; gdu 6.0.0: 91–261 ms / 29.2–34.3 MiB; dua 3.1.1: 46–139 ms / 16.0–70.6 MiB |
+| 2026-12-21 | 10,000 × 16 KiB, 50% reflinks (warm cache, Linux Btrfs loop) | dskr 0.7.10: report plain 21 ms / `--shared-blocks` 42 ms (RSS 2.9 → 5.7 MiB); JSON 23 → 45–46 ms |
+| 2026-12-21 | 10,000 × 16 KiB (warm cache, Linux ext4, static musl) | dskr 0.7.10: report plain 20 ms / `--shared-blocks` 24 ms; JSON 22–23 ms; RSS 2.8–2.9 MiB |
 | 2026-12-12 | 1,000,000 files, 0 B and 1 KiB (warm cache, Linux ext4, static musl) | dskr 0.7.4: 763–795 ms / 85 MiB / cancel 6 ms; gdu 0.39–0.40 s / 623–629 MiB; du 1.04–1.15 s; ncdu 1.09–1.23 s; dua 4.06–4.36 s; local glibc build: 316 ms |
 | 2026-12-12 | 100,000 hidden files (warm cache, Linux ext4, static musl) | dskr 0.7.4: 86 ms / 10.3 MiB; `--exclude-hidden`: 19 ms / 2.6 MiB |
 | 2026-12-13 | 7 filesystems × 6 fixture patterns (1,000–10,000 files) | dskr 0.7.4: 23–47 ms at 10k on vfat/exFAT/XFS/Btrfs (1 KiB); ntfs-3g 752 ms; on ntfs-3g dua 577 ms, gdu 921 ms, du 1,266 ms |
 | 2026-12-13 | 1,000,000 files, 0 B (warm cache, Windows 11 NTFS) | dskr 0.7.4: 14.3 s / 96 MiB; gdu 6.0.0: 249 ms / 35 MiB; dua 3.1.1: 126 ms / 69 MiB |
 | 2026-12-13 | 1,000,000 files, 0 B and 1 KiB (Windows 11 NTFS, dskr 0.7.5 native directory enumeration) | dskr 0.7.5: 409 ms / 99 MiB (0 B), 442 ms / 122 MiB (1 KiB); gdu 6.0.0: 248–250 ms / 34–35 MiB; dua 3.1.1: 125 ms / 70 MiB |
 | 2026-12-13 | 10,000 × 16 KiB (warm cache, Linux ext4) | dskr 0.7.6: plain 23 ms / 1.9 MiB; `--shared-blocks` 23 ms / 1.9 MiB; `--metric shared-once` 23 ms / 1.9 MiB |
+
+## Comparison run on 2026-12-21 (v0.7.10)
+
+Conditions: Linux WSL2 / kernel `6.18.58.1-microsoft-standard-WSL2` /
+Intel Core i5-11400H / 12 threads / 15.5 GiB / ext4 (`/dev/sdd`, 4096-byte
+block) / warm cache / median of 5 runs / 1,000 files per directory / depth 2 /
+no hard links. The release artifact is the static musl
+`dskr-0.7.10-linux-x86_64.tar.gz` (archive SHA-256
+`743ecd898f80231282805cc3b6ca13dc95df0de701b66a5f10f9b1165bdd1649`;
+binary SHA-256
+`284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`); verify
+the attached `.sha256`. The default JSON output is compared with gdu `5.25.0`,
+dua `3.0.3`, ncdu `1.22`, and du (GNU coreutils) `9.7`.
+
+| Data | Tool | wall (ms) | max RSS (MiB) | CPU (s) |
+|---|---|---:|---:|---:|
+| 10,000 × 1 KiB | dskr | 22 | 2.7 | 0.02 |
+| | du | 21 | 2.3 | 0.00 |
+| | gdu | 42 | 8.6 | 0.02 |
+| | dua | 42 | 3.5 | 0.07 |
+| | ncdu | 21 | 2.5 | 0.00 |
+| 100,000 × 1 KiB | dskr | 49 | 8.3 | 0.17 |
+| | du | 116 | 2.4 | 0.07 |
+| | gdu | 74 | 56.4 | 0.35 |
+| | dua | 344 | 3.7 | 0.94 |
+| | ncdu | 118 | 2.5 | 0.09 |
+| 1,000,000 × 0 B | dskr | 271 | 63.5 | 1.80 |
+| | du | 1,118 | 2.6 | 1.08 |
+| | gdu | 395 | 627.6 | 3.49 |
+| | dua | 4,157 | 4.2 | 10.61 |
+| | ncdu | 1,157 | 2.6 | 1.11 |
+| 1,000,000 × 1 KiB | dskr | 341 | 63.5 | 1.74 |
+| | du | 1,032 | 2.6 | 1.01 |
+| | gdu | 401 | 622.3 | 3.66 |
+| | dua | 4,100 | 4.2 | 10.45 |
+| | ncdu | 1,116 | 2.5 | 1.07 |
+
+At 1,000,000 files dskr has the lowest wall time in this run (271–341 ms) and
+uses far less memory than gdu (63.5 MiB vs 622–628 MiB). Compared with the
+v0.7.4 table below, dskr at 100,000 × 1 KiB dropped from 105 ms to 49 ms and at
+1,000,000 files from 763–795 ms / about 85 MiB to 271–341 ms / 63.5 MiB; gdu,
+du, dua, and ncdu remain in the same ranges.
+
+dskr cancel response at 1,000,000 × 0 B (from SIGINT sent after 100 ms to
+exit, one run): 4 ms.
+
+Hidden files: 100,000 × 0 B, 1,000 files per directory, all dot-prefixed,
+default JSON output, median of 5 runs.
+
+| Case | wall (ms) | max RSS (MiB) | CPU (s) |
+|---|---:|---:|---:|
+| Default (hidden files included) | 46 | 8.4 | 0.07 |
+| `--exclude-hidden` | 19 | 2.8 | 0.00 |
 
 ## Comparison run on 2026-12-12 (v0.7.4)
 
@@ -329,7 +387,7 @@ skipped unless `BENCH_STRICT=1` is set. Set `BENCH_TOOLS=` to disable them. A
 run with a size of 1,000,000 or more and an empty `BENCH_TOOLS` prints a hint,
 so large-data results do not silently lack cross-tool numbers.
 
-## Shared-block accounting (Btrfs / ext4, 2026-12-13)
+## Shared-block accounting (Btrfs / ext4, 2026-12-21)
 
 `--shared-blocks` is tested and measured by `scripts/bench-shared-blocks.sh`.
 The script mounts a Btrfs single-device loop image (or uses `DSKR_BENCH_DIR` /
@@ -341,25 +399,26 @@ without root.
 
 ### ext4 reference
 
-Conditions: Linux WSL2 / ext4 `/dev/sdd` / warm cache / 10,000 × 16 KiB /
-100 files per directory / no clones / 5-run medians / 2 warmups /
-dskr 0.7.6 static musl release (`dskr-0.7.6-linux-x86_64`, SHA-256
-`a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`).
+Conditions: Linux WSL2 / ext4 `/dev/sdd` / 4096-byte block / warm cache /
+10,000 × 16 KiB / 100 files per directory / no clones / 5-run medians /
+1 warmup / dskr 0.7.10 static musl release (`dskr-0.7.10-linux-x86_64`,
+binary SHA-256
+`284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`).
 `report` and `json` are measured separately.
 
 | Format | Variant | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
-| report | plain | 23 | 1.9 | 0.02 |
-| report | `--shared-blocks` | 23 | 1.9 | 0.02 |
-| json | plain | 23 | 1.9 | 0.03 |
-| json | `--shared-blocks` | 23 | 1.9 | 0.03 |
-| json | `--metric shared-once` | 23 | 1.9 | 0.03 |
+| report | plain | 20 | 2.9 | 0.00 |
+| report | `--shared-blocks` | 24 | 2.8 | 0.02 |
+| json | plain | 22 | 2.9 | 0.02 |
+| json | `--shared-blocks` | 23 | 2.8 | 0.02 |
+| json | `--metric shared-once` | 23 | 2.9 | 0.02 |
 
-The non-sharing ext4 path does not call FIEMAP; the difference is within the
-run-to-run noise. This confirms that the feature does not change
-`allocated` / `logical`, and that the record / JSON fields add no measurable
-cost at this size. RSS is sampled every 10 ms and varied between about 1.9 and
-2.8 MiB across runs.
+The non-sharing ext4 path does not call FIEMAP. The 0.7.10 run shows at most
+4 ms wall-time difference (report 20 → 24 ms, JSON 22 → 23 ms) and median RSS
+of 2.8–2.9 MiB for every variant. This confirms that the feature does not
+change `allocated` / `logical` and that the record / JSON fields add little
+cost at this size. RSS is sampled every 10 ms.
 
 ### Btrfs reference
 
@@ -369,8 +428,8 @@ compression), warm cache, 5-run medians. The full run requires sudo:
 
 ```sh
 sudo bash scripts/bench-shared-blocks.sh \
-  --binary /path/to/dskr-0.7.6-linux-x86_64/dskr \
-  --commit v0.7.6
+  --binary /path/to/dskr-0.7.10-linux-x86_64/dskr \
+  --commit v0.7.10
 ```
 
 The script aborts unless `shared_blocks_exact=true`, `baseline=false`,
@@ -390,33 +449,33 @@ Fixtures:
 schema/output path (plain / shared / shared-once). Variants rotate within each
 repetition to reduce order effects.
 
-Reference run on 2026-12-13: WSL2 / kernel `6.18.58.1-microsoft-standard-WSL2`
+Reference run on 2026-12-21: WSL2 / kernel `6.18.58.1-microsoft-standard-WSL2`
 / 12 threads / 15.5 GiB / Btrfs 2 GiB loop image (`fs=/dev/loop0`, single
 device, data profile single, no mixed groups, 4096-byte sectorsize, no
-compression) / warm cache / 5-run medians / 1 warmup / dskr 0.7.6 static musl
-release (SHA-256
-`a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`).
+compression) / warm cache / 5-run medians / 1 warmup / dskr 0.7.10 static musl
+release (`dskr-0.7.10-linux-x86_64`, binary SHA-256
+`284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`).
 
 | Scenario | Format | Variant | wall (ms) | max RSS (MiB) | CPU (s) |
 |---|---|---|---:|---:|---:|
-| small-clones | report | plain | 24 | 1.9 | 0.03 |
-| small-clones | report | `--shared-blocks` | 45 | 2.1 | 0.07 |
-| small-clones | json | plain | 24 | 1.8 | 0.03 |
-| small-clones | json | `--shared-blocks` | 47 | 2.1 | 0.16 |
-| small-clones | json | `--metric shared-once` | 47 | 2.1 | 0.16 |
-| large-clones | report/json | plain / shared / shared-once | 18–19 | 0.0* | 0.00 |
-| partial-rewrite | report/json | plain / shared / shared-once | 18 | 0.0* | 0.00 |
+| small-clones | report | plain | 21 | 2.9 | 0.00 |
+| small-clones | report | `--shared-blocks` | 42 | 5.7 | 0.05 |
+| small-clones | json | plain | 23 | 2.8 | 0.02 |
+| small-clones | json | `--shared-blocks` | 45 | 5.4 | 0.16 |
+| small-clones | json | `--metric shared-once` | 46 | 5.4 | 0.16 |
+| large-clones | report/json | plain / shared / shared-once | 17–18 | 0.0* | 0.00 |
+| partial-rewrite | report/json | plain / shared / shared-once | 17–18 | 0.0* | 0.00 |
 
 \* RSS is sampled every 10 ms. The 8-file / 4-file scans are shorter than the
 sampling interval; `0.0` means below resolution, not zero memory. Their purpose
 is correctness and large-extent / partial-rewrite coverage, not a resolved
 performance comparison.
 
-The meaningful overhead is the many-file case: `--shared-blocks` roughly
-doubles wall time (24 → 45–47 ms) and increases CPU (0.03 → 0.07–0.16 s) and
-RSS (1.8–1.9 → 2.1 MiB) because it calls FIEMAP per file and keeps extent
-ranges. The JSON path is slightly higher than report due to the `shared_once`
-fields.
+The meaningful overhead is the many-file case: `--shared-blocks` doubles
+wall time (report 21 → 42 ms; JSON 23 → 45–46 ms) and increases CPU (report
+0.00 → 0.05 s; JSON 0.02 → 0.16 s) and RSS (2.8–2.9 → 5.4–5.7 MiB) because it
+calls FIEMAP per file and keeps extent ranges. The JSON path is slightly
+higher than report due to the `shared_once` fields.
 
 > CI smoke numbers are not reference values. The WSL2 run above is the
 > reference; preliminary CI output only verifies the harness and exactness.
@@ -458,6 +517,39 @@ requested number of repetitions (default 5) and prints medians; use
 harness. The fixture marker is stored outside the scanned tree, and changing
 the fixture parameters regenerates it. Cold cache and Defender exclusions are
 not automated.
+
+### Windows comparison on 2026-12-21 (v0.7.10)
+
+Conditions: Windows 11 build 26300 / Intel Core i5-11400H / 12 threads /
+31.7 GiB / local NTFS / warm cache / Defender real-time protection on / median
+of 5 runs / 1,000 files per directory / depth 2 / no hard links. The release
+artifact is `dskr-0.7.10-windows-x86_64.zip` (archive SHA-256
+`8f842ce2d6115cade78a74338d4f7f9c3dcae6ec817bc814f14966a14739febe`;
+binary SHA-256
+`11c07d1bb297d95e7887b9c6f6852941dbd95f7e0db9bb7f631701705d4730b7`); verify
+the attached `.sha256`. Tools: gdu `6.0.0`, dua `3.1.1`.
+
+| Data | Tool | wall (ms) | peak working set (MiB) | CPU (s) |
+|---|---|---:|---:|---:|
+| 100,000 × 0 B | dskr | 46 | 4.5 | 0.03 |
+| | gdu | 91 | 29.6 | 0.20 |
+| | dua | 46 | 16.3 | 0.11 |
+| 100,000 × 1 KiB | dskr | 45 | 20.3 | 0.02 |
+| | gdu | 92 | 29.2 | 0.20 |
+| | dua | 46 | 16.0 | 0.16 |
+| 1,000,000 × 0 B | dskr | 93 | 80.7 | 0.53 |
+| | gdu | 261 | 34.3 | 1.45 |
+| | dua | 139 | 70.5 | 0.94 |
+| 1,000,000 × 1 KiB | dskr | 141 | 92.2 | 0.47 |
+| | gdu | 261 | 34.2 | 1.50 |
+| | dua | 125 | 70.6 | 1.05 |
+
+Compared with the v0.7.5 table below, dskr at 1,000,000 × 0 B dropped from
+409 ms / 99.1 MiB to 93 ms / 80.7 MiB, and at 1,000,000 × 1 KiB from
+442 ms / 122.2 MiB to 141 ms / 92.2 MiB. At 100,000 × 0 B it dropped from 77 ms
+to 46 ms. In this run dskr has the lowest wall and CPU time at 1,000,000 files;
+gdu keeps the lowest peak working set. The values are environment-dependent;
+do not compare them directly with the Linux tables.
 
 ### Windows comparison on 2026-12-13 (v0.7.4)
 

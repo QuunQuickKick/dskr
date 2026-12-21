@@ -1,5 +1,77 @@
 # WSL
 
+## 2026-12-21 - v0.7.10 release artifact benchmarks
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB
+- Filesystem: ext4 (`/dev/sdd`, 4096-byte block), warm cache; Btrfs 2 GiB
+  single-device loop image for the shared-block run
+- Privilege: standard user; Btrfs loop mount via root
+- dskr: published v0.7.10 release artifact
+  `dskr-0.7.10-linux-x86_64.tar.gz` (archive SHA-256
+  `743ecd898f80231282805cc3b6ca13dc95df0de701b66a5f10f9b1165bdd1649`;
+  static musl binary SHA-256
+  `284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`)
+- Commands:
+  - `scripts/bench.sh` with `<release>/dskr`:
+    - `BENCH_BASE=~/dskr-bench BENCH_SIZES="10000 100000 1000000" BENCH_FILES_PER_DIR=1000 BENCH_FILE_SIZE=1024 BENCH_REPEATS=5 BENCH_WARMUP=1 BENCH_TOOLS="gdu dua ncdu" BENCH_STRICT=1 BENCH_COMMIT=v0.7.10`
+    - `BENCH_BASE=~/dskr-bench-v0710-0b BENCH_SIZES=1000000 BENCH_FILES_PER_DIR=1000 BENCH_FILE_SIZE=0 BENCH_REPEATS=5 BENCH_WARMUP=1 BENCH_TOOLS="gdu dua ncdu" BENCH_CANCEL_AFTER_MS=100 BENCH_STRICT=1 BENCH_COMMIT=v0.7.10`
+    - hidden 100,000 × 0 B with `BENCH_BASE=~/dskr-bench-v0710-hidden BENCH_SIZES=100000 BENCH_FILES_PER_DIR=1000 BENCH_FILE_SIZE=0 BENCH_HIDDEN_RATIO=100` (and the same repeats / tools / strict / commit as above), once with default arguments and once with `BENCH_DSKR_ARGS=--exclude-hidden`
+  - `scripts/bench-shared-blocks.sh --binary <release>/dskr --commit v0.7.10`
+    (the root wrapper mounts the loop image and drops to the standard user for
+    the tests and measurements)
+- Result: PASS (`BENCH_STRICT=1`, all measurements exit 0; medians of 5 runs,
+  1,000 files per directory, default JSON output, gdu `5.25.0`, dua `3.0.3`,
+  ncdu `1.22`, du (GNU coreutils) `9.7`):
+
+  | Data | Tool | wall (ms) | max RSS (MiB) | CPU (s) |
+  |---|---|---:|---:|---:|
+  | 10,000 × 1 KiB | dskr | 22 | 2.7 | 0.02 |
+  | | du | 21 | 2.3 | 0.00 |
+  | | gdu | 42 | 8.6 | 0.02 |
+  | | dua | 42 | 3.5 | 0.07 |
+  | | ncdu | 21 | 2.5 | 0.00 |
+  | 100,000 × 1 KiB | dskr | 49 | 8.3 | 0.17 |
+  | | du | 116 | 2.4 | 0.07 |
+  | | gdu | 74 | 56.4 | 0.35 |
+  | | dua | 344 | 3.7 | 0.94 |
+  | | ncdu | 118 | 2.5 | 0.09 |
+  | 1,000,000 × 0 B | dskr | 271 | 63.5 | 1.80 |
+  | | du | 1,118 | 2.6 | 1.08 |
+  | | gdu | 395 | 627.6 | 3.49 |
+  | | dua | 4,157 | 4.2 | 10.61 |
+  | | ncdu | 1,157 | 2.6 | 1.11 |
+  | 1,000,000 × 1 KiB | dskr | 341 | 63.5 | 1.74 |
+  | | du | 1,032 | 2.6 | 1.01 |
+  | | gdu | 401 | 622.3 | 3.66 |
+  | | dua | 4,100 | 4.2 | 10.45 |
+  | | ncdu | 1,116 | 2.5 | 1.07 |
+
+  - Cancel response (1,000,000 × 0 B, SIGINT after 100 ms, single run): 4 ms.
+  - Hidden 100,000 × 0 B: default 46 ms / 8.4 MiB / 0.07 s CPU;
+    `--exclude-hidden` 19 ms / 2.8 MiB / 0.00 s CPU.
+  - Shared blocks: Btrfs tests `4 passed; 0 failed`; preflight exact and
+    allocated/logical invariance passed. small-clones (10,000 × 16 KiB, 50%
+    clones): report plain 21 ms / 2.9 MiB vs `--shared-blocks` 42 ms / 5.7 MiB;
+    JSON plain 23 ms / 2.8 MiB vs shared 45 ms / 5.4 MiB and shared-once
+    46 ms / 5.4 MiB. large-clones (8 × 64 MiB) and partial-rewrite
+    (4 × 64 MiB + 4 KiB) were 17–18 ms.
+  - ext4 reference (10,000 × 16 KiB): report plain 20 ms vs shared 24 ms; JSON
+    plain 22 ms vs shared / shared-once 23 ms; median RSS 2.8–2.9 MiB.
+  - Reused the existing 100,000 / 1,000,000 × 1 KiB fixtures after updating
+    old marker records to the current 7-field format; generated the 10,000 ×
+    1 KiB, 1,000,000 × 0 B, and hidden fixtures fresh.
+- Not run:
+  - native Linux / macOS / Windows, cold cache, XFS reflink, other Btrfs
+    profiles, Windows ReFS shared-block benchmarks, CI.
+- Limitations:
+  - Values depend on the WSL2 / kernel / warm-cache environment.
+  - RSS is sampled every 10 ms; the 4- and 8-file shared-block scenarios report
+    `0.0` MiB below resolution.
+- Logs: not committed (under `<tmp>` and `~/dskr-bench*`; raw TSVs are outside
+  the repository)
+
 ## 2026-12-21 - Release prep v0.7.10 Linux packages
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

@@ -12,12 +12,70 @@
 
 | 日付 | データ | 結果 |
 |---|---|---|
+| 2026-12-21 | 1,000,000 ファイル、0 B と 1 KiB (warm cache、Linux ext4、static musl) | dskr 0.7.10: 271〜341 ms / 63.5 MiB / キャンセル 4 ms、gdu 395〜401 ms / 622〜628 MiB、du 1.03〜1.12 秒、ncdu 1.12〜1.16 秒、dua 4.10〜4.16 秒 |
+| 2026-12-21 | 100,000 隠しファイル (warm cache、Linux ext4、static musl) | dskr 0.7.10: 46 ms / 8.4 MiB、`--exclude-hidden`: 19 ms / 2.8 MiB |
+| 2026-12-21 | 100,000 と 1,000,000 ファイル、0 B と 1 KiB (warm cache、Windows 11 NTFS) | dskr 0.7.10: 45〜141 ms / 4.5〜92.2 MiB、gdu 6.0.0: 91〜261 ms / 29.2〜34.3 MiB、dua 3.1.1: 46〜139 ms / 16.0〜70.6 MiB |
+| 2026-12-21 | 10,000 × 16 KiB、50% reflink (warm cache、Linux Btrfs loop) | dskr 0.7.10: report plain 21 ms / `--shared-blocks` 42 ms (RSS 2.9 → 5.7 MiB)、JSON 23 → 45〜46 ms |
+| 2026-12-21 | 10,000 × 16 KiB (warm cache、Linux ext4、static musl) | dskr 0.7.10: report plain 20 ms / `--shared-blocks` 24 ms、JSON 22〜23 ms、RSS 2.8〜2.9 MiB |
 | 2026-12-12 | 1,000,000 ファイル (0 B と 1 KiB、warm cache, Linux ext4, static musl) | dskr 0.7.4: 763〜795 ms / 最大 RSS 85 MiB / キャンセル 6 ms、gdu 0.39〜0.40 秒 / 623〜629 MiB、du 1.04〜1.15 秒、ncdu 1.09〜1.23 秒、dua 4.06〜4.36 秒、ローカル glibc ビルド: 316 ms |
 | 2026-12-12 | 100,000 隠しファイル (warm cache, Linux ext4, static musl) | dskr 0.7.4: 86 ms / 10.3 MiB、`--exclude-hidden`: 19 ms / 2.6 MiB |
 | 2026-12-13 | loop イメージ上の 7 ファイルシステム × 6 パターン (1,000〜10,000 ファイル) | dskr 0.7.4: 10k で vfat/exFAT/XFS/Btrfs は 23〜47 ms (1 KiB)、ntfs-3g は 752 ms、ntfs-3g の dua は 577 ms、gdu は 921 ms、du は 1,266 ms |
 | 2026-12-13 | 1,000,000 ファイル、0 B (warm cache、Windows 11 NTFS) | dskr 0.7.4: 14.3 秒 / 96 MiB、gdu 6.0.0: 249 ms / 35 MiB、dua 3.1.1: 126 ms / 69 MiB |
 | 2026-12-13 | 1,000,000 ファイル、0 B と 1 KiB (Windows 11 NTFS、dskr 0.7.5 のネイティブ列挙) | dskr 0.7.5: 0 B は 409 ms / 99 MiB、1 KiB は 442 ms / 122 MiB、gdu 6.0.0: 248〜250 ms / 34〜35 MiB、dua 3.1.1: 125 ms / 70 MiB |
 | 2026-12-13 | 10,000 × 16 KiB (warm cache、Linux ext4) | dskr 0.7.6: plain 23 ms / 1.9 MiB、`--shared-blocks` 23 ms / 1.9 MiB、`--metric shared-once` 23 ms / 1.9 MiB |
+
+## 2026-12-21 の比較測定 (v0.7.10)
+
+条件: Linux WSL2 / カーネル `6.18.58.1-microsoft-standard-WSL2` /
+Intel Core i5-11400H / 12 スレッド / 15.5 GiB / ext4 (`/dev/sdd`、4096 バイト
+ブロック) / warm cache / 5 回の中央値 / 1 ディレクトリあたり 1,000 ファイル /
+深さ 2 / ハードリンクなし。配布成果物は静的 musl の
+`dskr-0.7.10-linux-x86_64.tar.gz` (アーカイブの SHA-256
+`743ecd898f80231282805cc3b6ca13dc95df0de701b66a5f10f9b1165bdd1649`、
+バイナリの SHA-256
+`284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`)。
+添付の `.sha256` を確認してください。既定の JSON 出力を gdu `5.25.0`、
+dua `3.0.3`、ncdu `1.22`、du (GNU coreutils) `9.7` と比較しています。
+
+| データ | ツール | wall (ms) | 最大 RSS (MiB) | CPU (s) |
+|---|---|---:|---:|---:|
+| 10,000 × 1 KiB | dskr | 22 | 2.7 | 0.02 |
+| | du | 21 | 2.3 | 0.00 |
+| | gdu | 42 | 8.6 | 0.02 |
+| | dua | 42 | 3.5 | 0.07 |
+| | ncdu | 21 | 2.5 | 0.00 |
+| 100,000 × 1 KiB | dskr | 49 | 8.3 | 0.17 |
+| | du | 116 | 2.4 | 0.07 |
+| | gdu | 74 | 56.4 | 0.35 |
+| | dua | 344 | 3.7 | 0.94 |
+| | ncdu | 118 | 2.5 | 0.09 |
+| 1,000,000 × 0 B | dskr | 271 | 63.5 | 1.80 |
+| | du | 1,118 | 2.6 | 1.08 |
+| | gdu | 395 | 627.6 | 3.49 |
+| | dua | 4,157 | 4.2 | 10.61 |
+| | ncdu | 1,157 | 2.6 | 1.11 |
+| 1,000,000 × 1 KiB | dskr | 341 | 63.5 | 1.74 |
+| | du | 1,032 | 2.6 | 1.01 |
+| | gdu | 401 | 622.3 | 3.66 |
+| | dua | 4,100 | 4.2 | 10.45 |
+| | ncdu | 1,116 | 2.5 | 1.07 |
+
+1,000,000 ファイルでは、この実行で dskr の wall time が最小 (271〜341 ms) で、
+gdu (622〜628 MiB) よりはるかに少ないメモリ (63.5 MiB) です。下の v0.7.4 の表と
+比べると、dskr は 100,000 × 1 KiB で 105 ms から 49 ms、1,000,000 ファイルで
+763〜795 ms / 約 85 MiB から 271〜341 ms / 63.5 MiB に短縮しました。
+gdu、du、dua、ncdu は同じ範囲に収まっています。
+
+dskr の中止応答 (1,000,000 × 0 B、開始 100 ms 後の SIGINT 送信から終了まで、
+1 回): 4 ms。
+
+隠しファイル: 100,000 × 0 B、1 ディレクトリあたり 1,000 ファイル、すべて
+ドット始まり、既定の JSON 出力、5 回の中央値。
+
+| ケース | wall (ms) | 最大 RSS (MiB) | CPU (s) |
+|---|---:|---:|---:|
+| 既定 (隠しファイルを含む) | 46 | 8.4 | 0.07 |
+| `--exclude-hidden` | 19 | 2.8 | 0.00 |
 
 ## 2026-12-12 の比較測定 (v0.7.4)
 
@@ -296,7 +354,7 @@ sudo env BENCH_DROP_CACHES=1 scripts/bench.sh
 
 gdu / dua / ncdu は同梱せず、自動インストールもしません。既定では利用者が導入した実行ファイルを呼び出し、未導入ならスキップします (`BENCH_STRICT=1` ではエラー)。比較を無効にする場合は `BENCH_TOOLS=` を指定します。1,000,000 以上のサイズを `BENCH_TOOLS` 空で測る場合はヒントを表示し、大規模データの結果だけ他ツール比較が欠けるのを防ぎます。
 
-## 共有ブロックの集計 (Btrfs / ext4、2026-12-13)
+## 共有ブロックの集計 (Btrfs / ext4、2026-12-21)
 
 `--shared-blocks` のテストと計測は `scripts/bench-shared-blocks.sh` で行います。
 Btrfs single-device の loop image を mount (または `DSKR_BENCH_DIR` /
@@ -307,24 +365,26 @@ Btrfs single-device の loop image を mount (または `DSKR_BENCH_DIR` /
 
 ### ext4 参考計測
 
-条件: Linux WSL2 / ext4 `/dev/sdd` / warm cache / 10,000 × 16 KiB /
-100 files/dir / clone なし / 5回中央値 / warmup 2回 /
-dskr 0.7.6 static musl release (`dskr-0.7.6-linux-x86_64`、SHA-256
-`a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`)。
+条件: Linux WSL2 / ext4 `/dev/sdd` / 4096 バイトブロック / warm cache /
+10,000 × 16 KiB / 1 ディレクトリあたり 100 ファイル / clone なし /
+5回中央値 / warmup 1回 / dskr 0.7.10 static musl release
+(`dskr-0.7.10-linux-x86_64`、バイナリの SHA-256
+`284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`)。
 `report` と `json` は別々に計測しています。
 
 | 形式 | variant | wall (ms) | 最大 RSS (MiB) | CPU (s) |
 |---|---|---:|---:|---:|
-| report | plain | 23 | 1.9 | 0.02 |
-| report | `--shared-blocks` | 23 | 1.9 | 0.02 |
-| json | plain | 23 | 1.9 | 0.03 |
-| json | `--shared-blocks` | 23 | 1.9 | 0.03 |
-| json | `--metric shared-once` | 23 | 1.9 | 0.03 |
+| report | plain | 20 | 2.9 | 0.00 |
+| report | `--shared-blocks` | 24 | 2.8 | 0.02 |
+| json | plain | 22 | 2.9 | 0.02 |
+| json | `--shared-blocks` | 23 | 2.8 | 0.02 |
+| json | `--metric shared-once` | 23 | 2.9 | 0.02 |
 
-非共有の ext4 では FIEMAP を呼ばないため、差は実行ごとのノイズ範囲です。
-`allocated` / `logical` が変わらないこと、このサイズではレコード / JSON の
-固定費が測定できないことを確認しています。RSS は 10 ms 間隔のサンプリングで、
-実行間におよそ 1.9〜2.8 MiB の幅がありました。
+非共有の ext4 では FIEMAP を呼びません。0.7.10 の実行では wall time の差は
+最大 4 ms (report 20 → 24 ms、JSON 22 → 23 ms) で、中央値 RSS は全 variant で
+2.8〜2.9 MiB でした。`allocated` / `logical` が変わらないこと、このサイズでは
+レコード / JSON フィールドの追加コストが小さいことを確認しています。
+RSS は 10 ms 間隔のサンプリングです。
 
 ### Btrfs 参考計測
 
@@ -334,8 +394,8 @@ sudo が必要です:
 
 ```sh
 sudo bash scripts/bench-shared-blocks.sh \
-  --binary /path/to/dskr-0.7.6-linux-x86_64/dskr \
-  --commit v0.7.6
+  --binary /path/to/dskr-0.7.10-linux-x86_64/dskr \
+  --commit v0.7.10
 ```
 
 スクリプトは `shared_blocks_exact=true`、`baseline=false`、
@@ -355,22 +415,22 @@ smoke variant を実行しますが、CI の数値は参照値に使いません
 含めた経路 (plain / shared / shared-once) を測ります。variant は繰り返しごとに
 順序を回して、先頭だけが有利にならないようにします。
 
-2026-12-13 の参照計測: WSL2 / kernel `6.18.58.1-microsoft-standard-WSL2` /
+2026-12-21 の参照計測: WSL2 / カーネル `6.18.58.1-microsoft-standard-WSL2` /
 12 threads / 15.5 GiB / Btrfs 2 GiB loop image (`fs=/dev/loop0`、single
 device、data profile single、mixed なし、sectorsize 4096、圧縮なし) /
-warm cache / 5回中央値 / warmup 1回 / dskr 0.7.6 static musl release
-(SHA-256
-`a56c5064499235248d6dd29bf3a4a7a83e2c67f391ef3ddbed6c8fc307f8387d`)。
+warm cache / 5回中央値 / warmup 1回 / dskr 0.7.10 static musl release
+(`dskr-0.7.10-linux-x86_64`、バイナリの SHA-256
+`284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`)。
 
 | シナリオ | 形式 | variant | wall (ms) | 最大 RSS (MiB) | CPU (s) |
 |---|---|---|---:|---:|---:|
-| small-clones | report | plain | 24 | 1.9 | 0.03 |
-| small-clones | report | `--shared-blocks` | 45 | 2.1 | 0.07 |
-| small-clones | json | plain | 24 | 1.8 | 0.03 |
-| small-clones | json | `--shared-blocks` | 47 | 2.1 | 0.16 |
-| small-clones | json | `--metric shared-once` | 47 | 2.1 | 0.16 |
-| large-clones | report/json | plain / shared / shared-once | 18〜19 | 0.0* | 0.00 |
-| partial-rewrite | report/json | plain / shared / shared-once | 18 | 0.0* | 0.00 |
+| small-clones | report | plain | 21 | 2.9 | 0.00 |
+| small-clones | report | `--shared-blocks` | 42 | 5.7 | 0.05 |
+| small-clones | json | plain | 23 | 2.8 | 0.02 |
+| small-clones | json | `--shared-blocks` | 45 | 5.4 | 0.16 |
+| small-clones | json | `--metric shared-once` | 46 | 5.4 | 0.16 |
+| large-clones | report/json | plain / shared / shared-once | 17〜18 | 0.0* | 0.00 |
+| partial-rewrite | report/json | plain / shared / shared-once | 17〜18 | 0.0* | 0.00 |
 
 \* RSS は 10 ms 間隔のサンプリングです。8ファイル / 4ファイルのスキャンは
 サンプリング間隔より短いため、`0.0` は「分解能以下」であり、メモリが 0 という
@@ -378,9 +438,10 @@ warm cache / 5回中央値 / warmup 1回 / dskr 0.7.6 static musl release
 partial rewrite の正しさを確認するためのものです。
 
 意味のある overhead は many-file ケースです。`--shared-blocks` は wall time を
-約2倍にし (24 → 45〜47 ms)、ファイルごとの FIEMAP と extent 範囲の保持により
-CPU (0.03 → 0.07〜0.16 s) と RSS (1.8〜1.9 → 2.1 MiB) が増えます。JSON は
-`shared_once` フィールドのため report より少し高くなります。
+2 倍にし (report 21 → 42 ms、JSON 23 → 45〜46 ms)、ファイルごとの FIEMAP と
+extent 範囲の保持により CPU (report 0.00 → 0.05 s、JSON 0.02 → 0.16 s) と
+RSS (2.8〜2.9 → 5.4〜5.7 MiB) が増えます。JSON は `shared_once` フィールドの
+ため report より少し高くなります。
 
 > CI の smoke 数値は参照値にしません。上の WSL2 実行を参照とし、CI は
 > ハーネスと exact の確認だけに使います。
@@ -420,6 +481,39 @@ gdu / dua は各回の末尾で測ります。既定では `PATH` 上の gdu / d
 `-HiddenRatio`、`-HardlinkRatio` は POSIX 版と同様に使えます。フィクスチャの
 マーカーは走査対象の外に置き、パラメータが変わったら作り直します。
 cold cache と Defender の除外は自動化しません。
+
+### 2026-12-21 の Windows 比較 (v0.7.10)
+
+条件: Windows 11 build 26300 / Intel Core i5-11400H / 12 スレッド /
+31.7 GiB / ローカル NTFS / warm cache / Defender リアルタイム保護有効 /
+5 回の中央値 / 1 ディレクトリ 1,000 ファイル / 深さ 2 / ハードリンクなし。
+配布成果物は `dskr-0.7.10-windows-x86_64.zip` (アーカイブの SHA-256
+`8f842ce2d6115cade78a74338d4f7f9c3dcae6ec817bc814f14966a14739febe`、
+バイナリの SHA-256
+`11c07d1bb297d95e7887b9c6f6852941dbd95f7e0db9bb7f631701705d4730b7`)。
+添付の `.sha256` を確認してください。ツール: gdu `6.0.0`、dua `3.1.1`。
+
+| データ | ツール | wall (ms) | 最大ワーキングセット (MiB) | CPU (s) |
+|---|---|---:|---:|---:|
+| 100,000 × 0 B | dskr | 46 | 4.5 | 0.03 |
+| | gdu | 91 | 29.6 | 0.20 |
+| | dua | 46 | 16.3 | 0.11 |
+| 100,000 × 1 KiB | dskr | 45 | 20.3 | 0.02 |
+| | gdu | 92 | 29.2 | 0.20 |
+| | dua | 46 | 16.0 | 0.16 |
+| 1,000,000 × 0 B | dskr | 93 | 80.7 | 0.53 |
+| | gdu | 261 | 34.3 | 1.45 |
+| | dua | 139 | 70.5 | 0.94 |
+| 1,000,000 × 1 KiB | dskr | 141 | 92.2 | 0.47 |
+| | gdu | 261 | 34.2 | 1.50 |
+| | dua | 125 | 70.6 | 1.05 |
+
+下の v0.7.5 の表と比べると、dskr は 1,000,000 × 0 B で
+409 ms / 99.1 MiB から 93 ms / 80.7 MiB、1,000,000 × 1 KiB で
+442 ms / 122.2 MiB から 141 ms / 92.2 MiB に短縮しました。100,000 × 0 B でも
+77 ms から 46 ms になりました。この実行の 1,000,000 ファイルでは dskr の wall と
+CPU が最小で、gdu の最大ワーキングセットが最小です。値は環境依存であり、
+Linux の表と直接比較しないでください。
 
 ### 2026-12-13 の Windows 比較 (v0.7.4)
 
