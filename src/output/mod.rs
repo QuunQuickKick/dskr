@@ -254,8 +254,15 @@ pub(crate) fn collect_top_dirs_and_files(
     let mut stack: Vec<(u32, usize)> = vec![(root, 0)];
     let mut dir_heap: BinaryHeap<std::cmp::Reverse<Ranked>> = BinaryHeap::new();
     let mut file_heap: BinaryHeap<std::cmp::Reverse<Ranked>> = BinaryHeap::new();
-    let mut unlimited_dirs: Vec<Ranked> = Vec::new();
-    let mut unlimited_files: Vec<Ranked> = Vec::new();
+    let (mut unlimited_dirs, mut unlimited_files) = if top == 0 {
+        let root_node = tree.node(root);
+        (
+            Vec::with_capacity(root_node.dir_count as usize),
+            Vec::with_capacity(root_node.file_count as usize),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     while let Some((idx, prefix_len)) = stack.pop() {
         let is_root = idx == root;
