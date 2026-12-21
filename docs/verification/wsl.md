@@ -1,5 +1,45 @@
 # WSL
 
+## 2026-12-21 - Use lookup table for Markdown code escaping check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-row-chunk` (`3a33f3c`) vs
+  `perf/escape-byte-table` (`066354e`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format markdown --color never
+    --depth <0|2> --top 0 --output /dev/null` (21 interleaved runs for
+    100k, 7 for 1m depth 0)
+  - Markdown output comparisons at 100k for depth 0 and 2
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-100k>` depth 0: `49.0 -> 48.4 ms` (`1.2%` faster; average
+    `1.2%`); depth 2: `69.5 -> 68.8 ms` (`1.0%` faster; average `0.4%`).
+  - `<fixture-1m>` depth 0: `525.9 -> 520.9 ms` (`0.9%` faster; average
+    `0.8%`); an earlier 5-run pass measured `523.4 -> 514.0 ms` (`1.8%`
+    faster).
+  - Output equivalence: 100k depth 0 / 2 had equal line counts and only
+    one generated-metadata line differed in each comparison.
+- Details:
+  - Verified the Markdown code escaping lookup table on Linux across list
+    and embedded-tree output.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, stable 1M depth-2
+    timings, cold-cache benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; WSL timings were noisy and 1M depth-2
+    runs were not used due to load variance. Gains are smaller than on
+    Windows. Logs and temporary binaries are outside the repository and
+    not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Batch human-readable list rows before writing check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

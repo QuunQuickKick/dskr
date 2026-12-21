@@ -1,5 +1,68 @@
 # Windows
 
+## 2026-12-21 - Use lookup table for Markdown code escaping
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000) and `<fixture-1m>` (1,000,000 files, 1,000
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-row-chunk` (`df3ba86`) baseline vs integrated
+  `perf/escape-byte-table` (`066354e`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format markdown --color never
+    --depth <0|2> --top 0 --output NUL` (9-13 interleaved runs)
+  - Markdown output comparisons at 100k for depth 0 and 2
+- Result:
+  - `<fixture-1m>` `--depth 0 --top 0`: `268.47 -> 259.42 ms` (`3.4%`
+    faster; average `3.3%`); a focused recheck measured
+    `270.54 -> 256.87 ms` (`5.1%` faster; average `4.9%`).
+  - `<fixture-1m>` `--depth 2 --top 0`: `369.27 -> 355.19 ms` (`3.8%`
+    faster; average `3.4%`).
+  - `<fixture-100k>` `--depth 0 --top 0`: `40.52 -> 39.64 ms` (`2.2%`
+    faster; average `1.8%`); depth 2 `52.12 -> 50.36 ms` (`3.4%` faster;
+    average `3.6%`).
+  - Output equivalence: 100k Markdown depth 0 / 2 differed only in
+    generated-time / free-space / elapsed-scan metadata lines; all escaped
+    rows and embedded tree content matched.
+  - Tests passed both without and with `probe` (lib `431`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Replaced the per-byte `match` in `push_md_code_content` with a
+    256-entry `MD_CODE_REPLACEMENT` lookup table. Control bytes
+    (`0x00..=0x1f`, `0x7f`) map to a space, HTML / Markdown-special ASCII
+    bytes map to their existing entity strings, and all other bytes map to
+    an empty string (copy through).
+  - Kept the existing C1 control lookahead (`0xc2` + `0x80..=0x9f`) and
+    run-copy behavior, so output is unchanged.
+  - Extended `markdown_escaping_handles_syntax` with explicit expected
+    output for every special ASCII character, control bytes, and a C1
+    control.
+  - A comparable lookup-table variant for HTML escaping was tested and
+    discarded because it did not consistently improve HTML list output;
+    only the Markdown table was kept.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement is specific to Markdown code escaping; escaping-heavy
+    Markdown rows and embedded trees benefit most, while scan-dominated
+    output remains mostly unchanged. Single-host warm-cache measurements
+    include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Batch human-readable list rows before writing
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
