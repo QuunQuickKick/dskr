@@ -1,5 +1,54 @@
 # Windows
 
+## 2026-12-21 - Fast-path ASCII OsStr lossy conversion in paths
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/text-root-path-cache` (`b73adec`) baseline vs
+  integrated `perf/path-ascii-fast` (`4a1911b`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --color never
+    --top 0 --output NUL` and Markdown / HTML `--depth 0 --top 0`
+    (15 interleaved runs each)
+  - flat output comparison
+- Result:
+  - `flat --top 0`: median `36.69 -> 36.48 ms` (`0.6%` faster).
+  - `report --top 0`: `38.42 -> 37.96 ms` (`1.2%` faster).
+  - Markdown `--depth 0 --top 0`: `41.03 -> 40.32 ms` (`1.7%` faster).
+  - HTML `--depth 0 --top 0`: `40.86 -> 40.72 ms` (`0.3%` faster).
+  - Flat output byte-identical.
+  - Tests passed both without and with `probe` (lib `430`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `format::push_os_str_lossy`: when `OsStr::as_encoded_bytes()` is
+    ASCII it appends the bytes as `&str` directly; non-ASCII paths keep the
+    existing `to_string_lossy` fallback. Used in incremental path traversal
+    and `display_path` / `push_display_path`.
+  - Added a unit test comparing ASCII and Unicode paths against
+    `to_string_lossy`.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement is small and mostly helps list path construction; scans
+    and non-ASCII-heavy trees are unchanged. Single-host warm-cache
+    measurements include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Reuse sanitized root prefix for report and flat paths
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
