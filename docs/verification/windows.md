@@ -1,5 +1,53 @@
 # Windows
 
+## 2026-12-21 - Preallocate report and Markdown/HTML top lists
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-flat-prealloc` (`6803dd1`) baseline vs
+  integrated `perf/output-top-prealloc` (`d70861e`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <report|markdown|html>
+    --color never --top 0 --output NUL` (15 interleaved runs)
+  - `report --top 10` regression check
+  - output comparisons for report / Markdown / HTML
+- Result:
+  - report `--top 0`: median `45.04 -> 43.64 ms` (`3.1%` faster).
+  - Markdown `--depth 0 --top 0`: `54.50 -> 52.86 ms` (`3.0%` faster).
+  - HTML `--depth 0 --top 0`: `49.65 -> 48.17 ms` (`3.0%` faster).
+  - `report --top 10`: `20.88 -> 20.76 ms` (`0.6%`, neutral).
+  - Output equivalence: only generated-timestamp / scan-metadata lines
+    differed.
+  - Tests passed both without and with `probe` (lib `426`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - When top is unlimited, `collect_top_dirs_and_files` now preallocates
+    `unlimited_dirs` / `unlimited_files` using the root node's aggregated
+    `dir_count` / `file_count`. Limited top lists still start empty and use
+    the existing bounded heaps, avoiding over-allocation for `--top N`.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement applies to unlimited top lists in report / Markdown / HTML;
+    WSL2 measured neutral results (report `-0.1%`, Markdown `+0.2%`, HTML
+    `+1.6%`). Measurements include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Preallocate flat entry vector and skip shrink copy
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
