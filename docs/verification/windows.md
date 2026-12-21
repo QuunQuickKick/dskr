@@ -1,5 +1,69 @@
 # Windows
 
+## 2026-12-21 - Batch human-readable list rows before writing
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000) and `<fixture-1m>` (1,000,000 files, 1,000
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/tree-render-buffer` (`42e0da9`) baseline vs integrated
+  `perf/output-row-chunk` (`3a33f3c`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format <flat|report|markdown|html>
+    --color never --depth <0|2> --top 0 --output NUL`
+    (11-13 interleaved runs for 1M, 11 for 100k)
+  - Output comparisons for flat / report / Markdown / HTML at 100k and
+    flat at 1M
+- Result:
+  - `<fixture-1m>` `--depth 0 --top 0` (13 runs, focused recheck):
+    - flat median `218.71 -> 215.82 ms` (`1.3%` faster; average `1.7%`)
+    - report median `244.85 -> 242.07 ms` (`1.1%` faster; average `1.0%`)
+    - Markdown median `270.08 -> 265.43 ms` (`1.7%` faster; average `1.6%`)
+    - HTML median `268.48 -> 266.54 ms` (`0.7%` faster; average `1.0%`)
+    - An earlier 11-run pass reached `3.1%` faster for flat and `2.5%` for
+      HTML, while Markdown was neutral in that pass; treat single-run deltas
+      as warm-cache noise around a small consistent gain.
+  - `<fixture-100k>` `--depth 0 --top 0`: flat `36.84 -> 36.25 ms` (`1.6%`
+    faster, average `2.0%`); report `38.85 -> 38.21 ms` (`1.7%` faster);
+    Markdown / HTML list output was neutral to small.
+  - Output equivalence: 1M flat output was byte-identical (`101,090,084`
+    bytes); 100k flat byte-identical; report / Markdown / HTML differed only
+    in generated-time / free-space / elapsed-scan metadata lines.
+  - Tests passed both without and with `probe` (lib `431`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added a shared `ROW_WRITE_CHUNK` (256 KiB) in `output/mod.rs`.
+  - Report / flat / Markdown / HTML list loops now append rows directly into
+    a reusable chunk `String` and flush when it reaches the chunk threshold
+    (and at the end of each table/list section), avoiding per-row
+    `write_all` calls through `&mut dyn Write` and BufWriter.
+  - Added `large_list_output_crosses_write_chunk_without_loss` covering all
+    four formats with 5,000 entries, asserting output exceeds the chunk size
+    and boundary rows remain present exactly once (flat also verifies line
+    count).
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Gains are modest and require large list output; small trees and
+    scan-dominated runs are neutral. Tree rendering and JSON / CSV are
+    unchanged in this step. Single-host warm-cache measurements include
+    process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Reuse tree prefix buffer and reserve tree output
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

@@ -1,5 +1,42 @@
 # WSL
 
+## 2026-12-21 - Batch human-readable list rows before writing check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/tree-render-buffer` (`36d90f4`) vs
+  `perf/output-row-chunk` (`3a33f3c`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format <flat|report|markdown|html>
+    --color never --depth 0 --top 0 --output /dev/null`
+    (7 interleaved runs for 1M, 11 for 100k)
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-1m>` flat `554.9 -> 548.9 ms` (`1.1%` faster; average `0.7%`);
+    report `535.3 -> 532.3 ms` (`0.6%`, average `0.7%`); Markdown
+    `531.2 -> 528.3 ms` (`0.5%`, average `0.9%`); HTML `545.0 -> 542.7 ms`
+    (`0.4%`, average `0.6%`).
+  - `<fixture-100k>` flat `49.0 -> 48.6 ms` (`0.9%`, average `1.5%`);
+    Markdown `48.4 -> 47.8 ms` (`1.1%`, average `0.4%`).
+- Details:
+  - Confirmed chunked row buffering for report / flat / Markdown / HTML on
+    Linux; gains are small and consistent with lower per-row write overhead.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; small gains, single-host noise. Timings
+    include process startup. Logs and temporary binaries are outside the
+    repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Reuse tree prefix buffer and reserve tree output check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
