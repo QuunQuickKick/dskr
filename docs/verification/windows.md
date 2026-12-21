@@ -1,5 +1,53 @@
 # Windows
 
+## 2026-12-21 - Avoid lossy conversion for ASCII tree names
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/tree-size-cache` (`13925d8`) baseline vs integrated
+  `perf/tree-osstr-sanitize` (`f91df96`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output NUL` (7 interleaved runs)
+  - output comparisons for tree / Markdown / HTML depth 2
+- Result:
+  - `tree --depth 2 --top 0`: median `27.78 -> 27.48 ms` (`1.1%` faster).
+  - Markdown `--depth 2 --top 0`: `66.32 -> 63.61 ms` (`4.1%` faster).
+  - HTML `--depth 2 --top 0`: `61.42 -> 60.12 ms` (`2.1%` faster).
+  - Output equivalence: tree byte-identical; Markdown / HTML differed only
+    in generated-timestamp / metadata lines.
+  - Tests passed both without and with `probe` (lib `428`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `push_sanitized_os_str`: printable ASCII names are copied
+    directly from `OsStr::as_encoded_bytes()` without a UTF-8
+    `to_string_lossy` conversion, while other names keep the existing lossy
+    + character sanitization path.
+  - Tree display names use the new helper. Added a unit test verifying ASCII
+    / Unicode / control / bidi outputs match `sanitize_display`.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement is confined to tree name rendering; overall gain is modest
+    (Windows tree ~1%, embedded Markdown / HTML ~2-4%). Single-host
+    warm-cache measurements include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Reuse cached size and percent formatting in tree rows
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
