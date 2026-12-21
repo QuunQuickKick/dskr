@@ -1,5 +1,47 @@
 # Windows
 
+## 2026-12-21 - ReFS shared-block scan FileId revalidation
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory
+- Filesystem: local ReFS (4096 bytes/cluster) and local NTFS
+- Privilege: standard user
+- Fixture: temporary directories under the local ReFS / NTFS test roots
+- Commands:
+  - `cargo test --locked`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `$env:DSKR_TEST_ROOT = "<temp-refs-root>"; $env:DSKR_TEST_FS = "ReFS"; cargo test --locked --test windows_fs`
+  - `$env:DSKR_TEST_ROOT = "<temp-refs-root>"; $env:DSKR_TEST_FS = "ReFS"; $env:DSKR_NO_MERGED_HANDLE = "1"; cargo test --locked --test windows_fs refs_block_clone_is_counted_once_on_test_volume`
+  - `$env:DSKR_TEST_ROOT = "<temp-refs-root>"; $env:DSKR_TEST_FS = "ReFS"; $env:DSKR_NO_MERGED_HANDLE = "1"; cargo test --locked --test windows_fs shared_blocks_classification_on_test_volume`
+  - `$env:DSKR_TEST_ROOT = "<temp-ntfs-root>"; $env:DSKR_TEST_FS = "NTFS"; cargo test --locked --test windows_fs shared_blocks_`
+- Result:
+  - PASS: `cargo test --locked` (lib `443`, bin `6`, `cli_output` `31`,
+    `config_cli` `9`, `scan` `18`, `shared_blocks` `2`, `windows_fs` `33`
+    when run on the ReFS root, and all other integration / doc tests).
+  - PASS: clippy (default and `probe`), fmt.
+  - PASS: local ReFS `windows_fs` 33 passed, including the new replacement
+    with identical metadata (`changed_during_scan`), missing scan-time FileId
+    (`query_failed`), and non-ReFS classification tests.
+  - PASS: ReFS fallback handle path (`DSKR_NO_MERGED_HANDLE=1`) for block-clone
+    and classification tests; NTFS `shared_blocks_` tests passed.
+- Details:
+  - Windows ReFS shared-block measurement now carries the 128-bit FileId
+    captured by native directory enumeration into the collection path and
+    compares it with the open handle's `FILE_ID_INFO` FileId before querying.
+  - Mismatched FileIds return `changed_during_scan`; missing or non-128-bit
+    FileIds return `query_failed`; both use the existing baseline fallback.
+- Not run:
+  - Full Windows / Linux / macOS CI matrix, SMB network-path baseline runs,
+    ReFS `--follow-links` shared-block measurement, or FileId 64-bit source
+    rejection on attached exFAT / FAT32 volumes in this run.
+- Limitations:
+  - Replacement and missing-ID checks exercise the collection entry point
+    directly with real ReFS files; concurrent replacement during a full scan
+    is not deterministically injected.
+- Logs: not committed (`%TEMP%` outputs and temporary test roots removed)
+
 ## 2026-12-21 - v0.7.10 release artifact benchmarks
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

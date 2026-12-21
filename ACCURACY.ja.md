@@ -116,11 +116,17 @@ written extent）、または Windows ローカル ReFS が対象です。Window
 ReFS では `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT` が返す VCN -> LCN
 extent をボリュームのクラスタサイズで物理バイト範囲へ変換し、
 `(volume serial, cluster size)` の namespace 内で重複を排除します。スパースの
-穴 (`LCN = -1`) は無視します。照会の前後でハンドルのファイルインデックス・
-サイズ・タイムスタンプ・属性・チェンジタイムを確認し、変化があれば
+穴 (`LCN = -1`) は無視します。照会前に、ディレクトリ列挙時に記録した走査時の
+FileId と、ハンドル (`FILE_ID_INFO`) から取得した FileId を 128-bit
+`WindowsFileId128` で照合します。不一致は `changed_during_scan`、どちらかが
+取得不能または 128-bit でない場合は `query_failed` とし、共有ブロック計測には
+採用せず baseline に戻します。あわせてハンドルのサイズ・作成 / 最終書き込み
+時刻・属性が走査時のメタデータと一致することを確認し、不一致は `query_failed`
+にします。照会後はチェンジタイムも含めて同じハンドルを再確認し、変化があれば
 `changed_during_scan` にします。割当サイズがクラスタ境界でない resident
-ファイル、extent 照会の失敗、物理範囲の和集合と割当サイズの不一致は baseline に
-戻します (`unsupported_extent` / `query_failed`)。Windows ローカル NTFS
+ファイルは照会前に `unsupported_extent` を返し、照会失敗、FileId の照合失敗、
+物理範囲の和集合と割当サイズの不一致は baseline に戻します
+(`unsupported_extent` / `query_failed` / `changed_during_scan`)。Windows ローカル NTFS
 （ここで照会する block cloning API を持たない）とネットワークパスは
 `unverified_address_space` / `shared_blocks_exact=false` で baseline を使い、
 ネットワークパスでは FSCTL を呼び出しません。それ以外の Btrfs profile や
@@ -906,13 +912,18 @@ JSON / CSV は再帰ではなく明示的なスタックで preorder 出力し�
   `(volume serial, cluster size)` の namespace で、LCN と VCN 数から作った物理
   バイト範囲を比較します。参照カウントは診断用の共有フラグにだけ使い、重複排除は
   Linux と同じ範囲の和集合で行います。
-- 照会前にハンドルのスナップショット (ファイルインデックス・サイズ・作成 /
-  最終書き込み時刻・属性) が走査時のメタデータと一致することを確認します。
+- 照会前に、ディレクトリ列挙時に記録した走査時の FileId と、ハンドルの
+  FileId を 128-bit `WindowsFileId128` で照合します (走査時は ReFS の
+  拡張ディレクトリレコード、ハンドルは `FILE_ID_INFO`)。不一致は
+  `changed_during_scan`、どちらかが取得不能または 128-bit でない場合は
+  `query_failed` とし、共有ブロック計測を採用せず baseline に戻します。
+  ハンドルのスナップショット (サイズ・作成 / 最終書き込み時刻・属性) も
+  走査時のメタデータと一致することを確認し、不一致は `query_failed` にします。
   照会後はチェンジタイムも含めて同じハンドルを再確認し、変化があれば
   `changed_during_scan` にします。スパースの穴 (`LCN = -1`) は無視します。
   割当サイズがクラスタ境界でない resident ファイルは照会前に
   `unsupported_extent` を返し、照会失敗や物理範囲の和集合と割当サイズの不一致も
-  baseline に戻ります。
+  baseline に戻します。
 - Windows ローカル NTFS とネットワークパスは `unverified_address_space` の
   baseline (`shared_blocks_exact=false`) を使います。ネットワークパスでは
   FSCTL とクラスタサイズ取得を呼び出しません。ローカル exFAT / FAT32 は共有機能

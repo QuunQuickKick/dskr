@@ -30,6 +30,7 @@ use super::{
     normalize_ranges, union_len, PhysicalNamespace, SharedBlockStatus, SharedCapability,
     SharedRange,
 };
+use crate::scan::node::{FileId, IdentitySource};
 use crate::scan::platform::{self, LocalFsKind};
 
 /// 1 回の FSCTL で受け取る出力バッファのサイズ。
@@ -89,18 +90,56 @@ impl BasicSnapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HandleSnapshot {
+    file_id: FileId,
     size: u64,
     basic: BasicSnapshot,
 }
 
 impl HandleSnapshot {
-    /// 走査時に取得したメタデータと同じファイルを指しているか。
-    fn matches_scanned(&self, md: &Metadata) -> bool {
-        self.size == md.len()
+    /// 走査時のメタデータと同じファイルを指しているか。
+    ///
+    /// File ID は走査時とハンドルの取得源が一致することを含めて照合する。
+    /// サイズ・属性・作成 / 最終更新時刻も従来どおり確認する。
+    fn validate_scanned(
+        &self,
+        md: &Metadata,
+        scan_id: Option<FileId>,
+    ) -> Result<(), SharedBlockStatus> {
+        refs_identity_validates(scan_id, Some(self.file_id))?;
+        if self.size == md.len()
             && self.basic.attributes == md.file_attributes()
             && self.basic.creation_time == md.creation_time()
             && self.basic.last_write_time == md.last_write_time()
+        {
+            Ok(())
+        } else {
+            Err(SharedBlockStatus::QueryFailed)
+        }
     }
+}
+
+/// 走査時の File ID がハンドルの File ID と一致するか確認する。
+///
+/// ローカル ReFS は 128-bit `FILE_ID_INFO` FileId (`WindowsFileId128`) を必須とし、
+/// 走査時・ハンドルのどちらかで取得できない場合や取得源が異なる場合も照合不可とする。
+/// 照合不可は `QueryFailed`、両方取得できて値が異なる場合は `ChangedDuringScan`。
+fn refs_identity_validates(
+    scan_id: Option<FileId>,
+    handle_id: Option<FileId>,
+) -> Result<(), SharedBlockStatus> {
+    let valid_refs_id = |id: Option<FileId>| {
+        id.filter(|id| id.is_known() && id.source == IdentitySource::WindowsFileId128)
+    };
+    let Some(scan_id) = valid_refs_id(scan_id) else {
+        return Err(SharedBlockStatus::QueryFailed);
+    };
+    let Some(handle_id) = valid_refs_id(handle_id) else {
+        return Err(SharedBlockStatus::QueryFailed);
+    };
+    if scan_id != handle_id {
+        return Err(SharedBlockStatus::ChangedDuringScan);
+    }
+    Ok(())
 }
 
 struct OwnedHandle(HANDLE);
@@ -127,6 +166,7 @@ fn default_namespace() -> PhysicalNamespace {
 pub fn collect_shared_file(
     path: &Path,
     md: &Metadata,
+    scan_id: Option<FileId>,
     own_alloc: u64,
     max_ranges: usize,
 ) -> WindowsCollected {
@@ -144,7 +184,9 @@ pub fn collect_shared_file(
             SharedBlockStatus::QueryFailed,
         );
     };
-    collect_shared_file_from_parts(path, md, own_alloc, max_ranges, handle.0, &file_info)
+    collect_shared_file_from_parts(
+        path, md, scan_id, own_alloc, max_ranges, handle.0, &file_info,
+    )
 }
 
 /// メタデータ取得用に開いたハンドルを再利用して共有ブロックを収集する。
@@ -153,6 +195,7 @@ pub fn collect_shared_file(
 pub(crate) fn collect_shared_file_with_open(
     path: &Path,
     md: &Metadata,
+    scan_id: Option<FileId>,
     own_alloc: u64,
     max_ranges: usize,
     file: &mut platform::OpenedMetadataFile,
@@ -165,13 +208,14 @@ pub(crate) fn collect_shared_file_with_open(
         );
     };
     let handle = file.handle();
-    collect_shared_file_from_parts(path, md, own_alloc, max_ranges, handle, &file_info)
+    collect_shared_file_from_parts(path, md, scan_id, own_alloc, max_ranges, handle, &file_info)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn collect_shared_file_from_parts(
     path: &Path,
     md: &Metadata,
+    scan_id: Option<FileId>,
     own_alloc: u64,
     max_ranges: usize,
     handle: HANDLE,
@@ -217,12 +261,8 @@ fn collect_shared_file_from_parts(
                     SharedBlockStatus::QueryFailed,
                 );
             };
-            if !before.matches_scanned(md) {
-                return failed(
-                    namespace,
-                    SharedCapability::CanShare,
-                    SharedBlockStatus::QueryFailed,
-                );
+            if let Err(status) = before.validate_scanned(md, scan_id) {
+                return failed(namespace, SharedCapability::CanShare, status);
             }
             match query_refs_ranges(handle, own_alloc, cluster_size, max_ranges) {
                 Ok(collected) => {
@@ -337,9 +377,19 @@ fn snapshot_from_file_info(
     if volume_serial == 0 || file_index == 0 {
         return None;
     }
+    // ローカル ReFS は 128-bit `FILE_ID_INFO` FileId を必須とする。
+    // 取得できない場合は照合不能として baseline に戻す。
+    let file_id = platform::file_id_128_from_handle(handle).ok()?;
+    if !file_id.is_known() || file_id.source != IdentitySource::WindowsFileId128 {
+        return None;
+    }
     let size = ((info.nFileSizeHigh as u64) << 32) | info.nFileSizeLow as u64;
     let basic = BasicSnapshot::read(handle)?;
-    Some(HandleSnapshot { size, basic })
+    Some(HandleSnapshot {
+        file_id,
+        size,
+        basic,
+    })
 }
 
 /// ボリューム単位でクラスタサイズをキャッシュする。
@@ -757,16 +807,81 @@ mod tests {
             last_write_time: 6,
             change_time: 7,
         };
-        let snapshot = HandleSnapshot { size: 3, basic };
+        let refs_id = |volume, index| FileId::new(volume, index, IdentitySource::WindowsFileId128);
+        let file_id = refs_id(9, 10);
+        let snapshot = HandleSnapshot {
+            file_id,
+            size: 3,
+            basic,
+        };
         assert_eq!(
             snapshot,
             HandleSnapshot {
+                file_id,
                 basic: BasicSnapshot {
                     change_time: 7,
                     ..basic
                 },
                 ..snapshot
             }
+        );
+        assert_ne!(
+            snapshot,
+            HandleSnapshot {
+                file_id: refs_id(9, 11),
+                ..snapshot
+            }
+        );
+    }
+
+    #[test]
+    fn refs_identity_requires_matching_128_bit_file_id() {
+        let refs_id = |volume, index| FileId::new(volume, index, IdentitySource::WindowsFileId128);
+        let scan = refs_id(7, 0x1234);
+        let same = refs_id(7, 0x1234);
+        assert_eq!(refs_identity_validates(Some(scan), Some(same)), Ok(()));
+
+        let other_index = refs_id(7, 0x5678);
+        assert_eq!(
+            refs_identity_validates(Some(scan), Some(other_index)),
+            Err(SharedBlockStatus::ChangedDuringScan)
+        );
+        let other_volume = refs_id(8, 0x1234);
+        assert_eq!(
+            refs_identity_validates(Some(scan), Some(other_volume)),
+            Err(SharedBlockStatus::ChangedDuringScan)
+        );
+
+        // 取得不能・取得源不明・64-bit のみは照合不可として拒否する。
+        assert_eq!(
+            refs_identity_validates(None, Some(scan)),
+            Err(SharedBlockStatus::QueryFailed)
+        );
+        assert_eq!(
+            refs_identity_validates(Some(scan), None),
+            Err(SharedBlockStatus::QueryFailed)
+        );
+        assert_eq!(
+            refs_identity_validates(None, None),
+            Err(SharedBlockStatus::QueryFailed)
+        );
+        assert_eq!(
+            refs_identity_validates(Some(FileId::UNKNOWN), Some(scan)),
+            Err(SharedBlockStatus::QueryFailed)
+        );
+        assert_eq!(
+            refs_identity_validates(Some(scan), Some(FileId::UNKNOWN)),
+            Err(SharedBlockStatus::QueryFailed)
+        );
+        let scan_64 = FileId::windows_index_64(7, 0x1234);
+        let handle_64 = FileId::windows_index_64(7, 0x1234);
+        assert_eq!(
+            refs_identity_validates(Some(scan_64), Some(handle_64)),
+            Err(SharedBlockStatus::QueryFailed)
+        );
+        assert_eq!(
+            refs_identity_validates(Some(scan), Some(handle_64)),
+            Err(SharedBlockStatus::QueryFailed)
         );
     }
 }

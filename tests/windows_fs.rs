@@ -13,6 +13,7 @@
 #![allow(clippy::permissions_set_readonly_false)]
 
 use std::fs;
+use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 
@@ -24,12 +25,14 @@ use dskr::metric::Metric;
 use dskr::path::RootKind;
 use dskr::recursive_delete;
 use dskr::scan::engine::{Control, EngineConfig, Progress};
-use dskr::scan::node::{FileId, NodeKind};
+use dskr::scan::node::{FileId, IdentitySource, NodeKind};
 use dskr::scan::platform;
+use dskr::scan::shared::windows as shared_windows;
+use dskr::scan::shared::{SharedBlockLimits, SharedBlockStatus, SharedCapability};
 use dskr::scan::ScanOutcome;
 
-use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
-use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceW;
+use windows_sys::Win32::Foundation::{GetLastError, FILETIME, HANDLE};
+use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceW, SetFileTime};
 use windows_sys::Win32::System::Ioctl::{
     DUPLICATE_EXTENTS_DATA, FSCTL_DUPLICATE_EXTENTS_TO_FILE, FSCTL_SET_SPARSE,
 };
@@ -1566,4 +1569,178 @@ fn refs_cli_shared_once_metric_is_exact_on_test_volume() {
         "clone was not deduplicated: shared_once={shared_once} allocated={allocated}"
     );
     assert_eq!(json["tree"]["shared_once"].as_u64(), Some(shared_once));
+}
+
+/// 置き換え後のファイルが同じメタデータでも、走査時と FileId が異なれば採用しない。
+#[test]
+fn refs_shared_blocks_rejects_replaced_file_with_same_metadata_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-shared-replace-");
+    let path = dir.path().join("target.bin");
+    let replacement = dir.path().join("replacement.bin");
+    let len = 1024 * 1024u64;
+    {
+        let mut file = fs::File::create(&path).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0x5Au8; len as usize]).unwrap();
+        file.sync_all().unwrap();
+    }
+    let old_md = fs::symlink_metadata(&path).unwrap();
+    let old_info = platform::file_size_info(&old_md, &path, true, true, true);
+    assert!(old_info.alloc_exact, "走査時の割当サイズが不明");
+    let old_id = old_info.id.expect("ReFS の走査時 FileId を取得できる");
+    assert_eq!(old_id.source, IdentitySource::WindowsFileId128);
+
+    // 置き換え後のファイルに同じサイズ・属性・作成 / 更新時刻を持たせる。
+    {
+        let mut file = fs::File::create(&replacement).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0xA5u8; len as usize]).unwrap();
+        file.sync_all().unwrap();
+    }
+    set_creation_and_write_time(
+        &replacement,
+        old_md.creation_time(),
+        old_md.last_write_time(),
+    );
+    let new_md = fs::symlink_metadata(&replacement).unwrap();
+    assert_eq!(new_md.len(), old_md.len());
+    assert_eq!(new_md.file_attributes(), old_md.file_attributes());
+    assert_eq!(new_md.creation_time(), old_md.creation_time());
+    assert_eq!(new_md.last_write_time(), old_md.last_write_time());
+    let new_id = platform::file_id(&new_md, &replacement, false).expect("置き換え後の FileId");
+    assert_ne!(new_id, old_id, "置き換え後の FileId が同じ");
+
+    fs::remove_file(&path).unwrap();
+    fs::rename(&replacement, &path).unwrap();
+
+    let limits = SharedBlockLimits::default();
+    let collected = shared_windows::collect_shared_file(
+        &path,
+        &old_md,
+        Some(old_id),
+        old_info.alloc,
+        limits.max_ranges_per_file,
+    );
+    assert_eq!(collected.capability, SharedCapability::CanShare);
+    assert_eq!(collected.status, Some(SharedBlockStatus::ChangedDuringScan));
+    assert!(collected.ranges.is_empty(), "置き換え後の範囲を採用した");
+
+    // 同じ走査時 FileId なら従来どおり計測できる。
+    let current_md = fs::symlink_metadata(&path).unwrap();
+    let current_info = platform::file_size_info(&current_md, &path, true, true, true);
+    let current_id = platform::file_id(&current_md, &path, false).expect("現在の FileId");
+    let collected = shared_windows::collect_shared_file(
+        &path,
+        &current_md,
+        Some(current_id),
+        current_info.alloc,
+        limits.max_ranges_per_file,
+    );
+    assert_eq!(collected.status, None);
+    assert!(!collected.ranges.is_empty());
+}
+
+/// 走査時 FileId を取得できない場合は共有ブロック計測に採用しない。
+#[test]
+fn refs_shared_blocks_rejects_missing_scan_file_id_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if !fs_name.eq_ignore_ascii_case("ReFS") || platform::is_network_path(&root) {
+        println!("スキップ: ローカル ReFS のみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-shared-noid-");
+    let file = dir.path().join("noid.bin");
+    fs::write(&file, vec![0x33u8; 64 * 1024]).unwrap();
+    let md = fs::symlink_metadata(&file).unwrap();
+    let info = platform::file_size_info(&md, &file, true, true, true);
+    assert!(info.alloc_exact);
+    assert!(info.id.is_some());
+
+    let limits = SharedBlockLimits::default();
+    let collected = shared_windows::collect_shared_file(
+        &file,
+        &md,
+        None,
+        info.alloc,
+        limits.max_ranges_per_file,
+    );
+    assert_eq!(collected.capability, SharedCapability::CanShare);
+    assert_eq!(collected.status, Some(SharedBlockStatus::QueryFailed));
+    assert!(collected.ranges.is_empty());
+}
+
+/// ReFS 以外の共有ブロック分類と既存の計測経路に影響しない。
+#[test]
+fn shared_blocks_scan_identity_does_not_change_non_refs_classification_on_test_volume() {
+    let Some((root, fs_name)) = test_root() else {
+        return;
+    };
+    if platform::is_network_path(&root) {
+        println!("スキップ: ローカルボリュームのみ対象");
+        return;
+    }
+    let dir = temp_dir(&root, "dskr-winf-shared-nonrefs-");
+    let file = dir.path().join("file.bin");
+    fs::write(&file, vec![0x77u8; 64 * 1024]).unwrap();
+    let md = fs::symlink_metadata(&file).unwrap();
+    let info = platform::file_size_info(&md, &file, true, true, true);
+    assert!(info.alloc_exact);
+
+    let limits = SharedBlockLimits::default();
+    let collected = shared_windows::collect_shared_file(
+        &file,
+        &md,
+        None,
+        info.alloc,
+        limits.max_ranges_per_file,
+    );
+    if fs_name.eq_ignore_ascii_case("NTFS") {
+        assert_eq!(collected.capability, SharedCapability::Optional);
+        assert_eq!(
+            collected.status,
+            Some(SharedBlockStatus::UnverifiedAddressSpace)
+        );
+    } else if fs_name.eq_ignore_ascii_case("exFAT") || fs_name.eq_ignore_ascii_case("FAT32") {
+        assert_eq!(collected.capability, SharedCapability::CannotShare);
+        assert_eq!(collected.status, None);
+    } else if fs_name.eq_ignore_ascii_case("ReFS") {
+        assert_eq!(collected.capability, SharedCapability::CanShare);
+        assert_eq!(collected.status, Some(SharedBlockStatus::QueryFailed));
+    } else {
+        println!("スキップ: 未対応のファイルシステム {fs_name}");
+        return;
+    }
+    assert!(collected.ranges.is_empty());
+}
+
+/// テスト用に作成 / 最終書き込み時刻を指定値へ設定する。
+fn set_creation_and_write_time(path: &Path, creation: u64, last_write: u64) {
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    let filetime = |ticks: u64| FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let creation = filetime(creation);
+    let last_write = filetime(last_write);
+    let ok = unsafe {
+        SetFileTime(
+            file.as_raw_handle() as HANDLE,
+            &creation,
+            std::ptr::null(),
+            &last_write,
+        )
+    };
+    assert_ne!(
+        ok,
+        0,
+        "SetFileTime failed: {}",
+        std::io::Error::last_os_error()
+    );
 }

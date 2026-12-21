@@ -124,11 +124,17 @@ block groups, non-zoned, 4096-byte sectorsize, and regular written extents), or
 Windows local ReFS. On Windows local ReFS, `FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT`
 returns VCN -> LCN extents; dskr multiplies LCNs by the volume cluster size and
 deduplicates physical ranges within the `(volume serial, cluster size)`
-namespace. Sparse holes (`LCN = -1`) are skipped. The handle is checked before
-and after the query (file index, size, timestamps, attributes, and change time)
-so a changed file yields `changed_during_scan`; resident files whose allocated
-size is not a cluster multiple, extent queries that fail, and range-union
-mismatches fall back to baseline (`unsupported_extent` / `query_failed`).
+namespace. Sparse holes (`LCN = -1`) are skipped. Before querying, the handle's
+FileId (from `FILE_ID_INFO`) must match the 128-bit scan-time FileId
+(`WindowsFileId128`, taken from the native directory record on local ReFS); a
+mismatch returns `changed_during_scan`, and a missing or non-128-bit FileId on
+either side returns `query_failed`. The handle snapshot must also match the
+scanned size, creation / last-write time, and attributes (else `query_failed`).
+After the query the same handle is checked again including the change time, so
+a changed file yields `changed_during_scan`. Resident files whose allocated
+size is not a cluster multiple, extent queries that fail, FileId identity
+failures, and range-union mismatches fall back to baseline (`unsupported_extent`
+/ `query_failed` / `changed_during_scan`).
 Windows local NTFS (which has no block-cloning API queried here) and network
 paths report `UnverifiedAddressSpace` / `shared_blocks_exact=false` and use the
 baseline; network paths never issue the FSCTL. Other Btrfs profiles and
@@ -968,9 +974,14 @@ deep hierarchies does not occur.
   The `(volume serial, cluster size)` namespace keys physical byte ranges
   derived from LCN and VCN counts; the reference count is only a diagnostic
   shared flag, and deduplication uses the same range union as Linux.
-- The handle snapshot must match the scanned metadata (file index, size,
-  creation / last-write time, attributes) before querying. After the query the
-  same handle is checked again including the change time; a difference returns
+- Before querying, the scan-time FileId recorded during directory enumeration
+  is compared with the FileId obtained from the open handle using the 128-bit
+  `WindowsFileId128` source (native extended directory record for the scan and
+  `FILE_ID_INFO` for the handle). A mismatch returns `changed_during_scan`; a
+  missing or non-128-bit FileId on either side returns `query_failed`. The
+  handle snapshot must also match the scanned size, creation / last-write time,
+  and attributes (else `query_failed`). After the query the same handle is
+  checked again including the change time; a difference returns
   `changed_during_scan`. Sparse holes (`LCN = -1`) are ignored. Resident files
   whose allocated size is not a cluster multiple return `unsupported_extent`
   before querying; query errors and a physical-range union that differs from

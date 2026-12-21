@@ -2302,6 +2302,16 @@ fn process_dir(
             #[cfg(windows)]
             let file_path = child_path_buf.as_path();
             let child_identity = sh.identity_scope(file_path, &md, parent_identity);
+            // ネイティブ列挙で取得した FileId を走査時の同一性として共有ブロック
+            // 計測へ渡す。ReFS では 128-bit FileId がディレクトリ列挙時点で
+            // 取得でき、後から開くハンドルとの照合に使える。
+            #[cfg(windows)]
+            let scan_id = entry.native().and_then(|native| {
+                (native.volume != 0 && native.file_id != 0)
+                    .then(|| FileId::new(native.volume, native.file_id, native.file_id_source))
+            });
+            #[cfg(not(windows))]
+            let scan_id = None;
             sh.add_file(
                 batch,
                 names,
@@ -2310,6 +2320,7 @@ fn process_dir(
                 depth + 1,
                 &md,
                 file_path,
+                scan_id,
                 None,
                 child_identity.allowed,
                 &mut progress,
@@ -2407,6 +2418,7 @@ fn process_dir(
                         depth + 1,
                         &tmd,
                         child_path_buf.as_path(),
+                        None,
                         link_id,
                         target_identity.allowed,
                         &mut progress,
@@ -2729,10 +2741,11 @@ impl Shared {
         path: &Path,
         md: &EntryMetadata,
         own_alloc: u64,
+        scan_id: Option<FileId>,
     ) -> Option<Box<PendingShared>> {
         let limits = SharedBlockLimits::default();
         let collected =
-            windows::collect_shared_file(path, md, own_alloc, limits.max_ranges_per_file);
+            windows::collect_shared_file(path, md, scan_id, own_alloc, limits.max_ranges_per_file);
         Some(self.finish_shared_collected(collected, limits))
     }
 
@@ -2742,12 +2755,14 @@ impl Shared {
         path: &Path,
         md: &Metadata,
         own_alloc: u64,
+        scan_id: Option<FileId>,
         file: &mut platform::OpenedMetadataFile,
     ) -> Box<PendingShared> {
         let limits = SharedBlockLimits::default();
         let collected = windows::collect_shared_file_with_open(
             path,
             md,
+            scan_id,
             own_alloc,
             limits.max_ranges_per_file,
             file,
@@ -3030,6 +3045,7 @@ impl Shared {
         depth: u16,
         md: &EntryMetadata,
         path: &Path,
+        scan_id: Option<FileId>,
         id_override: Option<NodeIdentity>,
         identity_allowed: bool,
         progress: &mut PendingProgress<'_>,
@@ -3037,6 +3053,8 @@ impl Shared {
     ) -> bool {
         #[cfg(windows)]
         let _ = hardlinks;
+        #[cfg(not(windows))]
+        let _ = scan_id;
         let logical = md.len();
         if logical < self.cfg.min_size {
             return false;
@@ -3064,7 +3082,7 @@ impl Shared {
                 collect_own_identity,
                 |info, file| {
                     if info.alloc > 0 && info.alloc_exact {
-                        Some(self.collect_shared_with_open(path, md, info.alloc, file))
+                        Some(self.collect_shared_with_open(path, md, info.alloc, scan_id, file))
                     } else {
                         None
                     }
@@ -3138,7 +3156,7 @@ impl Shared {
             {
                 match shared_handle {
                     Some(shared) => shared,
-                    None => self.collect_shared(path, md, own_alloc),
+                    None => self.collect_shared(path, md, own_alloc, scan_id),
                 }
             }
             #[cfg(not(windows))]
@@ -4311,6 +4329,44 @@ mod tests {
         let values = tree.shared_once.as_ref().unwrap();
         assert_eq!(values[other as usize], 4096);
         assert_eq!(values[tree.root as usize], 8192);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn finalize_shared_identity_failure_falls_back_to_baseline() {
+        for status in [
+            SharedBlockStatus::ChangedDuringScan,
+            SharedBlockStatus::QueryFailed,
+        ] {
+            let dir = tempdir().unwrap();
+            let mut c = cfg(dir.path());
+            c.shared_blocks = true;
+            let (mut tree, a, _b) = shared_tree_fixture();
+
+            finalize_shared(
+                &mut tree,
+                &c,
+                vec![shared_record(
+                    a,
+                    PhysicalNamespace::Windows {
+                        volume_serial: 7,
+                        cluster_size: 4096,
+                    },
+                    SharedCapability::CanShare,
+                    Some(status),
+                )],
+                Vec::new(),
+            );
+
+            let summary = &tree.shared_blocks;
+            assert!(summary.published);
+            assert!(summary.baseline);
+            assert!(!summary.exact);
+            assert_eq!(summary.shared_blocks_once, Some(4096));
+            assert!(summary.statuses.contains(&status), "{status:?}");
+            let values = tree.shared_once.as_ref().unwrap();
+            assert_eq!(values[a as usize], 4096);
+        }
     }
 
     #[cfg(any(target_os = "linux", windows))]
