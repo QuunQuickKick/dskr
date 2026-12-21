@@ -342,7 +342,17 @@ pub(crate) fn render_tree(
     let root_idx = tree.root;
     let total = super::root_total(outcome, opts.metric);
     let t = crate::l10n::report_labels(opts.locale);
-    let mut out = String::new();
+    let mut out = if opts.depth > 0 && opts.top == 0 {
+        let lines = count_visible_tree_lines(tree, root_idx, 1, opts.depth);
+        String::with_capacity(
+            lines
+                .saturating_add(1)
+                .saturating_mul(64)
+                .min(64 * 1024 * 1024),
+        )
+    } else {
+        String::new()
+    };
     let root = tree.node(root_idx);
     out.push_str(&format!(
         "{}  {}  {} {}\n",
@@ -356,6 +366,21 @@ pub(crate) fn render_tree(
         render_children(&mut out, tree, root_idx, &mut prefix, 1, total, opts, color);
     }
     out
+}
+
+/// 描画対象になるツリー行数を見積もる。`opts.top == 0` 専用。
+fn count_visible_tree_lines(tree: &Tree, parent: u32, depth: usize, max_depth: usize) -> usize {
+    let kids = tree.children(parent);
+    let mut lines = kids.len();
+    if depth < max_depth {
+        for &idx in kids {
+            if tree.node(idx).kind == NodeKind::Dir {
+                lines =
+                    lines.saturating_add(count_visible_tree_lines(tree, idx, depth + 1, max_depth));
+            }
+        }
+    }
+    lines
 }
 
 fn glyphs(ascii: bool) -> (&'static str, &'static str, &'static str, &'static str) {
