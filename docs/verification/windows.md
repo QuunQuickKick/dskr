@@ -1,5 +1,51 @@
 # Windows
 
+## 2026-12-21 - Preallocate flat entry vector and skip shrink copy
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-percent-cache` (`6a35cd0`) baseline vs
+  integrated `perf/output-flat-prealloc` (`26cba49`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format flat --color never --top 0
+    --output NUL` (31 interleaved runs)
+  - flat output byte comparison
+- Result:
+  - `flat --top 0`: median `42.67 -> 40.57 ms` (`4.9%` faster; average
+    `42.87 -> 40.68 ms`, `5.1%` faster).
+  - Flat output byte-identical.
+  - Tests passed both without and with `probe` (lib `426`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - `collect_all` traverses every tree node, so it now allocates its
+    `Vec<Entry>` with `tree.nodes.len()` capacity up front instead of
+    growing geometrically.
+  - Removed `entries.shrink_to_fit()` from `write_flat`, avoiding a full
+    vector reallocation/copy immediately before row output.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement is specific to flat list output. WSL2 measured neutral
+    median (`63.9 -> 64.0 ms`) with a small average improvement, so the
+    gain is allocator/platform-dependent. Measurements include process
+    startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Cache formatted percentage values across rows
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

@@ -1,5 +1,36 @@
 # WSL
 
+## 2026-12-21 - Preallocate flat entry vector and skip shrink copy check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-percent-cache` (`490f713`) vs
+  `perf/output-flat-prealloc` (`26cba49`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format flat --color never --top 0
+    --output /dev/null` (31 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `63.9 -> 64.0 ms` (`-0.3%`, neutral); average improved
+    about `2.4%`.
+- Details:
+  - Confirmed no regression on Linux; the clear median gain was specific to
+    the Windows run.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 31 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Cache formatted percentage values across rows check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
