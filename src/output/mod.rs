@@ -673,6 +673,27 @@ pub(crate) fn percent(part: u64, total: u64) -> f64 {
     pct(part, total)
 }
 
+/// 同じサイズ表記が連続する行で整形を省略する 1 要素キャッシュ。
+#[derive(Default)]
+pub(crate) struct SizeFormatCache {
+    last: Option<(u64, SizeFormat)>,
+    text: String,
+}
+
+impl SizeFormatCache {
+    pub(crate) fn push(&mut self, out: &mut String, format: SizeFormat, bytes: u64, width: usize) {
+        if self.last != Some((bytes, format)) {
+            self.text.clear();
+            format.push_to(bytes, &mut self.text);
+            self.last = Some((bytes, format));
+        }
+        for _ in 0..width.saturating_sub(self.text.len()) {
+            out.push(' ');
+        }
+        out.push_str(&self.text);
+    }
+}
+
 /// 同じ比率が連続する行で小数整形を省略する 1 要素キャッシュ。
 #[derive(Default)]
 pub(crate) struct PercentFormatCache {
@@ -1339,6 +1360,28 @@ mod tests {
                     sort_entries(&mut expected, field, dir, top);
                     assert_eq!(actual, expected, "field={field:?} dir={dir:?} top={top}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn size_format_cache_matches_formatting() {
+        let formats = [
+            SizeFormat::default(),
+            SizeFormat {
+                system: crate::format::UnitSystem::Si,
+                display: crate::format::UnitDisplay::Fixed(2),
+            },
+        ];
+        let mut cache = SizeFormatCache::default();
+        for format in formats {
+            for bytes in [0, 1, 1024, u64::MAX] {
+                let mut out = String::new();
+                cache.push(&mut out, format, bytes, 12);
+                assert_eq!(out, format!("{:>12}", format.format(bytes)));
+                let mut out = String::new();
+                cache.push(&mut out, format, bytes, 0);
+                assert_eq!(out, format.format(bytes));
             }
         }
     }

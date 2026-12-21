@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use super::text::render_tree;
 use super::{
     collect_top_dirs_and_files, count, html_escape, human_bytes, percent, push_html_escape,
-    write_html_escape_pre, OutputOptions, PercentFormatCache,
+    write_html_escape_pre, OutputOptions, PercentFormatCache, SizeFormatCache,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -169,6 +169,7 @@ pub(crate) fn write_html(
 
     let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
     let mut line = String::with_capacity(512);
+    let mut size_cache = SizeFormatCache::default();
     let mut pct4 = PercentFormatCache::default();
     let mut pct1 = PercentFormatCache::default();
     writeln!(w, "<h2>{} ({})</h2>", t.largest_folders, dirs.len())?;
@@ -193,7 +194,7 @@ pub(crate) fn write_html(
             pct1.push(&mut line, p, 0, 1);
             line.push_str("%\"></span></span></td>\n<td class=\"num\" data-value=\"");
             let _ = write!(line, "{}\">", e.size);
-            opts.size.push_to(e.size, &mut line);
+            size_cache.push(&mut line, opts.size, e.size, 0);
             line.push_str("</td>\n<td class=\"num\" data-value=\"");
             let _ = write!(line, "{}\">", e.files);
             crate::format::push_human_count(&mut line, e.files);
@@ -225,7 +226,7 @@ pub(crate) fn write_html(
             pct1.push(&mut line, p, 0, 1);
             line.push_str("%</td>\n<td class=\"num\" data-value=\"");
             let _ = write!(line, "{}\">", e.size);
-            opts.size.push_to(e.size, &mut line);
+            size_cache.push(&mut line, opts.size, e.size, 0);
             line.push_str("</td>\n<td><code>");
             push_html_escape(&mut line, &e.path);
             line.push_str("</code></td>\n</tr>\n");

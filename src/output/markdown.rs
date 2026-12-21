@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use super::text::render_tree;
 use super::{
     collect_top_dirs_and_files, count, human_bytes, md_code, md_text, percent, push_md_code,
-    write_html_escape_pre, OutputOptions, PercentFormatCache,
+    write_html_escape_pre, OutputOptions, PercentFormatCache, SizeFormatCache,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -126,6 +126,7 @@ pub(crate) fn write_markdown(
 
     let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
     let mut line = String::with_capacity(256);
+    let mut size_cache = SizeFormatCache::default();
     let mut pct_cache = PercentFormatCache::default();
     writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
@@ -143,7 +144,7 @@ pub(crate) fn write_markdown(
             line.push_str("| ");
             pct_cache.push(&mut line, percent(e.size, total), 0, 1);
             line.push_str("% | ");
-            opts.size.push_to(e.size, &mut line);
+            size_cache.push(&mut line, opts.size, e.size, 0);
             line.push_str(" | ");
             crate::format::push_human_count(&mut line, e.files);
             line.push_str(" | ");
@@ -166,7 +167,7 @@ pub(crate) fn write_markdown(
             line.push_str("| ");
             pct_cache.push(&mut line, percent(e.size, total), 0, 1);
             line.push_str("% | ");
-            opts.size.push_to(e.size, &mut line);
+            size_cache.push(&mut line, opts.size, e.size, 0);
             line.push_str(" | ");
             push_md_code(&mut line, &e.path);
             line.push_str(" |\n");

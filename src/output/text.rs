@@ -5,7 +5,7 @@ use std::path::MAIN_SEPARATOR;
 use super::{
     ansi, collect_all, collect_top, collect_top_dirs_and_files, collect_top_sorted, count,
     human_bytes, percent, sanitize, sort_children_for, sort_entries, OutputOptions,
-    PercentFormatCache,
+    PercentFormatCache, SizeFormatCache,
 };
 use crate::l10n::{blocked_note, root_kind_display, text_errors_header};
 use crate::report::ReportMeta;
@@ -157,13 +157,13 @@ pub(crate) fn write_report(
         writeln!(w, "  {}", t.none)?;
     }
     let mut line = String::with_capacity(256);
-    let mut size_buf = String::with_capacity(24);
+    let mut size_cache = SizeFormatCache::default();
     let mut count_buf = String::with_capacity(24);
     let mut pct_cache = PercentFormatCache::default();
     for e in &dirs {
         line.clear();
         line.push_str("  ");
-        push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
+        size_cache.push(&mut line, opts.size, e.size, 12);
         line.push_str("  ");
         pct_cache.push(&mut line, percent(e.size, total), 5, 1);
         line.push_str("%  ");
@@ -196,7 +196,7 @@ pub(crate) fn write_report(
     for e in &files {
         line.clear();
         line.push_str("  ");
-        push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
+        size_cache.push(&mut line, opts.size, e.size, 12);
         line.push_str("  ");
         pct_cache.push(&mut line, percent(e.size, total), 5, 1);
         line.push_str("%  ");
@@ -255,11 +255,11 @@ pub(crate) fn write_flat(
             all
         };
     let mut line = String::with_capacity(256);
-    let mut size_buf = String::with_capacity(24);
+    let mut size_cache = SizeFormatCache::default();
     let mut pct_cache = PercentFormatCache::default();
     for e in entries {
         line.clear();
-        push_right_aligned_size(&mut line, &mut size_buf, opts, e.size, 12);
+        size_cache.push(&mut line, opts.size, e.size, 12);
         line.push_str("  ");
         pct_cache.push(&mut line, percent(e.size, total), 5, 1);
         line.push_str("%  ");
@@ -287,21 +287,6 @@ pub(crate) fn write_flat(
         w.write_all(line.as_bytes())?;
     }
     Ok(())
-}
-
-fn push_right_aligned_size(
-    out: &mut String,
-    size_buf: &mut String,
-    opts: &OutputOptions,
-    bytes: u64,
-    width: usize,
-) {
-    size_buf.clear();
-    opts.size.push_to(bytes, size_buf);
-    for _ in 0..width.saturating_sub(size_buf.len()) {
-        out.push(' ');
-    }
-    out.push_str(size_buf);
 }
 
 fn push_right_aligned_count(out: &mut String, count_buf: &mut String, count: u64, width: usize) {
