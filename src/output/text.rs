@@ -143,6 +143,11 @@ pub(crate) fn write_report(
     }
 
     let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
+    let root_prefix = meta.root.trim_end_matches(['/', '\\']);
+    let mut sanitized_root = String::new();
+    if !root_prefix.is_empty() {
+        crate::format::push_sanitized_display(&mut sanitized_root, root_prefix);
+    }
     writeln!(w)?;
     writeln!(
         w,
@@ -172,7 +177,7 @@ pub(crate) fn write_report(
         if color {
             line.push_str("\x1b[36m");
         }
-        crate::format::push_sanitized_display(&mut line, &e.path);
+        push_sanitized_path(&mut line, &e.path, root_prefix, &sanitized_root);
         if color {
             line.push_str("\x1b[0m");
         }
@@ -200,7 +205,7 @@ pub(crate) fn write_report(
         line.push_str("  ");
         pct_cache.push(&mut line, percent(e.size, total), 5, 1);
         line.push_str("%  ");
-        crate::format::push_sanitized_display(&mut line, &e.path);
+        push_sanitized_path(&mut line, &e.path, root_prefix, &sanitized_root);
         line.push('\n');
         w.write_all(line.as_bytes())?;
     }
@@ -257,6 +262,11 @@ pub(crate) fn write_flat(
     let mut line = String::with_capacity(256);
     let mut size_cache = SizeFormatCache::default();
     let mut pct_cache = PercentFormatCache::default();
+    let root_prefix = meta.root.trim_end_matches(['/', '\\']);
+    let mut sanitized_root = String::new();
+    if !root_prefix.is_empty() {
+        crate::format::push_sanitized_display(&mut sanitized_root, root_prefix);
+    }
     for e in entries {
         line.clear();
         size_cache.push(&mut line, opts.size, e.size, 12);
@@ -266,7 +276,7 @@ pub(crate) fn write_flat(
         if opts.color && e.kind == NodeKind::Dir {
             line.push_str("\x1b[36m");
         }
-        crate::format::push_sanitized_display(&mut line, &e.path);
+        push_sanitized_path(&mut line, &e.path, root_prefix, &sanitized_root);
         match e.kind {
             NodeKind::Dir => {
                 if !line.ends_with(['/', '\\']) {
@@ -287,6 +297,15 @@ pub(crate) fn write_flat(
         w.write_all(line.as_bytes())?;
     }
     Ok(())
+}
+
+fn push_sanitized_path(out: &mut String, path: &str, root_prefix: &str, sanitized_root: &str) {
+    if let Some(suffix) = path.strip_prefix(root_prefix) {
+        out.push_str(sanitized_root);
+        crate::format::push_sanitized_display(out, suffix);
+    } else {
+        crate::format::push_sanitized_display(out, path);
+    }
 }
 
 fn push_right_aligned_count(out: &mut String, count_buf: &mut String, count: u64, width: usize) {
