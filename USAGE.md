@@ -6,7 +6,7 @@ overview and quick start, [DEVELOPMENT.md](https://github.com/QuunQuickKick/dskr
 for build and release, and [ACCURACY.md](ACCURACY.md) for how sizes are counted
 and how dskr differs from `du`.
 
-- Target version: 0.7.9
+- Target version: 0.7.10
 - Supported OS: Windows / macOS / Linux
 - `dskr --help` shows OS-specific descriptions and examples
 
@@ -1006,17 +1006,17 @@ Linux packages are static musl binaries and do not depend on the glibc version.
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./dskr_0.7.9-1_amd64.deb
+sudo apt install ./dskr_0.7.10-1_amd64.deb
 
 # RHEL / Fedora / openSUSE
-sudo dnf install ./dskr-0.7.9-1.x86_64.rpm
+sudo dnf install ./dskr-0.7.10-1.x86_64.rpm
 ```
 
 Using the tar.gz:
 
 ```sh
-tar -xzf dskr-0.7.9-linux-x86_64.tar.gz
-cd dskr-0.7.9-linux-x86_64
+tar -xzf dskr-0.7.10-linux-x86_64.tar.gz
+cd dskr-0.7.10-linux-x86_64
 ./dskr --version
 ```
 
@@ -1035,8 +1035,8 @@ macOS packages are universal2 tar.gz files containing both Apple Silicon and
 Intel binaries.
 
 ```sh
-tar -xzf dskr-0.7.9-macos-universal2.tar.gz
-cd dskr-0.7.9-macos-universal2
+tar -xzf dskr-0.7.10-macos-universal2.tar.gz
+cd dskr-0.7.10-macos-universal2
 xattr -d com.apple.quarantine ./dskr   # if downloaded with a browser
 ./dskr --version
 ```

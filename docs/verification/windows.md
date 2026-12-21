@@ -1,5 +1,43 @@
 # Windows
 
+## 2026-12-21 - Release prep v0.7.10
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; Rust 1.100.0
+- Filesystem: NTFS
+- Privilege: standard user
+- dskr: version `0.7.10` (`Cargo.toml` / `Cargo.lock` updated)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo test --release --locked --test privacy --test docs_links --test docs`
+  - `cargo build --release --locked`
+  - `target\release\dskr.exe --version`
+  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Zip`
+- Result:
+  - PASS: release tests succeeded both without and with `probe` (lib `441`,
+    bin `6`, `cli_output` `31`, `windows_fs` `30`, `scan` `18`, etc.).
+  - PASS: clippy (both feature sets), fmt, privacy / docs_links / docs tests.
+  - `dskr --version` reported `dskr 0.7.10`.
+  - `scripts\build-windows.ps1 -Zip` succeeded; created
+    `dist\dskr-0.7.10-windows-x86_64.zip` (and `.exe` / `.sha256`) with the
+    expected runtime and bundled documentation files.
+- Details:
+  - Updated `Cargo.toml`, `Cargo.lock`, `USAGE`, `DEVELOPMENT`, `ACCURACY`,
+    and `docs/recursive-delete.md` version references; added the `0.7.10`
+    CHANGELOG section and prepared release notes outside the repository.
+  - Updated `THIRD-PARTY-LICENSES.md` generation check; output unchanged.
+- Not run:
+  - Actual tag push / GitHub Release creation, macOS package build, or real
+    mounted-volume hardware tests.
+- Limitations:
+  - Release artifacts are local under `dist/` and are gitignored; no tag or
+    remote push was performed.
+- Logs: not committed (`%TEMP%` and `dist/` outputs)
+
 ## 2026-12-21 - Pre-release review fixes
 
 - Environment: Windows 11 build 26300, x86_64; user locale ja-JP; local timezone

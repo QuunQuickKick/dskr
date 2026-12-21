@@ -1,5 +1,40 @@
 # WSL
 
+## 2026-12-21 - Release prep v0.7.10 Linux packages
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0; `musl-tools`, `rpm`,
+  `cpio`, `dpkg-deb` installed
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: version `0.7.10` (`Cargo.toml` / `Cargo.lock` updated)
+- Commands:
+  - `cargo test --release --locked --offline` (glibc host)
+  - `cargo test --release --locked --offline --target x86_64-unknown-linux-musl`
+  - `bash scripts/gen-licenses.sh`
+  - `CARGO_NET_OFFLINE=true bash scripts/build-linux.sh --all`
+  - `bash scripts/verify-linux-packages.sh dist`
+- Result:
+  - PASS: glibc and static musl release tests passed after the version bump.
+  - PASS: `gen-licenses.sh` output matched the committed
+    `THIRD-PARTY-LICENSES.md` (hash unchanged).
+  - PASS: `scripts/build-linux.sh --all` produced
+    `dskr-0.7.10-linux-x86_64.tar.gz`, `dskr_0.7.10-1_amd64.deb`, and
+    `dskr-0.7.10-1.x86_64.rpm`; `verify-linux-packages.sh dist` passed.
+- Details:
+  - Verified package names, version output, bundled docs, static musl linking,
+    and all three package formats for the release version.
+  - `rpmbuild` emitted the same non-fatal WSL RPM database permission warning;
+    the package was still generated and verified.
+- Not run:
+  - Native Linux / macOS runtime checks, macOS packages, GitHub Actions CI,
+    or tag / release publishing.
+- Limitations:
+  - Packages are generated under the WSL checkout and are not committed;
+    release signing/notarization/publication was not performed.
+- Logs: not committed (`<tmp>` build/test/package outputs)
+
 ## 2026-12-21 - x86_64-unknown-linux-musl static target validation
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
