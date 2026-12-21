@@ -1,5 +1,49 @@
 # Windows
 
+## 2026-12-21 - Localize human-readable generated timestamps
+
+- Environment: Windows 11 build 26300, x86_64; user locale ja-JP; local timezone
+  UTC+09:00
+- Fixture / cache (warm): `<temp-small-fixture>` (1 file) for format checks
+- Privilege: standard user
+- dskr: branch `feature/local-locale-generated-time`
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <temp-small-fixture> --no-tui --format <report|markdown|html|json>
+    --color never --top 1` (with `--depth 0` for Markdown / HTML)
+- Result:
+  - Text report, Markdown, and HTML showed local OS-locale timestamps such as
+    `2026/12/21 12:39:25` (ja-JP regional format, UTC+09:00).
+  - JSON `generated_at` remained UTC ISO-8601, for example
+    `2026-12-21T03:39:25.474Z`.
+  - Tests passed both without and with `probe` (lib `435`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `ReportMeta::generated_at_local`; text / Markdown / HTML use it,
+    while JSON continues to use `generated_at` (UTC ISO-8601).
+  - `timefmt::locale_datetime` formats local time with the OS regional short
+    date and time (`GetDateFormatW` / `GetTimeFormatW` on Windows; `strftime`
+    with `LC_TIME` on Unix). It falls back to local fixed format and then UTC.
+  - TUI export filenames (`timestamp_slug`) now use local time; added tests
+    for local rendering, JSON preservation, and timestamp shape.
+- Not run:
+  - Non-ja-JP Windows regional formats, Linux musl / macOS runtime locale
+    checks, or cold-cache measurements.
+- Limitations:
+  - Display format follows the OS regional settings independently of `--lang`;
+    JSON / CSV machine-readable timestamps remain UTC.
+- Logs: not committed (`%TEMP%` checks)
+
 ## 2026-12-21 - Apply HTML escaping while rendering embedded trees
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

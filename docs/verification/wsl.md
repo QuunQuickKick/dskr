@@ -1,5 +1,35 @@
 # WSL
 
+## 2026-12-21 - Localize human-readable generated timestamps check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Locale: `LANG=en_US.UTF-8`; local timezone UTC+09:00
+- Fixture: `<temp-small-fixture>` (1 file)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <temp-small-fixture> --no-tui --format <report|markdown|html|json>
+    --lang en --color never --top 1` (with `--depth 0` for Markdown / HTML)
+- Result:
+  - PASS: glibc release tests passed.
+  - Text report, Markdown, and HTML showed local OS-locale timestamps such as
+    `12/21/2026 12:43:06 PM` (en_US.UTF-8, UTC+09:00).
+  - JSON `generated_at` remained UTC ISO-8601, for example
+    `2026-12-21T03:43:06.390Z`.
+- Details:
+  - Verified `LC_TIME`-based `strftime` formatting and local timezone conversion
+    on Linux.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, non-en_US Unix locales,
+    cold-cache benchmarks, CI.
+- Limitations:
+  - Unix formatting depends on installed locales; unavailable locale settings
+    fall back to the process C locale or fixed local format.
+- Logs: not committed (`<tmp>` check outputs)
+
 ## 2026-12-21 - Apply HTML escaping while rendering embedded trees check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
