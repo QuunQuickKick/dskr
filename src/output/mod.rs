@@ -18,6 +18,9 @@ use crate::scan::engine::ScanOutcome;
 use crate::scan::node::{NodeKind, Tree};
 use crate::sort::{SortDir, SortField};
 
+/// 人間向け一覧の行をまとめて書き出すバッファの目安サイズ。
+pub(crate) const ROW_WRITE_CHUNK: usize = 256 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputFormat {
     Report,
@@ -1322,6 +1325,61 @@ mod tests {
         let sep = MAIN_SEPARATOR;
         assert!(s.contains(&format!("/root{sep}large{sep}a.bin")), "{s}");
         assert!(s.contains(&format!("/root{sep}top.bin")), "{s}");
+    }
+
+    #[test]
+    fn large_list_output_crosses_write_chunk_without_loss() {
+        const FILES: usize = 5000;
+        let mut tree = Tree::with_root(OsStr::new("/root"), 0);
+        for i in 0..FILES {
+            let name = format!("entry-{i:05}-padding-padding-padding-padding-padding.dat");
+            tree.push_child_capped(
+                0,
+                OsStr::new(&name),
+                Node::file(0, 1, 1, 1, i as i64),
+                FILES as u64 + 10,
+            )
+            .unwrap();
+        }
+        tree.aggregate();
+        let (_, meta) = fixture();
+        let outcome = ScanOutcome {
+            tree,
+            errors: Vec::new(),
+            hardlink_groups: Default::default(),
+            truncated: false,
+            cancelled: false,
+            entries: FILES as u64 + 1,
+            dirs: 1,
+            error_count: 0,
+            bytes_alloc: FILES as u64,
+            bytes_logical: FILES as u64,
+            elapsed: Duration::from_millis(1),
+            root: PathBuf::from("/root"),
+        };
+        for format in [
+            OutputFormat::Flat,
+            OutputFormat::Report,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+        ] {
+            let mut options = opts(format);
+            options.top = 0;
+            options.depth = 0;
+            options.sort_field = SortField::Name;
+            options.sort_dir = SortDir::Asc;
+            let mut buf = Vec::new();
+            output_for_test(&mut buf, &outcome, &meta, &options).unwrap();
+            let s = String::from_utf8(buf).unwrap();
+            assert!(s.len() > ROW_WRITE_CHUNK, "{format:?} len={}", s.len());
+            for i in [0usize, 1_234, FILES / 2, FILES - 1] {
+                let needle = format!("entry-{i:05}-padding-padding-padding-padding-padding.dat");
+                assert_eq!(s.matches(&needle).count(), 1, "{format:?} i={i}");
+            }
+            if format == OutputFormat::Flat {
+                assert_eq!(s.lines().count(), FILES + 1);
+            }
+        }
     }
 
     #[test]

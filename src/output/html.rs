@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use super::text::render_tree;
 use super::{
     collect_top_dirs_and_files, count, html_escape, human_bytes, percent, push_html_escape,
-    write_html_escape_pre, OutputOptions, PercentFormatCache, SizeFormatCache,
+    write_html_escape_pre, OutputOptions, PercentFormatCache, SizeFormatCache, ROW_WRITE_CHUNK,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -167,7 +167,7 @@ pub(crate) fn write_html(
     writeln!(w, "</div>")?;
 
     let (dirs, files) = collect_top_dirs_and_files(outcome, meta, opts.top, opts.metric);
-    let mut line = String::with_capacity(512);
+    let mut rows = String::with_capacity(ROW_WRITE_CHUNK);
     let mut size_cache = SizeFormatCache::default();
     let mut pct4 = PercentFormatCache::default();
     let mut pct1 = PercentFormatCache::default();
@@ -188,26 +188,32 @@ pub(crate) fn write_html(
         )?;
         writeln!(w, "</tr></thead><tbody>")?;
         for e in &dirs {
+            if rows.len() >= ROW_WRITE_CHUNK {
+                w.write_all(rows.as_bytes())?;
+                rows.clear();
+            }
             let p = percent(e.size, total);
-            line.clear();
-            line.push_str("<tr>\n<td class=\"num\" data-value=\"");
-            pct4.push(&mut line, p, 0, 4);
-            line.push_str("\">");
-            pct1.push(&mut line, p, 0, 1);
-            line.push_str("%<span class=\"bar\"><span style=\"width:");
-            pct1.push(&mut line, p, 0, 1);
-            line.push_str("%\"></span></span></td>\n<td class=\"num\" data-value=\"");
-            crate::format::push_u64(&mut line, e.size);
-            line.push_str("\">");
-            size_cache.push(&mut line, opts.size, e.size, 0);
-            line.push_str("</td>\n<td class=\"num\" data-value=\"");
-            crate::format::push_u64(&mut line, e.files);
-            line.push_str("\">");
-            crate::format::push_human_count(&mut line, e.files);
-            line.push_str("</td>\n<td><code>");
-            push_html_escaped_path(&mut line, &e.path, root_prefix, &escaped_root);
-            line.push_str("</code></td>\n</tr>\n");
-            w.write_all(line.as_bytes())?;
+            rows.push_str("<tr>\n<td class=\"num\" data-value=\"");
+            pct4.push(&mut rows, p, 0, 4);
+            rows.push_str("\">");
+            pct1.push(&mut rows, p, 0, 1);
+            rows.push_str("%<span class=\"bar\"><span style=\"width:");
+            pct1.push(&mut rows, p, 0, 1);
+            rows.push_str("%\"></span></span></td>\n<td class=\"num\" data-value=\"");
+            crate::format::push_u64(&mut rows, e.size);
+            rows.push_str("\">");
+            size_cache.push(&mut rows, opts.size, e.size, 0);
+            rows.push_str("</td>\n<td class=\"num\" data-value=\"");
+            crate::format::push_u64(&mut rows, e.files);
+            rows.push_str("\">");
+            crate::format::push_human_count(&mut rows, e.files);
+            rows.push_str("</td>\n<td><code>");
+            push_html_escaped_path(&mut rows, &e.path, root_prefix, &escaped_root);
+            rows.push_str("</code></td>\n</tr>\n");
+        }
+        if !rows.is_empty() {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
         }
         writeln!(w, "</tbody></table>")?;
     }
@@ -224,20 +230,26 @@ pub(crate) fn write_html(
         )?;
         writeln!(w, "</tr></thead><tbody>")?;
         for e in &files {
+            if rows.len() >= ROW_WRITE_CHUNK {
+                w.write_all(rows.as_bytes())?;
+                rows.clear();
+            }
             let p = percent(e.size, total);
-            line.clear();
-            line.push_str("<tr>\n<td class=\"num\" data-value=\"");
-            pct4.push(&mut line, p, 0, 4);
-            line.push_str("\">");
-            pct1.push(&mut line, p, 0, 1);
-            line.push_str("%</td>\n<td class=\"num\" data-value=\"");
-            crate::format::push_u64(&mut line, e.size);
-            line.push_str("\">");
-            size_cache.push(&mut line, opts.size, e.size, 0);
-            line.push_str("</td>\n<td><code>");
-            push_html_escaped_path(&mut line, &e.path, root_prefix, &escaped_root);
-            line.push_str("</code></td>\n</tr>\n");
-            w.write_all(line.as_bytes())?;
+            rows.push_str("<tr>\n<td class=\"num\" data-value=\"");
+            pct4.push(&mut rows, p, 0, 4);
+            rows.push_str("\">");
+            pct1.push(&mut rows, p, 0, 1);
+            rows.push_str("%</td>\n<td class=\"num\" data-value=\"");
+            crate::format::push_u64(&mut rows, e.size);
+            rows.push_str("\">");
+            size_cache.push(&mut rows, opts.size, e.size, 0);
+            rows.push_str("</td>\n<td><code>");
+            push_html_escaped_path(&mut rows, &e.path, root_prefix, &escaped_root);
+            rows.push_str("</code></td>\n</tr>\n");
+        }
+        if !rows.is_empty() {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
         }
         writeln!(w, "</tbody></table>")?;
     }

@@ -4,7 +4,7 @@ use std::path::MAIN_SEPARATOR;
 use super::{
     ansi, collect_all, collect_top, collect_top_dirs_and_files, collect_top_sorted, count,
     human_bytes, percent, sanitize, sort_children_for, sort_entries, OutputOptions,
-    PercentFormatCache, SizeFormatCache,
+    PercentFormatCache, SizeFormatCache, ROW_WRITE_CHUNK,
 };
 use crate::l10n::{blocked_note, root_kind_display, text_errors_header};
 use crate::report::ReportMeta;
@@ -160,28 +160,34 @@ pub(crate) fn write_report(
     if dirs.is_empty() {
         writeln!(w, "  {}", t.none)?;
     }
-    let mut line = String::with_capacity(256);
+    let mut rows = String::with_capacity(ROW_WRITE_CHUNK);
     let mut size_cache = SizeFormatCache::default();
     let mut count_buf = String::with_capacity(24);
     let mut pct_cache = PercentFormatCache::default();
     for e in &dirs {
-        line.clear();
-        line.push_str("  ");
-        size_cache.push(&mut line, opts.size, e.size, 12);
-        line.push_str("  ");
-        pct_cache.push(&mut line, percent(e.size, total), 5, 1);
-        line.push_str("%  ");
-        push_right_aligned_count(&mut line, &mut count_buf, e.files, 10);
-        line.push_str("  ");
-        if color {
-            line.push_str("\x1b[36m");
+        if rows.len() >= ROW_WRITE_CHUNK {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
         }
-        push_sanitized_path(&mut line, &e.path, root_prefix, &sanitized_root);
+        rows.push_str("  ");
+        size_cache.push(&mut rows, opts.size, e.size, 12);
+        rows.push_str("  ");
+        pct_cache.push(&mut rows, percent(e.size, total), 5, 1);
+        rows.push_str("%  ");
+        push_right_aligned_count(&mut rows, &mut count_buf, e.files, 10);
+        rows.push_str("  ");
         if color {
-            line.push_str("\x1b[0m");
+            rows.push_str("\x1b[36m");
         }
-        line.push('\n');
-        w.write_all(line.as_bytes())?;
+        push_sanitized_path(&mut rows, &e.path, root_prefix, &sanitized_root);
+        if color {
+            rows.push_str("\x1b[0m");
+        }
+        rows.push('\n');
+    }
+    if !rows.is_empty() {
+        w.write_all(rows.as_bytes())?;
+        rows.clear();
     }
 
     writeln!(w)?;
@@ -198,15 +204,20 @@ pub(crate) fn write_report(
         writeln!(w, "  {}", t.none)?;
     }
     for e in &files {
-        line.clear();
-        line.push_str("  ");
-        size_cache.push(&mut line, opts.size, e.size, 12);
-        line.push_str("  ");
-        pct_cache.push(&mut line, percent(e.size, total), 5, 1);
-        line.push_str("%  ");
-        push_sanitized_path(&mut line, &e.path, root_prefix, &sanitized_root);
-        line.push('\n');
-        w.write_all(line.as_bytes())?;
+        if rows.len() >= ROW_WRITE_CHUNK {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
+        }
+        rows.push_str("  ");
+        size_cache.push(&mut rows, opts.size, e.size, 12);
+        rows.push_str("  ");
+        pct_cache.push(&mut rows, percent(e.size, total), 5, 1);
+        rows.push_str("%  ");
+        push_sanitized_path(&mut rows, &e.path, root_prefix, &sanitized_root);
+        rows.push('\n');
+    }
+    if !rows.is_empty() {
+        w.write_all(rows.as_bytes())?;
     }
 
     if !outcome.errors.is_empty() {
@@ -258,7 +269,7 @@ pub(crate) fn write_flat(
             sort_entries(&mut all, opts.sort_field, opts.sort_dir, opts.top);
             all
         };
-    let mut line = String::with_capacity(256);
+    let mut rows = String::with_capacity(ROW_WRITE_CHUNK);
     let mut size_cache = SizeFormatCache::default();
     let mut pct_cache = PercentFormatCache::default();
     let root_prefix = meta.root.trim_end_matches(['/', '\\']);
@@ -267,33 +278,38 @@ pub(crate) fn write_flat(
         crate::format::push_sanitized_display(&mut sanitized_root, root_prefix);
     }
     for e in entries {
-        line.clear();
-        size_cache.push(&mut line, opts.size, e.size, 12);
-        line.push_str("  ");
-        pct_cache.push(&mut line, percent(e.size, total), 5, 1);
-        line.push_str("%  ");
-        if opts.color && e.kind == NodeKind::Dir {
-            line.push_str("\x1b[36m");
+        if rows.len() >= ROW_WRITE_CHUNK {
+            w.write_all(rows.as_bytes())?;
+            rows.clear();
         }
-        push_sanitized_path(&mut line, &e.path, root_prefix, &sanitized_root);
+        size_cache.push(&mut rows, opts.size, e.size, 12);
+        rows.push_str("  ");
+        pct_cache.push(&mut rows, percent(e.size, total), 5, 1);
+        rows.push_str("%  ");
+        if opts.color && e.kind == NodeKind::Dir {
+            rows.push_str("\x1b[36m");
+        }
+        push_sanitized_path(&mut rows, &e.path, root_prefix, &sanitized_root);
         match e.kind {
             NodeKind::Dir => {
-                if !line.ends_with(['/', '\\']) {
-                    line.push(MAIN_SEPARATOR);
+                if !rows.ends_with(['/', '\\']) {
+                    rows.push(MAIN_SEPARATOR);
                 }
                 if opts.color {
-                    line.push_str("\x1b[0m");
+                    rows.push_str("\x1b[0m");
                 }
             }
-            NodeKind::Other => line.push_str(" (link)"),
-            NodeKind::Blocked => line.push_str(match opts.locale {
+            NodeKind::Other => rows.push_str(" (link)"),
+            NodeKind::Blocked => rows.push_str(match opts.locale {
                 crate::locale::Locale::Ja => " (対象外)",
                 crate::locale::Locale::En => " (skipped)",
             }),
             NodeKind::File => {}
         }
-        line.push('\n');
-        w.write_all(line.as_bytes())?;
+        rows.push('\n');
+    }
+    if !rows.is_empty() {
+        w.write_all(rows.as_bytes())?;
     }
     Ok(())
 }
