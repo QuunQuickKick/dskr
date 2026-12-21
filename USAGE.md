@@ -488,6 +488,9 @@ characters and spreadsheet formulas. `incomplete` in JSON means some items could
 not be obtained; `errors_truncated` means the error list exceeded the limit
 (1,000) and was truncated. When `allocated_collected` is false, `allocated` is
 not the actual allocated size. `mtime` is `null` when it cannot be obtained.
+Generated timestamps shown in text / Markdown / HTML reports use the local
+timezone and the OS regional date/time format (independent of `--lang`); JSON
+`generated_at` remains UTC ISO-8601. TUI export filenames also use local time.
 For local roots, the JSON `volume` object and the text / Markdown / HTML reports
 show the filesystem name and volume capacity / available space when obtainable;
 `volume` is `null` for network paths. The TUI header shows the same summary

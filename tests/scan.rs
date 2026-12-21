@@ -720,6 +720,7 @@ fn json_and_csv_reports() {
     let meta = ReportMeta {
         version: "test",
         generated_at: iso_now(),
+        generated_at_local: "2026-01-01 09:00:00".into(),
         root: dir.path().to_string_lossy().into_owned(),
         root_kind: "local",
         volume: None,

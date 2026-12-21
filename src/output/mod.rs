@@ -1035,6 +1035,7 @@ mod tests {
         let meta = ReportMeta {
             version: "test",
             generated_at: "2026-01-01T00:00:00.000Z".into(),
+            generated_at_local: "2026-01-01 09:00:00".into(),
             root: "/root".into(),
             root_kind: "local",
             volume: None,
@@ -1305,6 +1306,31 @@ mod tests {
         assert!(large < small);
         assert!(s.contains("a.bin"));
         assert!(s.contains("dskr レポート"));
+    }
+
+    #[test]
+    fn human_reports_use_local_generated_at() {
+        let (outcome, mut meta) = fixture();
+        meta.generated_at = "2026-01-01T00:00:00.000Z".into();
+        meta.generated_at_local = "2026/01/01 09:00:00".into();
+        for format in [
+            OutputFormat::Report,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+        ] {
+            let mut buf = Vec::new();
+            let mut options = opts(format);
+            options.depth = 0;
+            output_for_test(&mut buf, &outcome, &meta, &options).unwrap();
+            let s = String::from_utf8(buf).unwrap();
+            assert!(s.contains("2026/01/01 09:00:00"), "{format:?}: {s}");
+            assert!(!s.contains("2026-01-01T00:00:00.000Z"), "{format:?}: {s}");
+        }
+        let mut json = Vec::new();
+        crate::report::write_json(&mut json, &outcome, &meta).unwrap();
+        let s = String::from_utf8(json).unwrap();
+        assert!(s.contains("\"generated_at\":\"2026-01-01T00:00:00.000Z\""));
+        assert!(!s.contains("2026/01/01 09:00:00"));
     }
 
     #[test]

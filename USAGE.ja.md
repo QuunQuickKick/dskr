@@ -378,7 +378,7 @@ dskr /var --no-tui --json out.json --csv out.csv
 - `--color auto|always|never` で色付けを制御します
 - 「走査: N 項目」の項目数は、`--exclude-hidden` / `--min-size` / `--exclude` / `--max-depth` で集計から外した項目も含む「調べた項目数」です
 
-JSON はツリー全体を、CSV はフラットな行を出力します。JSON / CSV は制御文字や表計算の数式を無害化します。JSON の `incomplete` は取得できなかった項目があること、`errors_truncated` はエラー一覧が上限 (1000件) を超えて省略されていることを示します。`allocated_collected` が false のとき、`allocated` は実際の割当サイズではありません。`mtime` は取得できない場合 `null` です。ローカルルートでは JSON の `volume` オブジェクトと text / Markdown / HTML レポートに、取得できる場合のファイルシステム名・ボリューム容量・空き容量を表示します（ネットワークパスでは `volume` は `null`）。TUI ヘッダにも走査後に同じ概要を表示します。`schema_version` は公開スキーマのバージョン、`blocked_folders` は対象外フォルダ数です。CSV の各行には、スキャン全体の状態として `cancelled` / `scan_truncated` / `scan_errors` / `allocated_collected` / `scan_blocked` / `schema_version` も入ります。
+JSON はツリー全体を、CSV はフラットな行を出力します。JSON / CSV は制御文字や表計算の数式を無害化します。JSON の `incomplete` は取得できなかった項目があること、`errors_truncated` はエラー一覧が上限 (1000件) を超えて省略されていることを示します。`allocated_collected` が false のとき、`allocated` は実際の割当サイズではありません。`mtime` は取得できない場合 `null` です。text / Markdown / HTML レポートの生成日時はローカルタイムゾーンと OS の地域設定の日時形式で表示します（`--lang` には依存しません）。JSON の `generated_at` は従来どおり UTC の ISO-8601 です。TUI の保存ファイル名にもローカル時刻を使います。ローカルルートでは JSON の `volume` オブジェクトと text / Markdown / HTML レポートに、取得できる場合のファイルシステム名・ボリューム容量・空き容量を表示します（ネットワークパスでは `volume` は `null`）。TUI ヘッダにも走査後に同じ概要を表示します。`schema_version` は公開スキーマのバージョン、`blocked_folders` は対象外フォルダ数です。CSV の各行には、スキャン全体の状態として `cancelled` / `scan_truncated` / `scan_errors` / `allocated_collected` / `scan_blocked` / `schema_version` も入ります。
 
 JSON の `errors[]` の各要素は `path` と `code` を持ちます。`code` は dskr の固定 reason code (英語のスネークケース) で、OS のエラーコードやメッセージとは別物です。値域は [ACCURACY.ja.md](ACCURACY.ja.md) §11 を参照してください。表示向けの説明が必要な場合は、テキスト / Markdown / HTML レポートを利用してください。
 

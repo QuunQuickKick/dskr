@@ -71,7 +71,7 @@ pub(crate) fn write_report(
         w,
         "{}{}",
         l(t.generated_at, t.generated_at),
-        meta.generated_at
+        meta.generated_at_local
     )?;
     writeln!(
         w,

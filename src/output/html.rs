@@ -114,7 +114,7 @@ pub(crate) fn write_html(
         w,
         "<div class=\"meta\">{}: {} / {} / {} {} / {:.2} {}</div>",
         t.generated,
-        html_escape(&meta.generated_at),
+        html_escape(&meta.generated_at_local),
         root_kind_display(opts.locale, meta.root_kind),
         meta.threads,
         t.threads_unit,

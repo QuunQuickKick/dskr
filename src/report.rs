@@ -26,7 +26,10 @@ const REPORT_WRITE_CHUNK: usize = 256 * 1024;
 #[derive(Clone)]
 pub struct ReportMeta {
     pub version: &'static str,
+    /// JSON / 機械可読出力用の UTC ISO-8601 日時。
     pub generated_at: String,
+    /// 人間向け出力用のローカル時刻・OS 地域設定の日時。
+    pub generated_at_local: String,
     pub root: String,
     pub root_kind: &'static str,
     /// 走査ルートが属するローカルボリュームの情報。取得できない場合は None。
@@ -159,9 +162,16 @@ pub fn build_meta(
     metric: &'static str,
     allocated_collected: bool,
 ) -> ReportMeta {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs() as i64;
+    let generated_at = iso_from_unix(secs, now.subsec_millis());
+    let generated_at_local = crate::timefmt::locale_datetime(secs);
     ReportMeta {
         version: env!("CARGO_PKG_VERSION"),
-        generated_at: iso_now(),
+        generated_at,
+        generated_at_local,
         root: root.to_string(),
         root_kind,
         volume: platform::volume_info(std::path::Path::new(root)),
@@ -681,13 +691,8 @@ fn append_csv_row(
     out.extend_from_slice(shared_suffix);
 }
 
-/// UTC の ISO-8601 文字列。
-pub fn iso_now() -> String {
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = d.as_secs() as i64;
-    let millis = d.subsec_millis();
+/// UTC の ISO-8601 文字列を作る。
+fn iso_from_unix(secs: i64, millis: u32) -> String {
     let days = secs.div_euclid(86_400);
     let sod = secs.rem_euclid(86_400);
     let (y, m, day) = civil_from_days(days);
@@ -699,21 +704,21 @@ pub fn iso_now() -> String {
     )
 }
 
-/// レポートファイル名に使うタイムスタンプ。
-pub fn timestamp_slug() -> String {
+/// UTC の ISO-8601 日時。
+pub fn iso_now() -> String {
     let d = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let secs = d.as_secs() as i64;
-    let days = secs.div_euclid(86_400);
-    let sod = secs.rem_euclid(86_400);
-    let (y, m, day) = civil_from_days(days);
-    format!(
-        "{y:04}{m:02}{day:02}-{:02}{:02}{:02}",
-        sod / 3600,
-        (sod % 3600) / 60,
-        sod % 60
-    )
+    iso_from_unix(d.as_secs() as i64, d.subsec_millis())
+}
+
+/// レポートファイル名に使うローカル時刻のタイムスタンプ。
+pub fn timestamp_slug() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    crate::timefmt::local_timestamp_slug(secs)
 }
 
 #[cfg(test)]

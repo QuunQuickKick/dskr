@@ -250,6 +250,9 @@ errors or enumeration errors. `errors_truncated` means the error list exceeded
 the limit (1,000) and was truncated. When `allocated_collected` is false,
 `allocated` is not the actual allocated size (for example, in the Windows
 network profile). `mtime` is `null` when it cannot be obtained.
+`generated_at` is always UTC ISO-8601 in JSON; text / Markdown / HTML reports
+show the generated time in the local timezone using the OS regional date/time
+format.
 `truncated` means the node's children were omitted by scan limits such as
 `--max-depth` or `--max-nodes`; `cancelled` means the scan was cancelled.
 `schema_version` is the public JSON / CSV schema version, and
