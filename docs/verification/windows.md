@@ -1,5 +1,51 @@
 # Windows
 
+## 2026-12-21 - Reuse cached size and percent formatting in tree rows
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-size-cache` (`ac64b75`) baseline vs integrated
+  `perf/tree-size-cache` (`b44d99e`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <tree|markdown|html> --color
+    never --depth 2 --top 0 --output NUL` (7 interleaved runs)
+  - output comparisons for tree / Markdown / HTML depth 2
+- Result:
+  - `tree --depth 2 --top 0`: median `33.53 -> 28.50 ms` (`15.0%` faster).
+  - Markdown `--depth 2 --top 0`: `70.79 -> 66.60 ms` (`5.9%` faster).
+  - HTML `--depth 2 --top 0`: `64.93 -> 60.32 ms` (`7.1%` faster).
+  - Output equivalence: tree byte-identical; Markdown / HTML differed only
+    in generated-timestamp / scan-metadata lines.
+  - Tests passed both without and with `probe` (lib `427`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - `render_children` now uses `SizeFormatCache` and `PercentFormatCache`
+    per directory, preserving width alignment and decimal formatting while
+    avoiding repeated float/integer formatting for rows sharing sizes or
+    percentages.
+- Not run:
+  - Cold-cache measurements, mixed-size deep trees, SMB / exFAT / FAT32, or
+    macOS runtime benchmarks.
+- Limitations:
+  - Tree rendering only; flat / report / Markdown / HTML list rows already
+    used shared formatting caches. Single-host warm-cache measurements
+    include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Cache formatted size values across rows
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
