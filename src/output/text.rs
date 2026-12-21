@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::MAIN_SEPARATOR;
 
@@ -337,7 +336,8 @@ pub(crate) fn render_tree(
         t.files_unit
     ));
     if opts.depth > 0 {
-        render_children(&mut out, tree, root_idx, "", 1, total, opts, color);
+        let mut prefix = String::new();
+        render_children(&mut out, tree, root_idx, &mut prefix, 1, total, opts, color);
     }
     out
 }
@@ -355,7 +355,7 @@ fn render_children(
     out: &mut String,
     tree: &Tree,
     parent: u32,
-    prefix: &str,
+    prefix: &mut String,
     depth: usize,
     total: u64,
     opts: &OutputOptions,
@@ -371,14 +371,15 @@ fn render_children(
         kids.truncate(opts.top);
     }
     let shown = kids.len();
+    // 1 行あたりの目安を先に確保し、大きなツリーでの再確保を抑える。
+    out.reserve(shown.saturating_mul(64).min(1 << 20));
     let mut size_cache = SizeFormatCache::default();
     let mut pct_cache = PercentFormatCache::default();
 
     for (i, &idx) in kids.iter().enumerate() {
         let is_last = i + 1 == shown && shown == total_kids;
         let connector = if is_last { last } else { branch };
-        let node = tree.node(idx);
-        let name_os = tree.name(idx);
+        let (node, name_os) = tree.node_and_name(idx);
         let size = opts.metric(tree, idx);
         let pct = percent(size, total);
         let kind_color = match node.kind {
@@ -386,7 +387,8 @@ fn render_children(
             NodeKind::Other | NodeKind::Blocked => "2",
             NodeKind::File => "0",
         };
-        let _ = write!(out, "{prefix}{connector}");
+        out.push_str(prefix);
+        out.push_str(connector);
         if color {
             out.push_str("\x1b[");
             out.push_str(kind_color);
@@ -406,18 +408,28 @@ fn render_children(
                 crate::locale::Locale::Ja => "ファイル",
                 crate::locale::Locale::En => "files",
             };
-            let _ = write!(out, "  ({} {})", count(u64::from(node.file_count)), unit);
+            out.push_str("  (");
+            crate::format::push_human_count(out, u64::from(node.file_count));
+            out.push(' ');
+            out.push_str(unit);
+            out.push(')');
         }
         out.push('\n');
 
         if node.kind == NodeKind::Dir && depth < opts.depth {
-            let child_prefix = format!("{prefix}{}", if is_last { space } else { vertical });
-            render_children(out, tree, idx, &child_prefix, depth + 1, total, opts, color);
+            let prefix_len = prefix.len();
+            prefix.push_str(if is_last { space } else { vertical });
+            render_children(out, tree, idx, prefix, depth + 1, total, opts, color);
+            prefix.truncate(prefix_len);
         }
     }
 
     if shown < total_kids {
-        let _ = writeln!(out, "{prefix}{last}... ({} more)", total_kids - shown);
+        out.push_str(prefix);
+        out.push_str(last);
+        out.push_str("... (");
+        crate::format::push_u64(out, (total_kids - shown) as u64);
+        out.push_str(" more)\n");
     }
 }
 
