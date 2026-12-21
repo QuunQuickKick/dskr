@@ -1,5 +1,53 @@
 # WSL
 
+## 2026-12-21 - x86_64-unknown-linux-musl static target validation
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0; target
+  `x86_64-unknown-linux-musl` installed; `musl-tools`, `rpm`, `cpio`,
+  `dpkg-deb` installed
+- Filesystem: ext4, 4096-byte block, warm cache (Linux musl build output)
+- Privilege: standard user
+- dskr: branch `feature/local-locale-generated-time` (`9a0bcf4`)
+- Fixture: `<temp-small-fixture>` (1 file) for smoke / timestamp check
+- Commands:
+  - `cargo check --locked --offline --all-targets --target x86_64-unknown-linux-musl`
+  - `cargo check --locked --offline --all-targets --features probe
+    --target x86_64-unknown-linux-musl`
+  - `cargo test --release --locked --offline --target x86_64-unknown-linux-musl`
+  - `CARGO_NET_OFFLINE=true bash scripts/build-linux.sh --all`
+  - `bash scripts/verify-linux-packages.sh dist`
+  - `nm <musl-binary>` network symbol check
+  - `dskr <temp-small-fixture> --no-tui --format markdown --lang en
+    --color never --depth 0 --top 1`
+- Result:
+  - PASS: `cargo check` succeeded both without and with `probe`, all targets.
+  - PASS: release tests passed under static musl (lib `420`, `cli_output` `33`,
+    and all other applicable integration tests; Windows-only tests excluded).
+  - PASS: `scripts/build-linux.sh --all` produced static musl `tar.gz`, `.deb`,
+    and `.rpm`; `verify-linux-packages.sh dist` passed for all three.
+  - PASS: generated binary was statically linked (`ldd`), and `nm` found no
+    `connect` / `socket` / `getaddrinfo` / `bind` / `listen` / `accept`
+    symbols.
+  - Markdown smoke output used local time (UTC+09:00) with musl's available C
+    locale fallback: `Generated: 12/21/26 13:43:14`.
+- Details:
+  - Verified the new thread-local locale path (`newlocale` / `uselocale` /
+    `freelocale`) and all output/scan code compile and run under static musl.
+  - WSL `rpmbuild` emitted a non-fatal RPM database permission warning; the
+    `.rpm` was still generated and passed package verification.
+  - No repository source changes were required for musl; this confirms the
+    current branch and Linux packaging path.
+- Not run:
+  - Native Linux or macOS runtime suites, Windows real-volume tests, or CI.
+- Limitations:
+  - musl's minimal locale data does not provide `en_US.UTF-8`; available C
+    locale formatting is used while timezone conversion remains local. Logs
+    and packages are under WSL home/workspace outside the repository and are
+    not committed.
+- Logs: not committed (`<tmp>` check/build/package outputs)
+
 ## 2026-12-21 - Pre-release review fixes check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
