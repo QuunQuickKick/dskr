@@ -120,16 +120,6 @@ fn default_namespace() -> PhysicalNamespace {
     }
 }
 
-fn ntfs_early_baseline() -> WindowsCollected {
-    WindowsCollected {
-        namespace: default_namespace(),
-        capability: SharedCapability::Optional,
-        ranges: Vec::new(),
-        status: Some(SharedBlockStatus::UnverifiedAddressSpace),
-        shared_flag_seen: false,
-    }
-}
-
 /// 1 ファイルの共有ブロック情報を収集する。
 ///
 /// ハンドルを開けない場合も呼び出し側が baseline に含められるよう、
@@ -140,14 +130,6 @@ pub fn collect_shared_file(
     own_alloc: u64,
     max_ranges: usize,
 ) -> WindowsCollected {
-    let drive_kind = cached_drive_fs_kind(path);
-    if let Some(kind) = drive_kind {
-        if kind.is_ntfs() {
-            // ローカル NTFS は共有ブロック集計の対象外 (baseline)。
-            // ハンドルを開かずに分類だけ返す。
-            return ntfs_early_baseline();
-        }
-    }
     let Some(handle) = open_metadata_handle(path) else {
         return failed(
             default_namespace(),
@@ -162,9 +144,7 @@ pub fn collect_shared_file(
             SharedBlockStatus::QueryFailed,
         );
     };
-    collect_shared_file_from_parts(
-        path, md, own_alloc, max_ranges, handle.0, &file_info, drive_kind,
-    )
+    collect_shared_file_from_parts(path, md, own_alloc, max_ranges, handle.0, &file_info)
 }
 
 /// メタデータ取得用に開いたハンドルを再利用して共有ブロックを収集する。
@@ -177,12 +157,6 @@ pub(crate) fn collect_shared_file_with_open(
     max_ranges: usize,
     file: &mut platform::OpenedMetadataFile,
 ) -> WindowsCollected {
-    let drive_kind = cached_drive_fs_kind(path);
-    if let Some(kind) = drive_kind {
-        if kind.is_ntfs() {
-            return ntfs_early_baseline();
-        }
-    }
     let Some(file_info) = file.file_info().copied() else {
         return failed(
             default_namespace(),
@@ -191,9 +165,7 @@ pub(crate) fn collect_shared_file_with_open(
         );
     };
     let handle = file.handle();
-    collect_shared_file_from_parts(
-        path, md, own_alloc, max_ranges, handle, &file_info, drive_kind,
-    )
+    collect_shared_file_from_parts(path, md, own_alloc, max_ranges, handle, &file_info)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -204,7 +176,6 @@ fn collect_shared_file_from_parts(
     max_ranges: usize,
     handle: HANDLE,
     file_info: &BY_HANDLE_FILE_INFORMATION,
-    drive_kind: Option<LocalFsKind>,
 ) -> WindowsCollected {
     let volume_serial = file_info.dwVolumeSerialNumber as u64;
 
@@ -226,10 +197,7 @@ fn collect_shared_file_from_parts(
         volume_serial,
         cluster_size,
     };
-    let kind = match drive_kind {
-        Some(kind) => Some(kind),
-        None => platform::volume_fs_kind(handle, volume_serial),
-    };
+    let kind = platform::volume_fs_kind(handle, volume_serial);
 
     let (capability, ranges, status, shared_flag_seen) = match kind {
         Some(LocalFsKind::Refs) if cluster_size > 0 => {
@@ -329,45 +297,6 @@ fn failed(
         status: Some(status),
         shared_flag_seen: false,
     }
-}
-
-/// ドライブレター形式のパスからローカル FS 種別を取得し、ドライブ単位で
-/// キャッシュする。ネットワークパスやボリューム パスを取得できない形式は
-/// `None` を返し、従来どおりハンドルから判定する。
-fn cached_drive_fs_kind(path: &Path) -> Option<LocalFsKind> {
-    use std::collections::HashMap;
-    use std::sync::{OnceLock, RwLock};
-
-    if platform::is_network_path(path) {
-        return None;
-    }
-    let text = path.as_os_str().to_string_lossy();
-    let trimmed = text.strip_prefix(r"\\?\").unwrap_or(text.as_ref());
-    let bytes = trimmed.as_bytes();
-    if bytes.len() < 2
-        || bytes[1] != b':'
-        || !bytes[0].is_ascii_alphabetic()
-        || (bytes.len() > 2 && bytes[2] != b'\\' && bytes[2] != b'/')
-    {
-        return None;
-    }
-    let drive = bytes[0].to_ascii_uppercase();
-
-    static CACHE: OnceLock<RwLock<HashMap<u8, LocalFsKind>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-    if let Ok(map) = cache.read() {
-        if let Some(&kind) = map.get(&drive) {
-            return Some(kind);
-        }
-    }
-
-    let root = format!("{}:\\", drive as char);
-    let name = platform::filesystem_name(Path::new(&root))?;
-    let kind = LocalFsKind::from_name(&name);
-    if let Ok(mut map) = cache.write() {
-        map.insert(drive, kind);
-    }
-    Some(kind)
 }
 
 fn open_metadata_handle(path: &Path) -> Option<OwnedHandle> {

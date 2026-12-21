@@ -32,7 +32,12 @@ pub(crate) fn write_markdown(
 
     writeln!(w, "# {}: {}", t.h1, md_code(&meta.root))?;
     writeln!(w)?;
-    writeln!(w, "- {}: {}", t.generated_at, meta.generated_at_local)?;
+    writeln!(
+        w,
+        "- {}: {}",
+        t.generated_at,
+        md_text(&meta.generated_at_local)
+    )?;
     writeln!(
         w,
         "- {}: {} ({})",

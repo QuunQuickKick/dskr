@@ -387,6 +387,21 @@ fn open_metadata_file(path: &Path) -> Option<OpenedMetadataFile> {
     })
 }
 
+/// ReFS のハードリンクキー。`FILE_ID_INFO` の volume / index に統一する。
+#[cfg(windows)]
+fn select_hardlink_key(
+    volume: u64,
+    index: u64,
+    refs: bool,
+    file_id_128: Option<FileId>,
+) -> Option<(u64, u128)> {
+    if refs {
+        file_id_128.map(|id| (id.volume, id.index))
+    } else {
+        Some((volume, index as u128))
+    }
+}
+
 #[cfg(windows)]
 fn file_size_info_from_open(
     md: &Metadata,
@@ -406,24 +421,23 @@ fn file_size_info_from_open(
             return None;
         }
         volume_serial = Some(volume);
+        let links = want_hardlink && info.nNumberOfLinks > 1;
+        let refs = links && volume_fs_kind(file.handle, volume) == Some(LocalFsKind::Refs);
+        let file_id_128 = if want_identity || refs {
+            file_id_128_from_handle(file.handle).ok()
+        } else {
+            None
+        };
         if want_identity {
             // 128 ビット FileId を優先し、取得できない場合だけ 64 ビットへ
             // フォールバックする。取得源は FileId に保持する。
-            id = file_id_128_from_handle(file.handle)
-                .ok()
-                .or_else(|| file_id_64_from_info(&info));
+            id = file_id_128.or_else(|| file_id_64_from_info(&info));
         }
         // リンク数 1 のファイルは重複排除の対象外。
-        if want_hardlink && info.nNumberOfLinks > 1 {
-            let key_index = if volume_fs_kind(file.handle, volume) == Some(LocalFsKind::Refs) {
-                match file_id_128_from_handle(file.handle) {
-                    Ok(id) => id.index,
-                    Err(_) => return None,
-                }
-            } else {
-                index as u128
-            };
-            hardlink = Some((volume, key_index));
+        if links {
+            // ReFS は FILE_ID_INFO の volume / index をキーに統一する。
+            // BY_HANDLE の 32-bit volume serial とは値が異なる場合がある。
+            hardlink = Some(select_hardlink_key(volume, index, refs, file_id_128)?);
         }
     }
 
@@ -1865,6 +1879,18 @@ pub fn filesystem_name(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn hardlink_key_uses_file_id_volume_and_index_for_refs() {
+        let id = FileId::new(0x1234_5678, 0xdead_beef, IdentitySource::WindowsFileId128);
+        assert_eq!(
+            select_hardlink_key(10, 20, true, Some(id)),
+            Some((0x1234_5678, 0xdead_beef))
+        );
+        assert_eq!(select_hardlink_key(10, 20, true, None), None);
+        assert_eq!(select_hardlink_key(10, 20, false, Some(id)), Some((10, 20)));
+    }
 
     #[test]
     fn hidden_names_are_dot_prefixed() {

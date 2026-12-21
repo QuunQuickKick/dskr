@@ -1334,6 +1334,25 @@ mod tests {
     }
 
     #[test]
+    fn generated_at_local_is_sanitized_in_human_reports() {
+        let (outcome, mut meta) = fixture();
+        meta.generated_at_local = "2026/01/01 09:00:00\n*<x>|".into();
+        for (format, expected) in [
+            (OutputFormat::Report, sanitize(&meta.generated_at_local)),
+            (OutputFormat::Markdown, md_text(&meta.generated_at_local)),
+            (OutputFormat::Html, html_escape(&meta.generated_at_local)),
+        ] {
+            let mut buf = Vec::new();
+            let mut options = opts(format);
+            options.depth = 0;
+            output_for_test(&mut buf, &outcome, &meta, &options).unwrap();
+            let s = String::from_utf8(buf).unwrap();
+            assert!(s.contains(&expected), "{format:?}: {s}");
+            assert!(!s.contains("2026/01/01 09:00:00\n*"), "{format:?}: {s}");
+        }
+    }
+
+    #[test]
     fn tree_respects_depth_and_top() {
         let (outcome, meta) = fixture();
         let mut o = opts(OutputFormat::Tree);

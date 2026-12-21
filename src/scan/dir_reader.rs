@@ -507,8 +507,15 @@ mod windows {
         if offset % 8 != 0 {
             return Err(invalid_data("directory record is not 8-byte aligned"));
         }
-        let header_len = if extd { EXTD_HEADER_LEN } else { HEADER_LEN };
-        if buf.len() - offset < header_len {
+        let (header_len, record_min_len) = if extd {
+            (
+                EXTD_HEADER_LEN,
+                std::mem::size_of::<FILE_ID_EXTD_DIR_INFO>(),
+            )
+        } else {
+            (HEADER_LEN, std::mem::size_of::<FILE_ID_BOTH_DIR_INFO>())
+        };
+        if buf.len() - offset < record_min_len {
             return Err(invalid_data("directory record header is truncated"));
         }
 
@@ -572,7 +579,7 @@ mod windows {
             }
             // バッファ末尾ちょうどを指す場合は、このバッファに次のレコードが
             // ないだけなので、次の問い合わせへ進む。
-            if next_offset < buf.len() && buf.len() - next_offset < HEADER_LEN {
+            if next_offset < buf.len() && buf.len() - next_offset < record_min_len {
                 return Err(invalid_data("next directory record header is truncated"));
             }
             next_offset
@@ -1154,6 +1161,29 @@ mod windows {
         }
 
         #[test]
+        fn parse_extended_records_allows_short_final_record_at_buffer_end() {
+            let identifier = [7u8; 16];
+            let first = extended_record_words(&[b'a' as u16], identifier);
+            let first_len = first.len() * std::mem::size_of::<u64>();
+            let second = extended_record_words(&[b'b' as u16], identifier);
+            let mut both = first;
+            both.extend(second);
+            // SAFETY: 先頭レコードは 8 byte 境界と構造体サイズを満たす。
+            unsafe {
+                (both.as_mut_ptr() as *mut FILE_ID_EXTD_DIR_INFO)
+                    .as_mut()
+                    .unwrap()
+                    .NextEntryOffset = first_len as u32;
+            }
+            let bytes = words_bytes(&both);
+            let first_record = parse_record_with(bytes, 0, true).unwrap().unwrap();
+            assert_eq!(first_record.next_offset, first_len);
+            let second_record = parse_record_with(bytes, first_len, true).unwrap().unwrap();
+            assert_eq!(second_record.name, &[b'b' as u16]);
+            assert_eq!(second_record.next_offset, 0);
+        }
+
+        #[test]
         fn parse_record_preserves_high_bit_file_id() {
             let mut words = record_words(&[b'a' as u16], 0);
             unsafe {
@@ -1180,6 +1210,8 @@ mod windows {
         fn parse_record_rejects_invalid_records() {
             let mut words = record_words(&[b'a' as u16], 0);
             let bytes_len = words.len() * std::mem::size_of::<u64>();
+            let bytes = words_bytes(&words);
+            assert!(parse_record(&bytes[..HEADER_LEN], 0).is_err());
             assert!(parse_record(words_bytes(&words), bytes_len)
                 .unwrap()
                 .is_none());
@@ -1246,9 +1278,10 @@ pub(crate) use windows::NativeEntry;
 mod linux {
     use super::EntryKind;
     use std::ffi::{CStr, OsStr};
-    use std::fs::File;
+    use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::fd::{AsRawFd, RawFd};
+    use std::os::unix::fs::OpenOptionsExt;
     use std::path::Path;
 
     /// `linux_dirent64` の固定ヘッダ長。
@@ -1273,8 +1306,12 @@ mod linux {
             if buf.len() < BUFFER_BYTES {
                 buf.resize(BUFFER_BYTES, 0);
             }
+            let file = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK | libc::O_CLOEXEC)
+                .open(path)?;
             Ok(Self {
-                file: File::open(path)?,
+                file,
                 buf,
                 pos: 0,
                 len: 0,
@@ -1624,6 +1661,26 @@ mod linux {
                 seen += 1;
             }
             assert_eq!(seen, 4);
+        }
+
+        #[test]
+        fn open_rejects_regular_file_and_fifo() {
+            use std::ffi::CString;
+            use std::fs;
+            use std::os::unix::ffi::OsStrExt;
+
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("file");
+            fs::write(&file, b"x").unwrap();
+            let mut buf = Vec::new();
+            assert!(LinuxDirReader::open(&file, &mut buf).is_err());
+
+            let fifo = dir.path().join("fifo");
+            let fifo_c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+            let rc = unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) };
+            assert_eq!(rc, 0, "mkfifo failed");
+            // O_DIRECTORY が無いと書き手待ちでハングするケース。
+            assert!(LinuxDirReader::open(&fifo, &mut buf).is_err());
         }
 
         #[test]

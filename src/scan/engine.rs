@@ -1366,7 +1366,6 @@ pub fn run(cfg: EngineConfig, progress: Arc<Progress>, control: Arc<Control>) ->
     assign_hardlink_representatives(&mut tree, &mut hardlink_groups);
     let mut shared_records = std::mem::take(&mut *lock(&shared.shared_records));
     let shared_statuses = std::mem::take(&mut *lock(&shared.shared_statuses));
-    #[cfg(windows)]
     collapse_hardlink_shared_records(&mut shared_records, &hardlink_groups);
     align_shared_hardlink_records(&mut shared_records, &hardlink_groups);
     finalize_shared(&mut tree, &shared.cfg, shared_records, shared_statuses);
@@ -1549,7 +1548,6 @@ fn align_shared_hardlink_records(
 ///
 /// 同じ実体の記録が複数残ると namespace 内で同一ファイルを共有相手として
 /// 誤認する。失敗状態がある場合は安全側でそれを残す。
-#[cfg(windows)]
 fn collapse_hardlink_shared_records(
     records: &mut Vec<SharedRecord>,
     groups: &HashMap<(u64, u128), Vec<u32>>,
@@ -4232,6 +4230,38 @@ mod tests {
         // 複数レコードが同じ代表に集まる場合は衝突を避けて変更しない。
         assert_eq!(records[0].node, a);
         assert_eq!(records[1].node, b);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn collapse_hardlink_shared_records_merges_duplicate_records() {
+        let a = 10;
+        let b = 11;
+        let mut groups = HashMap::new();
+        groups.insert((7, 7), vec![a, b]);
+
+        let mut records = vec![
+            shared_record(b, btrfs_namespace(7), SharedCapability::CanShare, None),
+            shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None),
+        ];
+        collapse_hardlink_shared_records(&mut records, &groups);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].node, a);
+        assert_eq!(records[0].own_alloc, 4096);
+
+        // 失敗状態の記録が混在していても代表へ統合し、検証不能を失わない。
+        let failed_record = shared_record(
+            b,
+            btrfs_namespace(7),
+            SharedCapability::CanShare,
+            Some(SharedBlockStatus::QueryFailed),
+        );
+        let ok_record = shared_record(a, btrfs_namespace(7), SharedCapability::CanShare, None);
+        records = vec![ok_record, failed_record];
+        collapse_hardlink_shared_records(&mut records, &groups);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].node, a);
+        assert_eq!(records[0].status, Some(SharedBlockStatus::QueryFailed));
     }
 
     #[cfg(any(target_os = "linux", windows))]

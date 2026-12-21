@@ -795,6 +795,45 @@ mod tests {
     }
 
     #[test]
+    fn build_meta_populates_utc_and_local_timestamps() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tree = crate::scan::node::Tree::with_root(dir.path().as_os_str(), 0);
+        tree.aggregate();
+        let outcome = ScanOutcome {
+            tree,
+            errors: Vec::new(),
+            hardlink_groups: Default::default(),
+            truncated: false,
+            cancelled: false,
+            entries: 1,
+            dirs: 0,
+            error_count: 0,
+            bytes_alloc: 0,
+            bytes_logical: 0,
+            elapsed: std::time::Duration::from_millis(1),
+            root: dir.path().to_path_buf(),
+        };
+        let meta = build_meta(
+            &outcome,
+            "/root",
+            "local",
+            "local",
+            1,
+            "{}",
+            "allocated",
+            true,
+        );
+        assert!(meta.generated_at.ends_with('Z'), "{:?}", meta.generated_at);
+        assert!(meta.generated_at.contains('T'), "{:?}", meta.generated_at);
+        assert!(!meta.generated_at_local.is_empty());
+        assert!(
+            meta.generated_at_local.chars().any(|c| c.is_ascii_digit()),
+            "{:?}",
+            meta.generated_at_local
+        );
+    }
+
+    #[test]
     fn time_helpers() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_723), (2024, 1, 1));

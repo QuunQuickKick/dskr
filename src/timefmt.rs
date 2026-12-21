@@ -123,7 +123,7 @@ fn format_locale_datetime(_secs: i64, parts: LocalParts) -> Option<String> {
             date.len() as i32,
         )
     };
-    if date_len <= 0 {
+    if date_len <= 0 || date_len as usize > date.len() {
         return None;
     }
     let mut time = [0u16; 128];
@@ -137,7 +137,7 @@ fn format_locale_datetime(_secs: i64, parts: LocalParts) -> Option<String> {
             time.len() as i32,
         )
     };
-    if time_len <= 0 {
+    if time_len <= 0 || time_len as usize > time.len() {
         return None;
     }
     let date_end = (date_len as usize).saturating_sub(1).min(date.len());
@@ -152,22 +152,32 @@ fn format_locale_datetime(_secs: i64, parts: LocalParts) -> Option<String> {
 #[cfg(unix)]
 fn format_locale_datetime(secs: i64, _parts: LocalParts) -> Option<String> {
     use std::ffi::CStr;
-    use std::sync::{Mutex, OnceLock};
 
-    static LOCK: Mutex<()> = Mutex::new(());
-    static LOCALE_INIT: OnceLock<()> = OnceLock::new();
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    LOCALE_INIT.get_or_init(|| {
-        // `LC_TIME` のみ環境変数の地域設定を反映する。空文字列で利用者の設定を使う。
-        let empty = b"\0";
-        unsafe {
-            libc::setlocale(libc::LC_TIME, empty.as_ptr() as *const libc::c_char);
-        }
-    });
+    let empty = b"\0";
+    let loc = unsafe {
+        libc::newlocale(
+            libc::LC_TIME_MASK,
+            empty.as_ptr() as *const libc::c_char,
+            std::ptr::null_mut(),
+        )
+    };
+    if loc.is_null() {
+        return None;
+    }
     #[allow(deprecated)]
     let t = secs as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        unsafe {
+            libc::freelocale(loc);
+        }
+        return None;
+    }
+    let prev = unsafe { libc::uselocale(loc) };
+    if prev.is_null() {
+        unsafe {
+            libc::freelocale(loc);
+        }
         return None;
     }
     let fmt = b"%x %X\0";
@@ -180,6 +190,10 @@ fn format_locale_datetime(secs: i64, _parts: LocalParts) -> Option<String> {
             &tm,
         )
     };
+    unsafe {
+        libc::uselocale(prev);
+        libc::freelocale(loc);
+    }
     if len == 0 {
         return None;
     }
@@ -301,5 +315,20 @@ mod tests {
         let s = local_timestamp_slug(1_704_067_200);
         assert_eq!(s.len(), 15, "{s}");
         assert_eq!(&s[8..9], "-");
+    }
+
+    #[test]
+    fn fixed_datetime_formats_with_seconds() {
+        let parts = LocalParts {
+            year: 2026,
+            month: 12,
+            day: 21,
+            day_of_week: 1,
+            hour: 9,
+            minute: 5,
+            second: 7,
+        };
+        assert_eq!(local_fixed_datetime(parts, false), "2026-12-21 09:05");
+        assert_eq!(local_fixed_datetime(parts, true), "2026-12-21 09:05:07");
     }
 }
