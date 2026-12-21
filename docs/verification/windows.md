@@ -1,5 +1,53 @@
 # Windows
 
+## 2026-12-21 - Reuse sanitized root prefix for report and flat paths
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/output-root-path-cache` (`09db182`) baseline vs
+  integrated `perf/text-root-path-cache` (`1e10ffa`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --color never
+    --top 0 --output NUL` (15 interleaved runs)
+  - flat / report output comparisons
+- Result:
+  - `flat --top 0`: median `39.15 -> 36.74 ms` (`6.2%` faster).
+  - `report --top 0`: `41.07 -> 38.69 ms` (`5.8%` faster; average `6.2%`
+    faster).
+  - Output equivalence: flat byte-identical; report differed only in its
+    generated-timestamp line.
+  - Tests passed both without and with `probe` (lib `429`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Report / flat row loops now compute the sanitized root prefix once and
+    use `push_sanitized_path`: when a row path begins with the root prefix,
+    append the cached sanitized root plus the sanitized suffix; otherwise
+    fall back to sanitizing the full path.
+  - Sanitization is character-wise, so concatenating sanitized prefix and
+    suffix preserves the exact previous output.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement applies to sanitized path columns in report / flat output.
+    Trees, JSON / CSV, and Markdown / HTML already had separate path
+    handling. Single-host warm-cache measurements include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Cache escaped root prefixes for Markdown and HTML rows
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H

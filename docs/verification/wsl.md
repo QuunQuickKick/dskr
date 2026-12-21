@@ -1,5 +1,35 @@
 # WSL
 
+## 2026-12-21 - Reuse sanitized root prefix for report and flat paths check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/output-root-path-cache` (`98c71f3`) vs
+  `perf/text-root-path-cache` (`1e10ffa`)
+- Fixture: `<fixture-100k>` (100,000 files, 100 directories x 1,000)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture-100k> --no-tui --format <flat|report> --color never
+    --top 0 --output /dev/null` (15 interleaved runs)
+- Result:
+  - PASS: glibc release tests passed.
+  - flat median `51.0 -> 49.3 ms` (`3.2%` faster); report
+    `50.9 -> 48.7 ms` (`4.4%` faster).
+- Details:
+  - Verified cached sanitized root prefix reuse on Linux for report / flat.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache, 15 runs; timings include process startup.
+    Logs and temporary binaries are outside the repository and not
+    committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Cache escaped root prefixes for Markdown and HTML rows check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
