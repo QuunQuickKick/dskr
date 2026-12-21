@@ -176,6 +176,22 @@ pub fn human_count(n: u64) -> String {
     out
 }
 
+pub(crate) fn push_u64(out: &mut String, mut n: u64) {
+    if n == 0 {
+        out.push('0');
+        return;
+    }
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    while n > 0 {
+        pos -= 1;
+        digits[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    // SAFETY: digits は ASCII の数字だけ。
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&digits[pos..]) });
+}
+
 pub(crate) fn push_human_count(out: &mut String, n: u64) {
     let mut digits = [0u8; 20];
     let mut pos = digits.len();
@@ -305,6 +321,15 @@ mod tests {
         assert_eq!(human_size(1536), "1.5 KiB");
         assert_eq!(human_size(1024 * 1024 * 1024), "1.0 GiB");
         assert_eq!(human_size(u64::MAX), "16.0 EiB");
+    }
+
+    #[test]
+    fn push_u64_matches_formatting() {
+        for value in [0, 1, 9, 10, 99, 100, 1234567890, u64::MAX] {
+            let mut out = String::new();
+            push_u64(&mut out, value);
+            assert_eq!(out, format!("{value}"));
+        }
     }
 
     #[test]

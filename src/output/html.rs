@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use super::text::render_tree;
@@ -193,10 +192,12 @@ pub(crate) fn write_html(
             line.push_str("%<span class=\"bar\"><span style=\"width:");
             pct1.push(&mut line, p, 0, 1);
             line.push_str("%\"></span></span></td>\n<td class=\"num\" data-value=\"");
-            let _ = write!(line, "{}\">", e.size);
+            crate::format::push_u64(&mut line, e.size);
+            line.push_str("\">");
             size_cache.push(&mut line, opts.size, e.size, 0);
             line.push_str("</td>\n<td class=\"num\" data-value=\"");
-            let _ = write!(line, "{}\">", e.files);
+            crate::format::push_u64(&mut line, e.files);
+            line.push_str("\">");
             crate::format::push_human_count(&mut line, e.files);
             line.push_str("</td>\n<td><code>");
             push_html_escape(&mut line, &e.path);
@@ -225,7 +226,8 @@ pub(crate) fn write_html(
             line.push_str("\">");
             pct1.push(&mut line, p, 0, 1);
             line.push_str("%</td>\n<td class=\"num\" data-value=\"");
-            let _ = write!(line, "{}\">", e.size);
+            crate::format::push_u64(&mut line, e.size);
+            line.push_str("\">");
             size_cache.push(&mut line, opts.size, e.size, 0);
             line.push_str("</td>\n<td><code>");
             push_html_escape(&mut line, &e.path);
