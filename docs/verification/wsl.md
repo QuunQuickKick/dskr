@@ -1,5 +1,65 @@
 # WSL
 
+## 2026-12-21 - v0.7.10 loop filesystem comparison
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB
+- Filesystem: 7 loop images on ext4 (`/dev/sdd`): vfat 4 KiB / 32 KiB
+  (1 GiB / 3 GiB), exFAT 4 KiB / 64 KiB (1 GiB / 2 GiB), XFS 4 KiB (1 GiB),
+  Btrfs 4 KiB (2 GiB), ntfs-3g 4 KiB (1 GiB); warm cache, sync before each
+  pattern
+- Privilege: standard user for scans; root wrapper for loop mount / format
+- dskr: published v0.7.10 release artifact
+  `dskr-0.7.10-linux-x86_64.tar.gz` (archive SHA-256
+  `743ecd898f80231282805cc3b6ca13dc95df0de701b66a5f10f9b1165bdd1649`;
+  static musl binary SHA-256
+  `284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`)
+- Command:
+  - Temporary loop-image harness (outside the repository) mounted each image
+    with the documented mount options and invoked `scripts/bench.sh` as the
+    standard user for every mount × pattern combination.
+  - Matrix: 7 mounts × 6 patterns (`empty`, `small`, `cluster`, `hidden`,
+    `wide`, `hardlink`) × sizes 1,000 / 5,000 / 10,000 files; 3-run medians,
+    1 warmup, depth 2.
+  - Environment: `BENCH_FILES_PER_DIR=100` (1,000 for `wide`),
+    `BENCH_REPEATS=3`, `BENCH_WARMUP=1`, `BENCH_TOOLS="gdu dua ncdu"`,
+    `BENCH_DU=1`, `BENCH_SYNC=1`, `BENCH_STRICT=1`, `BENCH_COMMIT=v0.7.10`.
+  - Tools: dskr, du (GNU coreutils) `9.7`, gdu `5.25.0`, dua `3.0.3`,
+    ncdu `1.22`.
+- Result: PASS
+  - 38 mount × pattern runs completed with exit 0; all TSV rows had status 0
+    and the release binary SHA-256 matched. vfat / exFAT `hardlink` (4 runs)
+    were skipped because those filesystems do not support hard links.
+  - Verified each mounted filesystem type and cluster size (`statfs`), and
+    confirmed standard-user write access before measuring.
+  - 1 KiB `small` baseline at 10,000 files (dskr / du): `fat32-4k`
+    26 / 22 ms; `fat32-32k` 27 / 21 ms; `exfat-4k` 42 / 39 ms; `exfat-64k`
+    43 / 41 ms; `xfs` 22 / 21 ms; `btrfs` 23 / 21 ms; `ntfs-fuse`
+    347 / 1,255 ms.
+  - Compared with v0.7.4 (2026-12-13): dskr on kernel filesystems improved
+    from 23–47 ms to 22–43 ms; ntfs-3g improved from 752 ms to 347 ms (about
+    2.2×). Across all patterns at 10,000 files, dskr was 20–43 ms on
+    vfat/exFAT/XFS/Btrfs and 346–353 ms on ntfs-3g. On ntfs-3g, dskr was
+    fastest (vs dua 559–598 ms, gdu 836–920 ms, du/ncdu about 1.24–1.28 s).
+- Details:
+  - Btrfs single-device 2 GiB image, 4096-byte sectorsize; ntfs-3g FUSE was
+    used because the ntfs3 module is unavailable in this WSL kernel.
+  - ExFAT cluster sizes (4 KiB / 64 KiB) and vfat cluster sizes (4 KiB /
+    32 KiB) were verified from the mounted filesystem.
+  - All loop mounts and loop devices were removed and the image files were
+    deleted after the run; logs remain outside the repository.
+- Not run:
+  - cold cache, real Linux / macOS / Windows hardware, other filesystems or
+    cluster-size profiles, CI. The existing Btrfs shared-block reference was
+    not rerun in this entry.
+- Limitations:
+  - Values depend on WSL2 / kernel / warm cache / loop-on-ext4; `ntfs-3g` is
+    FUSE, not in-kernel NTFS. Allocated size differs on vfat / exFAT due to
+    cluster rounding; tables compare time, not size.
+- Logs: not committed (`~/dskr-fs-bench-v0710/logs`; 38 TSV/summary pairs,
+  outside the repository)
+
 ## 2026-12-21 - v0.7.10 release artifact benchmarks
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

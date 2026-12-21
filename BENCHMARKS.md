@@ -16,6 +16,7 @@ environment-dependent.
 | 2026-12-21 | 1,000,000 files, 0 B and 1 KiB (warm cache, Linux ext4, static musl) | dskr 0.7.10: 271–341 ms / 63.5 MiB / cancel 4 ms; gdu 395–401 ms / 622–628 MiB; du 1.03–1.12 s; ncdu 1.12–1.16 s; dua 4.10–4.16 s |
 | 2026-12-21 | 100,000 hidden files (warm cache, Linux ext4, static musl) | dskr 0.7.10: 46 ms / 8.4 MiB; `--exclude-hidden`: 19 ms / 2.8 MiB |
 | 2026-12-21 | 100,000 and 1,000,000 files, 0 B and 1 KiB (warm cache, Windows 11 NTFS) | dskr 0.7.10: 45–141 ms / 4.5–92.2 MiB; gdu 6.0.0: 91–261 ms / 29.2–34.3 MiB; dua 3.1.1: 46–139 ms / 16.0–70.6 MiB |
+| 2026-12-21 | 7 filesystems × 6 fixture patterns (1,000–10,000 files) | dskr 0.7.10: 22–43 ms at 10k on vfat/exFAT/XFS/Btrfs (1 KiB), ntfs-3g 347 ms; on ntfs-3g dua 597 ms, gdu 898 ms, du 1,255 ms |
 | 2026-12-21 | 10,000 × 16 KiB, 50% reflinks (warm cache, Linux Btrfs loop) | dskr 0.7.10: report plain 21 ms / `--shared-blocks` 42 ms (RSS 2.9 → 5.7 MiB); JSON 23 → 45–46 ms |
 | 2026-12-21 | 10,000 × 16 KiB (warm cache, Linux ext4, static musl) | dskr 0.7.10: report plain 20 ms / `--shared-blocks` 24 ms; JSON 22–23 ms; RSS 2.8–2.9 MiB |
 | 2026-12-12 | 1,000,000 files, 0 B and 1 KiB (warm cache, Linux ext4, static musl) | dskr 0.7.4: 763–795 ms / 85 MiB / cancel 6 ms; gdu 0.39–0.40 s / 623–629 MiB; du 1.04–1.15 s; ncdu 1.09–1.23 s; dua 4.06–4.36 s; local glibc build: 316 ms |
@@ -132,6 +133,144 @@ Hidden files: 100,000 × 0 B, 1,000 files per directory, all dot-prefixed.
 |---|---:|---:|---:|
 | Default (hidden files included) | 86 | 10.3 | 0.25 |
 | `--exclude-hidden` | 19 | 2.6 | 0.00 |
+
+## Filesystem comparison on 2026-12-21 (v0.7.10, WSL2 loop)
+
+Conditions: same host as the v0.7.10 comparison and the
+`dskr-0.7.10-linux-x86_64.tar.gz` release (archive SHA-256
+`743ecd898f80231282805cc3b6ca13dc95df0de701b66a5f10f9b1165bdd1649`;
+static musl binary SHA-256
+`284c207b52c54b20c58be48722e2d2a9541b7ef1e6367685b69d16f0bafbe60f`) / loop
+images on ext4 / warm cache / sync before each pattern / median of 3 runs /
+1,000, 5,000, and 10,000 files / depth 2. Tools: dskr, du, gdu `5.25.0`, dua
+`3.0.3`, ncdu `1.22`. Mount options below omit `uid=` and `gid=`. The full
+matrix is 5 tools × 6 patterns × 3 sizes; the tool and pattern tables below use
+the 10,000-file slice, and the baseline table covers 1,000 / 5,000 / 10,000.
+
+| Pattern | File size | Layout |
+|---|---:|---|
+| `empty` | 0 B | 100 files per directory |
+| `small` | 1 KiB | 100 files per directory |
+| `cluster` | 4 KiB | 100 files per directory |
+| `hidden` | 1 KiB | 100 files per directory, all dot-prefixed |
+| `wide` | 1 KiB | 1,000 files per directory |
+| `hardlink` | 1 KiB | 100 files per directory, 50 % hard links |
+
+`hardlink` runs only on XFS, Btrfs, and ntfs-3g; vfat and exFAT do not support
+hard links.
+
+| Mount | fstype | cluster | image | notable mount options |
+|---|---|---:|---:|---|
+| `fat32-4k` | vfat | 4 KiB | 1 GiB | `fmask=0022,dmask=0022,iocharset=utf8` |
+| `fat32-32k` | vfat | 32 KiB | 3 GiB | same as above |
+| `exfat-4k` | exFAT | 4 KiB | 1 GiB | `fmask=0022,dmask=0022,iocharset=utf8` |
+| `exfat-64k` | exFAT | 64 KiB | 2 GiB | same as above |
+| `xfs` | XFS | 4 KiB | 1 GiB | `inode64,logbufs=8,logbsize=32k,noquota` |
+| `btrfs` | Btrfs | 4 KiB | 2 GiB | `discard=async,space_cache=v2` |
+| `ntfs-fuse` | ntfs-3g (FUSE) | 4 KiB | 1 GiB | `default_permissions,allow_other,blksize=4096` |
+
+Baseline (`small`, 1 KiB):
+
+| Mount | dskr 1k | dskr 5k | dskr 10k | du 1k | du 5k | du 10k | 10k RSS (MiB) | 10k CPU (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fat32-4k` | 22 | 29 | 26 | 21 | 22 | 22 | 2.8 | 0.07 |
+| `fat32-32k` | 23 | 29 | 27 | 21 | 22 | 21 | 2.7 | 0.07 |
+| `exfat-4k` | 25 | 47 | 42 | 21 | 41 | 39 | 2.4 | 0.08 |
+| `exfat-64k` | 25 | 50 | 43 | 21 | 57 | 41 | 2.8 | 0.03 |
+| `xfs` | 18 | 20 | 22 | 17 | 17 | 21 | 2.9 | 0.02 |
+| `btrfs` | 18 | 19 | 23 | 17 | 18 | 21 | 2.7 | 0.02 |
+| `ntfs-fuse` | 40 | 175 | 347 | 98 | 457 | 1,255 | 3.6 | 0.09 |
+
+### Tools by pattern (10,000 files, wall ms)
+
+`empty` (0 B):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 26 | 22 | 43 | 45 | 23 |
+| `fat32-32k` | 26 | 22 | 50 | 45 | 22 |
+| `exfat-4k` | 33 | 40 | 66 | 66 | 42 |
+| `exfat-64k` | 40 | 41 | 59 | 62 | 41 |
+| `xfs` | 20 | 24 | 46 | 65 | 22 |
+| `btrfs` | 20 | 21 | 42 | 43 | 21 |
+| `ntfs-fuse` | 349 | 1,253 | 915 | 582 | 1,271 |
+
+`small` (1 KiB):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 26 | 22 | 48 | 45 | 21 |
+| `fat32-32k` | 27 | 21 | 42 | 44 | 21 |
+| `exfat-4k` | 42 | 39 | 58 | 62 | 41 |
+| `exfat-64k` | 43 | 41 | 63 | 65 | 41 |
+| `xfs` | 22 | 21 | 42 | 42 | 21 |
+| `btrfs` | 23 | 21 | 43 | 42 | 21 |
+| `ntfs-fuse` | 347 | 1,255 | 898 | 597 | 1,268 |
+
+`cluster` (4 KiB):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 26 | 21 | 43 | 47 | 21 |
+| `fat32-32k` | 27 | 22 | 46 | 45 | 21 |
+| `exfat-4k` | 35 | 39 | 62 | 63 | 40 |
+| `exfat-64k` | 41 | 41 | 66 | 64 | 41 |
+| `xfs` | 23 | 21 | 42 | 42 | 21 |
+| `btrfs` | 23 | 21 | 43 | 42 | 21 |
+| `ntfs-fuse` | 348 | 1,257 | 920 | 582 | 1,277 |
+
+`hidden` (1 KiB, all dot-prefixed):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 26 | 22 | 42 | 45 | 21 |
+| `fat32-32k` | 27 | 21 | 42 | 43 | 22 |
+| `exfat-4k` | 33 | 39 | 64 | 63 | 41 |
+| `exfat-64k` | 43 | 42 | 64 | 65 | 42 |
+| `xfs` | 22 | 21 | 43 | 44 | 21 |
+| `btrfs` | 23 | 21 | 43 | 43 | 21 |
+| `ntfs-fuse` | 349 | 1,256 | 916 | 598 | 1,275 |
+
+`wide` (1 KiB, 1,000 files/dir):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | 25 | 22 | 42 | 47 | 21 |
+| `fat32-32k` | 27 | 22 | 42 | 46 | 21 |
+| `exfat-4k` | 27 | 38 | 60 | 49 | 37 |
+| `exfat-64k` | 27 | 22 | 46 | 45 | 37 |
+| `xfs` | 23 | 21 | 42 | 43 | 21 |
+| `btrfs` | 23 | 21 | 43 | 42 | 21 |
+| `ntfs-fuse` | 346 | 1,236 | 836 | 559 | 1,238 |
+
+`hardlink` (1 KiB, 50 % hard links; XFS / Btrfs / ntfs-3g only):
+
+| Mount | dskr | du | gdu | dua | ncdu |
+|---|---:|---:|---:|---:|---:|
+| `fat32-4k` | — | — | — | — | — |
+| `fat32-32k` | — | — | — | — | — |
+| `exfat-4k` | — | — | — | — | — |
+| `exfat-64k` | — | — | — | — | — |
+| `xfs` | 22 | 21 | 42 | 44 | 21 |
+| `btrfs` | 23 | 21 | 43 | 43 | 21 |
+| `ntfs-fuse` | 353 | 1,261 | 917 | 583 | 1,283 |
+
+On the 1 KiB `small` baseline, dskr takes 22–43 ms at 10,000 files on
+vfat/exFAT/XFS/Btrfs and 347 ms on ntfs-3g. The v0.7.4 run measured 23–47 ms
+and 752 ms; dskr on ntfs-3g is about 2.2× faster, while the kernel
+filesystems are similar or slightly faster.
+
+Across all patterns, the tool ordering on vfat/exFAT/XFS/Btrfs is stable:
+dskr, du, and ncdu are close (20–42 ms), while gdu and dua are slower
+(42–66 ms). On ntfs-3g, dskr is now fastest (346–353 ms), ahead of dua
+(559–598 ms), gdu (836–920 ms), and du / ncdu (about 1.24–1.28 s). The v0.7.4
+run had dua fastest (553–599 ms) with dskr at 752–792 ms; dskr improved about
+2.2× while the external tools stayed in the same ranges. Outside ntfs-3g the
+pattern has little effect on dskr; on ntfs-3g, hidden files (349 ms) and
+hardlink (353 ms) are close to `small` (347 ms) instead of adding a clear
+penalty. Hard links are unavailable on vfat/exFAT, so those cells are omitted.
+Allocated size differs by filesystem because vfat/exFAT round to the cluster;
+these tables measure time, not size.
 
 ## Filesystem comparison on 2026-12-13 (v0.7.4, WSL2 loop)
 
