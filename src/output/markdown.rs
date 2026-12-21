@@ -2,12 +2,24 @@ use std::io::{self, Write};
 
 use super::text::render_tree;
 use super::{
-    collect_top_dirs_and_files, count, human_bytes, md_code, md_text, percent, push_md_code,
-    write_html_escape_pre, OutputOptions, PercentFormatCache, SizeFormatCache,
+    collect_top_dirs_and_files, count, human_bytes, md_code, md_text, percent,
+    push_md_code_content, write_html_escape_pre, OutputOptions, PercentFormatCache,
+    SizeFormatCache,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
 use crate::scan::engine::ScanOutcome;
+
+fn push_md_code_path(out: &mut String, path: &str, root_prefix: &str, escaped_root: &str) {
+    out.push_str("<code>");
+    if let Some(suffix) = path.strip_prefix(root_prefix) {
+        out.push_str(escaped_root);
+        push_md_code_content(out, suffix);
+    } else {
+        push_md_code_content(out, path);
+    }
+    out.push_str("</code>");
+}
 
 pub(crate) fn write_markdown(
     w: &mut dyn Write,
@@ -128,6 +140,11 @@ pub(crate) fn write_markdown(
     let mut line = String::with_capacity(256);
     let mut size_cache = SizeFormatCache::default();
     let mut pct_cache = PercentFormatCache::default();
+    let root_prefix = meta.root.trim_end_matches(['/', '\\']);
+    let mut escaped_root = String::new();
+    if !root_prefix.is_empty() {
+        push_md_code_content(&mut escaped_root, root_prefix);
+    }
     writeln!(w, "## {} ({})", t.largest_folders, dirs.len())?;
     writeln!(w)?;
     if dirs.is_empty() {
@@ -148,7 +165,7 @@ pub(crate) fn write_markdown(
             line.push_str(" | ");
             crate::format::push_human_count(&mut line, e.files);
             line.push_str(" | ");
-            push_md_code(&mut line, &e.path);
+            push_md_code_path(&mut line, &e.path, root_prefix, &escaped_root);
             line.push_str(" |\n");
             w.write_all(line.as_bytes())?;
         }
@@ -169,7 +186,7 @@ pub(crate) fn write_markdown(
             line.push_str("% | ");
             size_cache.push(&mut line, opts.size, e.size, 0);
             line.push_str(" | ");
-            push_md_code(&mut line, &e.path);
+            push_md_code_path(&mut line, &e.path, root_prefix, &escaped_root);
             line.push_str(" |\n");
             w.write_all(line.as_bytes())?;
         }

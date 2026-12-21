@@ -866,6 +866,12 @@ pub(crate) fn md_code(s: &str) -> String {
 /// `md_code` と同じエスケープを既存の `String` へ追記する。
 pub(crate) fn push_md_code(out: &mut String, s: &str) {
     out.push_str("<code>");
+    push_md_code_content(out, s);
+    out.push_str("</code>");
+}
+
+/// `md_code` の `<code>` タグを除いたエスケープ内容を追記する。
+pub(crate) fn push_md_code_content(out: &mut String, s: &str) {
     let bytes = s.as_bytes();
     let mut run_start = 0;
     let mut i = 0;
@@ -911,7 +917,6 @@ pub(crate) fn push_md_code(out: &mut String, s: &str) {
         i += 1;
     }
     out.push_str(&s[run_start..]);
-    out.push_str("</code>");
 }
 
 pub(crate) fn count(n: u64) -> String {

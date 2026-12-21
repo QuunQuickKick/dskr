@@ -171,6 +171,11 @@ pub(crate) fn write_html(
     let mut size_cache = SizeFormatCache::default();
     let mut pct4 = PercentFormatCache::default();
     let mut pct1 = PercentFormatCache::default();
+    let root_prefix = meta.root.trim_end_matches(['/', '\\']);
+    let mut escaped_root = String::new();
+    if !root_prefix.is_empty() {
+        push_html_escape(&mut escaped_root, root_prefix);
+    }
     writeln!(w, "<h2>{} ({})</h2>", t.largest_folders, dirs.len())?;
     if dirs.is_empty() {
         writeln!(w, "<p>{}</p>", t.none)?;
@@ -200,7 +205,7 @@ pub(crate) fn write_html(
             line.push_str("\">");
             crate::format::push_human_count(&mut line, e.files);
             line.push_str("</td>\n<td><code>");
-            push_html_escape(&mut line, &e.path);
+            push_html_escaped_path(&mut line, &e.path, root_prefix, &escaped_root);
             line.push_str("</code></td>\n</tr>\n");
             w.write_all(line.as_bytes())?;
         }
@@ -230,7 +235,7 @@ pub(crate) fn write_html(
             line.push_str("\">");
             size_cache.push(&mut line, opts.size, e.size, 0);
             line.push_str("</td>\n<td><code>");
-            push_html_escape(&mut line, &e.path);
+            push_html_escaped_path(&mut line, &e.path, root_prefix, &escaped_root);
             line.push_str("</code></td>\n</tr>\n");
             w.write_all(line.as_bytes())?;
         }
@@ -276,6 +281,15 @@ pub(crate) fn write_html(
     w.write_all(SCRIPT.as_bytes())?;
     w.write_all(b"</body></html>\n")?;
     Ok(())
+}
+
+fn push_html_escaped_path(out: &mut String, path: &str, root_prefix: &str, escaped_root: &str) {
+    if let Some(suffix) = path.strip_prefix(root_prefix) {
+        out.push_str(escaped_root);
+        push_html_escape(out, suffix);
+    } else {
+        push_html_escape(out, path);
+    }
 }
 
 fn card(w: &mut dyn Write, label: &str, value: &str) -> io::Result<()> {
