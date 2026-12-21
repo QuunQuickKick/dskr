@@ -1,5 +1,42 @@
 # WSL
 
+## 2026-12-21 - Pre-release review fixes check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: branch `feature/local-locale-generated-time`
+- Fixture: `<temp-small-fixture>` and a two-directory hardlink fixture
+  (64 KiB hardlinked file)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <hardlink-fixture> --no-tui --format json --shared-blocks
+    --threads 4`
+  - `dskr <temp-small-fixture> --no-tui --format markdown --lang en
+    --color never --depth 0 --top 1`
+- Result:
+  - PASS: glibc release tests passed.
+  - Hardlink fixture with `--shared-blocks --threads 4` reported root
+    allocated `65536`, `shared_blocks_once` `65536`, `exact=true`,
+    `baseline=false`; child allocations summed to `65536` (not doubled).
+  - Localized Markdown timestamp still rendered in en_US local format
+    (`12/21/2026 01:23:51 PM`).
+  - Linux unit test confirmed directory open rejects regular files and FIFOs
+    without blocking.
+- Details:
+  - Verified cross-worker hardlink shared-record collapse and per-thread
+    locale formatting after the review fixes on Linux.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, Windows mounted-volume
+    scenarios, or CI.
+- Limitations:
+  - WSL tests cover ext4 only; ReFS / mounted-volume fixes are covered by code
+    review and compile checks on this host.
+- Logs: not committed (`<tmp>` check outputs)
+
 ## 2026-12-21 - Localize human-readable generated timestamps check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
@@ -20,8 +57,8 @@
   - JSON `generated_at` remained UTC ISO-8601, for example
     `2026-12-21T03:43:06.390Z`.
 - Details:
-  - Verified `LC_TIME`-based `strftime` formatting and local timezone conversion
-    on Linux.
+  - Verified per-thread locale formatting (`newlocale` / `uselocale` /
+    `strftime` / `freelocale`) and local timezone conversion on Linux.
 - Not run:
   - Linux musl runtime, native Linux / macOS runtime, non-en_US Unix locales,
     cold-cache benchmarks, CI.

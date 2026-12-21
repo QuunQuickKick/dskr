@@ -1,9 +1,66 @@
 # Windows
 
+## 2026-12-21 - Pre-release review fixes
+
+- Environment: Windows 11 build 26300, x86_64; user locale ja-JP; local timezone
+  UTC+09:00
+- Filesystem: NTFS
+- Fixture / cache (warm): `<temp-small-fixture>` (1 file) for timestamp checks;
+  embedded unit/integration tests for parser and accounting fixes
+- Privilege: standard user
+- dskr: branch `feature/local-locale-generated-time`
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <temp-small-fixture> --no-tui --format <report|markdown|html|json>
+    --color never --top 1`
+- Result:
+  - Tests passed both without and with `probe` (lib `441`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+  - Local timestamp rendering still uses the ja-JP regional format and UTC+09:00
+    local time; JSON `generated_at` remains UTC ISO-8601.
+- Details:
+  - Collapsed duplicate shared-block records for hardlink groups on all
+    platforms so cross-worker Unix hardlinks cannot be counted twice in
+    `shared_blocks_once`; added a deterministic collapse regression test.
+  - Removed drive-letter filesystem classification caching on Windows; shared
+    block classification now uses the open file handle's actual volume, fixing
+    directory-mounted volumes and drive-letter reuse. The old zero-serial NTFS
+    early baseline was removed as part of this change.
+  - Validated full directory-record struct size before creating unsafe Windows
+    record references and used the extended record minimum size for ReFS final
+    records; added ReFS short-record and truncated-header tests.
+  - Unified ReFS hardlink keys on the 64-bit `FILE_ID_INFO` volume serial and
+    128-bit FileId index on the merged-handle path; added a helper unit test
+    for the ReFS / non-ReFS key selection.
+  - Added `O_DIRECTORY | O_NONBLOCK | O_CLOEXEC` on Linux directory opens and
+    tests for regular files and FIFOs.
+  - Hardened Windows locale buffer-length checks; sanitized localized timestamps
+    in text/Markdown reports and switched Unix locale formatting to per-thread
+    `newlocale`/`uselocale`/`freelocale`.
+- Not run:
+  - Real directory-mounted ReFS/exFAT/FAT32 volumes or removable drive-letter
+    swaps on Windows (requires external test volumes), non-ja-JP Windows
+    regional formats, or Linux musl / macOS runtime locale checks.
+- Limitations:
+  - Verified by code review, unit tests, and available local platform tests;
+    Windows mounted-volume scenarios still need hardware/VHDX verification.
+- Logs: not committed (`%TEMP%` checks)
+
 ## 2026-12-21 - Localize human-readable generated timestamps
 
 - Environment: Windows 11 build 26300, x86_64; user locale ja-JP; local timezone
   UTC+09:00
+- Filesystem: NTFS
 - Fixture / cache (warm): `<temp-small-fixture>` (1 file) for format checks
 - Privilege: standard user
 - dskr: branch `feature/local-locale-generated-time`
@@ -32,10 +89,13 @@
   - Added `ReportMeta::generated_at_local`; text / Markdown / HTML use it,
     while JSON continues to use `generated_at` (UTC ISO-8601).
   - `timefmt::locale_datetime` formats local time with the OS regional short
-    date and time (`GetDateFormatW` / `GetTimeFormatW` on Windows; `strftime`
-    with `LC_TIME` on Unix). It falls back to local fixed format and then UTC.
+    date and time (`GetDateFormatW` / `GetTimeFormatW` on Windows with buffer
+    length validation; per-thread `newlocale` / `uselocale` / `strftime` on
+    Unix). It falls back to local fixed format and then UTC; localized values
+    are sanitized/escaped in text and Markdown output.
   - TUI export filenames (`timestamp_slug`) now use local time; added tests
-    for local rendering, JSON preservation, and timestamp shape.
+    for local rendering, JSON preservation, timestamp shape, and `build_meta`
+    population.
 - Not run:
   - Non-ja-JP Windows regional formats, Linux musl / macOS runtime locale
     checks, or cold-cache measurements.
@@ -48,6 +108,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000) and `<fixture-1m>` (1,000,000 files, 1,000
   directories x 1,000)
@@ -112,6 +173,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000), `<fixture-1m>` (1,000,000 files, 1,000 directories
   x 1,000), and `<fixture-dirs1000>` (1,000 empty directories)
@@ -167,6 +229,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000) and `<fixture-1m>` (1,000,000 files, 1,000
   directories x 1,000)
@@ -230,6 +293,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000) and `<fixture-1m>` (1,000,000 files, 1,000
   directories x 1,000)
@@ -294,6 +358,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000), `<fixture-1m>` (1,000,000 files, 1,000 directories
   x 1,000), `<fixture-dirs1000>` (1,000 empty directories)
@@ -352,6 +417,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -401,6 +467,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -449,6 +516,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -500,6 +568,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -546,6 +615,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -594,6 +664,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -640,6 +711,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -691,6 +763,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -739,6 +812,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -785,6 +859,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -837,6 +912,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -886,6 +962,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -933,6 +1010,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -984,6 +1062,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -1040,6 +1119,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -1090,6 +1170,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -1141,6 +1222,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -1193,6 +1275,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -1244,6 +1327,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -1294,6 +1378,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -1343,6 +1428,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
   directories x 1,000)
 - Privilege: standard user
@@ -1395,6 +1481,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixtures / cache (warm):
   - 1,000,000 empty files (1,000 directories x 1,000)
   - 100,000 one-byte files (100 directories x 1,000)
@@ -1441,6 +1528,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixtures / cache (warm):
   - 1,000,000 empty files (1,000 directories x 1,000)
   - 100,000 one-byte files (100 directories x 1,000)
@@ -1495,6 +1583,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS
+- Filesystem: NTFS
 - Fixtures / cache (warm):
   - 1,000,000 empty files (1,000 directories x 1,000)
   - 100,000 one-byte files (100 directories x 1,000)
@@ -1551,6 +1640,7 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS and local ReFS volumes
+- Filesystem: NTFS, ReFS
 - Fixtures / cache (warm):
   - NTFS: 100,000 one-byte files (100 directories x 1,000)
   - NTFS: 1,000,000 empty files (1,000 directories x 1,000; no hardlink
@@ -1611,7 +1701,8 @@
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
   (12 threads), 31.7 GiB memory; local NTFS and local ReFS volumes
-- Filesystem / cache (warm):
+- Filesystem: NTFS, ReFS
+- Fixtures / cache (warm):
   - NTFS fixture: 100,000 empty files (`<fixture-100k>`)
   - ReFS fixture: temporary 100 directories x 100 empty files under
     `<refs-fixture>` (4096-byte cluster)
