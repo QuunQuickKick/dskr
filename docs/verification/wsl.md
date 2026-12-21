@@ -1,5 +1,47 @@
 # WSL
 
+## 2026-12-21 - Reuse tree prefix buffer and reserve tree output check
+
+- Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel
+  `6.18.58.1-microsoft-standard-WSL2` / x86_64 / 12 logical processors /
+  Intel Core i5-11400H / 15.5 GiB / Rust 1.100.0
+- Filesystem: ext4, 4096-byte block, warm cache
+- Privilege: standard user
+- dskr: baseline binary from `perf/path-ascii-fast` (`4a1911b`) vs
+  `perf/tree-render-buffer` (`36d90f4`)
+- Fixtures: `<fixture-100k>` (100,000 files) and `<fixture-1m>` (1,000,000
+  files)
+- Commands:
+  - `cargo test --release --locked --offline`
+  - `cargo build --release --locked --offline`
+  - `dskr <fixture> --no-tui --format tree --color never --depth <N>
+    --top <N> --output /dev/null` (interleaved runs; 9 runs for 1M, 11 for
+    100k)
+  - Byte comparisons of tree output at depth 1 / 2 with `--top 0` and
+    `--top 20`
+- Result:
+  - PASS: glibc release tests passed.
+  - `<fixture-1m>` `--depth 2 --top 0`: median `311.5 -> 302.2 ms` (`3.0%`
+    faster; average `3.2%` faster).
+  - `<fixture-100k>` `--depth 2 --top 0`: `35.1 -> 34.4 ms` (`1.8%` faster;
+    average `1.3%` faster).
+  - `<fixture-1m>` `--depth 2 --top 7`: `133.3 -> 133.4 ms` (neutral).
+  - `<fixture-100k>` `--depth 0 --top 0`: `17.4 -> 17.4 ms` (neutral).
+  - Output equivalence: byte-identical for 100k depth 2 top 0
+    (`3,791,755` bytes), depth 1 top 0 (`4,755` bytes), and depth 2 top 20
+    (`16,663` bytes).
+- Details:
+  - Verified mutable tree prefix reuse, output reserve, and direct file
+    count formatting on Linux.
+- Not run:
+  - Linux musl runtime, native Linux / macOS runtime, cold-cache
+    benchmarks, CI.
+- Limitations:
+  - Single WSL2 host, warm cache; gains require large rendered tree output.
+    Timings include process startup. Logs and temporary binaries are outside
+    the repository and not committed.
+- Logs: not committed (`<tmp>` build/test/benchmark outputs)
+
 ## 2026-12-21 - Fast-path ASCII OsStr lossy conversion in paths check
 
 - Environment: WSL2 / Debian GNU/Linux 13 (trixie) / kernel

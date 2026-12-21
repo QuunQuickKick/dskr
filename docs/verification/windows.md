@@ -1,5 +1,63 @@
 # Windows
 
+## 2026-12-21 - Reuse tree prefix buffer and reserve tree output
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixtures / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000), `<fixture-1m>` (1,000,000 files, 1,000 directories
+  x 1,000), `<fixture-dirs1000>` (1,000 empty directories)
+- Privilege: standard user
+- dskr: parent `perf/path-ascii-fast` (`527985e`) baseline vs integrated
+  `perf/tree-render-buffer` (`36d90f4`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture> --no-tui --format tree --color never --depth <N>
+    --top <N> --output NUL` (interleaved runs; warm-up + 11 runs for 1M,
+    15 for directories, 11 for 100k)
+  - Tree output comparisons at depth 0 / 1 / 2 with `--top 0`, `--top 20`,
+    `--top 3`, `--ascii`, `--sort name:asc`, and `--color always`
+- Result:
+  - `<fixture-1m>` `--depth 2 --top 0`: median `244.95 -> 231.12 ms`
+    (`5.7%` faster; average `5.5%` faster).
+  - `<fixture-100k>` `--depth 2 --top 0`: median `26.82 -> 26.81 ms`
+    (neutral; average `0.7%` faster).
+  - `<fixture-dirs1000>` `--depth 1 --top 0`: median `24.72 -> 24.60 ms`
+    (`0.5%` faster; average `1.2%` faster).
+  - Output equivalence: all compared tree outputs were byte-identical
+    (including 45,054,090-byte 1M output, `--top` truncation, ASCII and
+    color variants).
+  - Tests passed both without and with `probe` (lib `430`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Replaced recursive tree prefix `format!` allocation with one mutable
+    prefix buffer that appends branch glyphs before recursion and truncates
+    after it.
+  - Reserve an estimated line count (`shown_rows * 64`, capped at 1 MiB per
+    level) before rendering children, reducing reallocations for large tree
+    output.
+  - Use `Tree::node_and_name` to avoid duplicate node lookup, and append
+    directory file counts with `push_human_count` / `push_u64` instead of
+    `write!`.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - The gain is concentrated in large, deep tree output; scans and trees
+    truncated by `--top` are dominated by scanning and remain neutral to
+    small. Single-host warm-cache measurements include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Fast-path ASCII OsStr lossy conversion in paths
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
