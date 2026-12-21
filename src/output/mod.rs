@@ -785,6 +785,7 @@ fn html_escape_needed(s: &str) -> bool {
 
 /// `<pre>` 用。通常のツリー出力のように置換対象のない文字列は
 /// 追加の String を作らずそのまま書き出す。
+#[cfg(test)]
 pub(crate) fn write_html_escape_pre(w: &mut dyn Write, s: &str) -> io::Result<()> {
     if !html_escape_pre_needed(s) {
         return w.write_all(s.as_bytes());
@@ -793,6 +794,7 @@ pub(crate) fn write_html_escape_pre(w: &mut dyn Write, s: &str) -> io::Result<()
     w.write_all(escaped.as_bytes())
 }
 
+#[cfg(test)]
 fn html_escape_pre_needed(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut i = 0;
@@ -814,6 +816,7 @@ fn html_escape_pre_needed(s: &str) -> bool {
 }
 
 /// `<pre>` 用。改行だけはそのまま残し、それ以外の制御文字を無害化する。
+#[cfg(test)]
 pub(crate) fn html_escape_pre(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -1565,6 +1568,23 @@ mod tests {
                 "{input:?}"
             );
         }
+    }
+
+    #[test]
+    fn escaped_tree_render_matches_html_pre_escape() {
+        let (mut outcome, meta) = fixture();
+        outcome
+            .tree
+            .push_child_capped(0, OsStr::new("a&b\"c'd"), Node::file(0, 1, 1, 1, 0), 100)
+            .unwrap();
+        let mut o = opts(OutputFormat::Tree);
+        o.depth = 2;
+        o.top = 0;
+        let plain = super::text::render_tree(&outcome, &meta, &o, false);
+        let escaped = super::text::render_tree_html_escaped(&outcome, &meta, &o);
+        assert_eq!(escaped, html_escape_pre(&plain));
+        assert!(escaped.contains("a&amp;b&quot;c&#39;d"));
+        assert!(escaped.contains("&lt;script&gt;|x"));
     }
 
     #[test]

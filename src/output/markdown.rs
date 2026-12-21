@@ -1,10 +1,9 @@
 use std::io::{self, Write};
 
-use super::text::render_tree;
+use super::text::render_tree_html_escaped;
 use super::{
     collect_top_dirs_and_files, count, human_bytes, md_code, md_text, percent,
-    push_md_code_content, write_html_escape_pre, OutputOptions, PercentFormatCache,
-    SizeFormatCache, ROW_WRITE_CHUNK,
+    push_md_code_content, OutputOptions, PercentFormatCache, SizeFormatCache, ROW_WRITE_CHUNK,
 };
 use crate::l10n::{blocked_note, root_kind_display, shown_note};
 use crate::report::ReportMeta;
@@ -230,7 +229,7 @@ pub(crate) fn write_markdown(
     }
 
     if opts.depth > 0 {
-        let tree = render_tree(outcome, meta, opts, false);
+        let tree = render_tree_html_escaped(outcome, meta, opts);
         writeln!(w, "<details>")?;
         writeln!(
             w,
@@ -239,7 +238,7 @@ pub(crate) fn write_markdown(
         )?;
         writeln!(w)?;
         writeln!(w, "<pre>")?;
-        write_html_escape_pre(w, tree.trim_end())?;
+        w.write_all(tree.trim_end().as_bytes())?;
         writeln!(w)?;
         writeln!(w, "</pre>")?;
         writeln!(w)?;

@@ -338,6 +338,25 @@ pub(crate) fn render_tree(
     opts: &OutputOptions,
     color: bool,
 ) -> String {
+    render_tree_inner(outcome, meta, opts, color, false)
+}
+
+/// Markdown / HTML の `<pre>` 埋め込み用。HTML エスケープを描画時に適用する。
+pub(crate) fn render_tree_html_escaped(
+    outcome: &ScanOutcome,
+    meta: &ReportMeta,
+    opts: &OutputOptions,
+) -> String {
+    render_tree_inner(outcome, meta, opts, false, true)
+}
+
+fn render_tree_inner(
+    outcome: &ScanOutcome,
+    meta: &ReportMeta,
+    opts: &OutputOptions,
+    color: bool,
+    escape_html: bool,
+) -> String {
     let tree = &outcome.tree;
     let root_idx = tree.root;
     let total = super::root_total(outcome, opts.metric);
@@ -354,16 +373,34 @@ pub(crate) fn render_tree(
         String::new()
     };
     let root = tree.node(root_idx);
+    let root_label = sanitize(&meta.root);
+    let root_label = if escape_html {
+        let mut escaped = String::with_capacity(root_label.len());
+        super::push_html_escape(&mut escaped, &root_label);
+        escaped
+    } else {
+        root_label
+    };
     out.push_str(&format!(
         "{}  {}  {} {}\n",
-        ansi(&sanitize(&meta.root), "1", color),
+        ansi(&root_label, "1", color),
         human_bytes(opts, opts.metric(&outcome.tree, outcome.tree.root)),
         count(u64::from(root.file_count)),
         t.files_unit
     ));
     if opts.depth > 0 {
         let mut prefix = String::new();
-        render_children(&mut out, tree, root_idx, &mut prefix, 1, total, opts, color);
+        render_children(
+            &mut out,
+            tree,
+            root_idx,
+            &mut prefix,
+            1,
+            total,
+            opts,
+            color,
+            escape_html,
+        );
     }
     out
 }
@@ -401,6 +438,7 @@ fn render_children(
     total: u64,
     opts: &OutputOptions,
     color: bool,
+    escape_html: bool,
 ) {
     if opts.depth == 0 || depth > opts.depth {
         return;
@@ -435,7 +473,7 @@ fn render_children(
             out.push_str(kind_color);
             out.push('m');
         }
-        push_display_name(out, node, name_os, opts.locale);
+        push_display_name(out, node, name_os, opts.locale, escape_html);
         if color {
             out.push_str("\x1b[0m");
         }
@@ -460,7 +498,17 @@ fn render_children(
         if node.kind == NodeKind::Dir && depth < opts.depth {
             let prefix_len = prefix.len();
             prefix.push_str(if is_last { space } else { vertical });
-            render_children(out, tree, idx, prefix, depth + 1, total, opts, color);
+            render_children(
+                out,
+                tree,
+                idx,
+                prefix,
+                depth + 1,
+                total,
+                opts,
+                color,
+                escape_html,
+            );
             prefix.truncate(prefix_len);
         }
     }
@@ -479,8 +527,13 @@ fn push_display_name(
     node: &crate::scan::node::Node,
     name: &std::ffi::OsStr,
     locale: crate::locale::Locale,
+    escape_html: bool,
 ) {
-    crate::format::push_sanitized_os_str(out, name);
+    if escape_html {
+        push_sanitized_os_str_html(out, name);
+    } else {
+        crate::format::push_sanitized_os_str(out, name);
+    }
     match node.kind {
         NodeKind::Dir => out.push('/'),
         NodeKind::Other => out.push_str(" (link)"),
@@ -490,4 +543,19 @@ fn push_display_name(
         }),
         NodeKind::File => {}
     }
+}
+
+fn push_sanitized_os_str_html(out: &mut String, name: &std::ffi::OsStr) {
+    let bytes = name.as_encoded_bytes();
+    if bytes
+        .iter()
+        .all(|&b| (0x20..0x7f).contains(&b) && !matches!(b, b'&' | b'<' | b'>' | b'"' | b'\''))
+    {
+        // SAFETY: 印字可能 ASCII のみなので UTF-8 として妥当。
+        out.push_str(unsafe { std::str::from_utf8_unchecked(bytes) });
+        return;
+    }
+    let mut sanitized = String::new();
+    crate::format::push_sanitized_os_str(&mut sanitized, name);
+    super::push_html_escape(out, &sanitized);
 }
