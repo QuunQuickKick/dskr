@@ -275,6 +275,17 @@ pub(crate) fn push_sanitized_display(out: &mut String, s: &str) {
     }
 }
 
+/// `sanitize_display` と同じ無害化を `OsStr` から既存の `String` へ追記する。
+pub(crate) fn push_sanitized_os_str(out: &mut String, s: &std::ffi::OsStr) {
+    let bytes = s.as_encoded_bytes();
+    if bytes.iter().all(|b| (0x20..0x7f).contains(b)) {
+        // SAFETY: 印字可能 ASCII だけなので UTF-8 として妥当。
+        out.push_str(unsafe { std::str::from_utf8_unchecked(bytes) });
+        return;
+    }
+    push_sanitized_display(out, &s.to_string_lossy());
+}
+
 fn is_bidi_control(c: char) -> bool {
     matches!(
         c,
@@ -294,6 +305,20 @@ mod tests {
         assert_eq!(human_size(1536), "1.5 KiB");
         assert_eq!(human_size(1024 * 1024 * 1024), "1.0 GiB");
         assert_eq!(human_size(u64::MAX), "16.0 EiB");
+    }
+
+    #[test]
+    fn os_str_sanitization_matches_display() {
+        for case in [
+            "plain/path.txt",
+            "a\tb\u{1b}c",
+            "日本語.txt",
+            "ab\u{202E}cd",
+        ] {
+            let mut out = String::new();
+            push_sanitized_os_str(&mut out, std::ffi::OsStr::new(case));
+            assert_eq!(out, sanitize_display(case), "{case:?}");
+        }
     }
 
     #[test]

@@ -408,7 +408,7 @@ fn push_display_name(
     name: &std::ffi::OsStr,
     locale: crate::locale::Locale,
 ) {
-    crate::format::push_sanitized_display(out, &name.to_string_lossy());
+    crate::format::push_sanitized_os_str(out, name);
     match node.kind {
         NodeKind::Dir => out.push('/'),
         NodeKind::Other => out.push_str(" (link)"),
