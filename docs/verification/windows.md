@@ -1,5 +1,51 @@
 # Windows
 
+## 2026-12-21 - Append HTML numeric attributes without format machinery
+
+- Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
+  (12 threads), 31.7 GiB memory; local NTFS
+- Fixture / cache (warm): `<fixture-100k>` (100,000 files, 100
+  directories x 1,000)
+- Privilege: standard user
+- dskr: parent `perf/tree-osstr-sanitize` (`3a95ef9`) baseline vs integrated
+  `perf/html-row-integers` (`071f4be`)
+- Commands:
+  - `cargo test --release --locked`
+  - `cargo test --release --locked --features probe`
+  - `cargo clippy --all-targets --locked -- -D warnings`
+  - `cargo clippy --all-targets --locked --features probe -- -D warnings`
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets --target x86_64-unknown-linux-gnu`
+    (with and without `probe`)
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+    (with and without `probe`)
+  - `dskr <fixture-100k> --no-tui --format html --color never
+    --depth <0|2> --top 0 --output NUL` (7 interleaved runs)
+  - HTML output comparisons at depth 0 and 2
+- Result:
+  - HTML `--depth 0 --top 0`: median `49.61 -> 46.20 ms` (`6.9%` faster).
+  - HTML `--depth 2 --top 0`: `59.95 -> 56.12 ms` (`6.4%` faster).
+  - Output equivalence: only generated-timestamp / scan-metadata lines
+    differed; all attributes, tables, and tree content matched.
+  - Tests passed both without and with `probe` (lib `429`, bin `6`,
+    `cli_output` `31`, `windows_fs` `30`, `scan` `18`, and all other
+    integration tests). Clippy (both feature sets), fmt, and Linux / macOS
+    target checks passed.
+- Details:
+  - Added `format::push_u64` to write decimal digits directly into a
+    `String`; HTML row generation now uses it for raw `data-value`
+    attributes (size and file count) instead of `write!` integer formatting.
+  - Added a unit test matching `push_u64` against `format!` across boundary
+    values.
+- Not run:
+  - Cold-cache measurements, SMB / exFAT / FAT32, or macOS runtime
+    benchmarks.
+- Limitations:
+  - Improvement is specific to HTML row numeric attributes; other formats
+    already used direct formatting helpers. Single-host warm-cache
+    measurements include process startup.
+- Logs: not committed (`%TEMP%` benchmark and comparison outputs)
+
 ## 2026-12-21 - Avoid lossy conversion for ASCII tree names
 
 - Environment: Windows 11 build 26300, x86_64; Intel Core i5-11400H
