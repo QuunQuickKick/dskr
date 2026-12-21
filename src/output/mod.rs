@@ -367,7 +367,7 @@ pub(crate) fn collect_all(outcome: &ScanOutcome, meta: &ReportMeta, metric: Metr
     let root_prefix_len = meta.root.trim_end_matches(['/', '\\']).len();
     let mut path = String::new();
     let mut stack: Vec<(u32, usize)> = vec![(root, 0)];
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(tree.nodes.len());
 
     while let Some((idx, prefix_len)) = stack.pop() {
         let is_root = idx == root;

@@ -244,7 +244,7 @@ pub(crate) fn write_flat(
     // 既定のサイズ降順は従来の高速経路を維持する。名前順は ASCII 比較の
     // fast path を効かせて全件を並び替え、それ以外の top > 0 は上位 N 件だけを
     // 有界ヒープで集める。無制限 (top == 0) は全件を並び替える。
-    let mut entries =
+    let entries =
         if opts.sort_field == SortField::Size && opts.sort_dir == SortDir::Desc && opts.top > 0 {
             collect_top(outcome, meta, opts.top, opts.metric)
         } else if opts.sort_field != SortField::Name && opts.top > 0 {
@@ -254,7 +254,6 @@ pub(crate) fn write_flat(
             sort_entries(&mut all, opts.sort_field, opts.sort_dir, opts.top);
             all
         };
-    entries.shrink_to_fit();
     let mut line = String::with_capacity(256);
     let mut size_buf = String::with_capacity(24);
     let mut pct_cache = PercentFormatCache::default();
